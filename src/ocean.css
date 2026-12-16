@@ -186,7 +186,7 @@
   background: var(--ocean);
   overscroll-behavior: none;
 }
-#app * { scrollbar-color: var(--edge) transparent; scrollbar-width: thin; }
+#app ::-webkit-scrollbar-thumb { background-color: var(--edge); }
 #app ::selection { color: #050609; background: #6fe7ee; }
 #app :is(input, textarea, select)::placeholder { color: var(--dim); opacity: 1; }
 #app :is(button, input, textarea, select, [tabindex]):focus-visible {
@@ -315,7 +315,10 @@
   background: var(--crest);
   box-shadow: inset 3px 0 var(--aqua);
 }
-#app :is(.wx-chat-row, .wx-contact-row, .wx-mob-chat-row) { border-bottom: 1px solid var(--line); }
+/* Paint the row edge inside its existing box to preserve v0.9 row heights. */
+#app :is(.wx-chat-row, .wx-contact-row) {
+  background-image: linear-gradient(to top, var(--line) 1px, transparent 1px);
+}
 #app .wx-chat-row.pinned:not(.active) { background-color: var(--surf); box-shadow: inset 3px 0 var(--rust); }
 #app :is(.wx-chat-name, .wx-contact-name, .account-alias, .wx-note-title, .wx-task-card-title,
  .wx-drawer-name, .group-msg-name, .me-cell-label, .me-profile-name, .group-chat-title, .wx-stage-title) {
@@ -556,7 +559,7 @@
   border: 1px solid var(--edge);
   background: var(--sea);
 }
-#app :is(.wx-mob-chat-list, .qq-section, .me-section, .me-profile-card, .wx-mob-chat-list .wx-mob-chat-row.pinned) {
+#app :is(.qq-section, .me-section, .me-profile-card, .wx-mob-chat-list .wx-mob-chat-row.pinned) {
   border: 1px solid var(--line);
   border-radius: 2px;
   background: var(--sea);
@@ -605,7 +608,10 @@
 }
 #app .wx-mobile .group-composer { overflow: visible; background: var(--sea); box-shadow: var(--tile-shadow); }
 #app .wx-mobile .group-input-row :is(.group-chat-input, .composer-input-box) { min-width: 0; }
+#app .wx-mobile .group-input-row { border: 0; box-shadow: inset 0 0 0 1px var(--edge); }
+#app .wx-mobile .group-input-row:focus-within { box-shadow: inset 0 0 0 1px var(--aqua); }
 #app .wx-mobile .group-input-row button { border-radius: 2px; }
+#app .wx-mobile .group-input-row :is(#group-send-btn, #cue-direct-send-btn) { padding-inline: 13px; }
 :root.ios-kb-open #app .wx-mobile { min-height: 0; }
 :root.ios-kb-open #app .wx-mobile .group-composer { padding-bottom: 8px; }
 :root.sharky-typing #app .wx-mobile .group-chat-input {
