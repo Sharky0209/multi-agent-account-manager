@@ -196,11 +196,11 @@ fn parse_hark_billing_summary(node: &Value) -> Option<(Option<String>, Option<u8
         .and_then(|v| v.as_str())
         .map(str::trim)
         .unwrap_or("");
-      let short_plan = if raw_plan.len() >= 5 && raw_plan[..5].eq_ignore_ascii_case("hark ") {
-        raw_plan[5..].trim()
-      } else {
-        raw_plan
-      };
+      let short_plan = raw_plan
+        .split_once(' ')
+        .filter(|(name, _)| name.eq_ignore_ascii_case("hark"))
+        .map(|(_, plan)| plan.trim())
+        .unwrap_or(raw_plan);
       let daily_pct = daily_limit.zip(daily_used).map(|(lim, used)| {
         ((used / lim) * 100.0).round().clamp(0.0, 100.0) as u8
       });
@@ -300,6 +300,8 @@ fn parse_hark_billing_summary(node: &Value) -> Option<(Option<String>, Option<u8
       plan_val = format!("已使用 {up}%");
     } else if let Some(r) = rem {
       plan_val = format!("剩余 {}", r.round() as i64);
+    } else if let Some(count) = used {
+      plan_val = format!("已使用 {count}");
     }
     let detail = QuotaDetail {
       plan_label: plan_name.to_string(),
@@ -2374,6 +2376,25 @@ mod tests {
     assert_eq!(parsed_vals[0]["domain"], ".hark.com");
     assert_eq!(parsed_vals[0]["httpOnly"], true);
     assert_eq!(parsed_vals[0]["secure"], true);
+  }
+
+  #[test]
+  fn billing_keeps_localized_plan_names_and_counts_without_limits() {
+    for name in ["专业版", "hArK 专业版"] {
+      let body = serde_json::json!({
+        "planName": name,
+        "meters": {"dailyLimit": 100, "dailyUsed": 7}
+      });
+      let (_, remaining, detail) = parse_hark_billing_summary(&body).unwrap();
+      assert_eq!(detail.plan_label, "专业版 · 每日");
+      assert_eq!(remaining, Some(93));
+    }
+    let body = serde_json::json!({"usage": {"used": 142}});
+    let (summary, remaining, detail) = parse_hark_billing_summary(&body).unwrap();
+    assert_eq!(summary.as_deref(), Some("已使用 142"));
+    assert_eq!(detail.plan_used_percent, None);
+    assert_eq!(remaining, None);
+    assert!(parse_hark_billing_summary(&serde_json::json!({"usage": {}})).is_none());
   }
 
   #[test]

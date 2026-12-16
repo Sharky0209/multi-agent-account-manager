@@ -34,7 +34,7 @@
 
 | 项 | 使用和验证要点 | 实现位置 |
 | --- | --- | --- |
-| 1 额度 | 手机启动和定时扫描纳入所有未退出的 Muse、Hark 账号，覆盖未开轻量模式的账号。默认间隔 15 分钟，设 0 可关定时检查。导入已保存登录态的网页账号后也会核验。启动、定时和批量核验共享 4 个后台名额，单号超时 75 秒。失败显示原因，联系人行可按账号重试。 | `sm/account_refresh.rs` 的 `schedule_account_refresh` 和 `refresh_lightweight_account_status`、`sm/mod.rs`、`protocol_muse.rs`、`protocol_hark.rs`、`src/main.ts` |
+| 1 额度 | 手机启动和定时扫描纳入所有未退出的 Muse、Hark 账号，覆盖未开轻量模式的账号。默认间隔 15 分钟，设 0 可关定时检查。导入已保存登录态的网页账号后也会核验。启动、定时和批量核验共享 4 个后台名额，单号超时 75 秒。失败显示原因，联系人行可按账号重试。Hark 支持中文套餐名，只有用量而没有上限时显示已用数。 | `sm/account_refresh.rs` 的 `schedule_account_refresh` 和 `refresh_lightweight_account_status`、`sm/mod.rs`、`protocol_muse.rs`、`protocol_hark.rs`、`src/main.ts` |
 | 2 Dot 自动同步 | 保留 POST 的 HTTP 或传输错误。未确认时后台按回执查找，最长 10 分钟，超时保留原因。启动恢复最近一天仍待查的请求。先核对轮次及 ID，再按发送前边界、本轮用户消息和下一个用户消息截断。已认领片段去重。鉴权过期关掉在线点。 | [followup.rs](../../src-tauri/src/protocol_dot/followup.rs)、`protocol_dot.rs`、`sm/group_chat.rs` 的 `watch_pending_dot` 和 `recover_unconfirmed_group_reply`、`sm/account_refresh.rs` |
 | 3 网页保活 | 打开后按账号保留原生网页，设置中可调 1–24，默认 6。超过上限先淘汰最久未用的非置顶后台页，保留当前和置顶页。代理失效、注销或系统回收可使页面失效。 | `sm/mobile_pool.rs`、`sm/webview_lifecycle.rs`、`SharkyPages.swift`、`RecentAccountPages.kt`、两端 `AccountSessionPlugin` |
 | 4 任务卡 | 群顶栏点「任务卡」，建卡、指派或更换成员，切换待办、进行中、卡住、完成。抽屉显示进度与交付物。A2A 自动建卡并跟随接力。 | [group_tasks.rs](../../src-tauri/src/session_manager/group_tasks.rs)、`sm/group_chat.rs`、`sm/group_execution.rs`、`sharky_commands.rs`、`src/main.ts` |
