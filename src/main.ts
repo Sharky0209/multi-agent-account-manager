@@ -128,6 +128,44 @@ type BatchImportAccountsUiResult = {
   }>;
 };
 
+type BatchRow = BatchImportAccountsUiResult["results"][number];
+
+function batchStatus(state: ManagerSnapshot, row: BatchRow): [string, string] {
+  if (!row.ok) return ["error", tBackend(row.error || "导入失败")];
+  const account = state.accounts.find(a => a.uuid === row.uuid);
+  if (!account || isCustomProviderId(account.providerId)) return ["ok", t("已写入")];
+  if (state.refreshingAccounts?.some(key => isSameKey(key, account))) {
+    return ["pending", t("已写入 · 核验中")];
+  }
+  const error = state.quotaErrors?.find(item => isSameKey(item, account))?.message;
+  if (error) return ["error", t("已写入") + " · " + tBackend(error)];
+  if (account.authState === "authenticated") return ["ok", t("已写入 · 已登录")];
+  if (account.authState === "logged_out") return ["error", t("已写入 · 需重新登录")];
+  return ["pending", t("已写入 · 待核验")];
+}
+
+function renderBatchRow(state: ManagerSnapshot, row: BatchRow): string {
+  const [status, label] = batchStatus(state, row);
+  return `<div class="sharky-batch-row ${status}"><b>#${row.index + 1}</b> ${escapeHtml(row.alias || t("未命名"))} · <span data-batch-status="${row.index}">${escapeHtml(label)}</span></div>`;
+}
+
+// Keep the form, scroll position and focus intact as each profile finishes.
+function patchBatchResults(state: ManagerSnapshot): boolean {
+  if (modal.kind !== "add" || !modal.batchMode || !modal.batchResult || state.conflicts.length) return false;
+  const list = document.getElementById("batch-results");
+  if (!list) return false;
+  const rows = modal.batchResult.results;
+  list.querySelectorAll<HTMLElement>("[data-batch-status]").forEach(el => {
+    const row = rows[Number(el.dataset.batchStatus)];
+    if (!row) return;
+    const [status, label] = batchStatus(state, row);
+    if (el.textContent !== label) el.textContent = label;
+    const cls = "sharky-batch-row " + status;
+    if (el.parentElement && el.parentElement.className !== cls) el.parentElement.className = cls;
+  });
+  return true;
+}
+
 function parseBatchCookieItems(
   rawText: string,
   uploadedFiles: BatchCookieItemDraft[] = []
@@ -8749,12 +8787,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 </div>
               </div>
               <textarea id="modal-batch-cookie-input" class="modal-textarea compact-cookie-textarea" rows="5" placeholder="${tHtml("每行一条：a=1; b=2 或 备注----a=1; b=2\n多份 Netscape / JSON 可用独立行 --- 分隔，或直接点右上角批量选择多个 Cookie 文件")}" ${saving ? "disabled" : ""}>${escapeHtml(accountModal.batchTextDraft ?? "")}</textarea>
-              <div class="modal-hint" id="modal-batch-count-hint">${tHtml("已识别 {0} 个待导入账号（将统一应用上方代理与时区设置，备注留空自动提取登录邮箱）", String(batchItems.length))}</div>
+              <div class="modal-hint" id="modal-batch-count-hint">${accountModal.batchResult ? tHtml("可粘贴或选择下一批文件继续导入。") : tHtml("已识别 {0} 个待导入账号（将统一应用上方代理与时区设置，备注留空自动提取登录邮箱）", String(batchItems.length))}</div>
               ${accountModal.batchResult ? `
                 <div id="batch-results" class="sharky-batch-results" role="status">
                   <strong>本地导入成功 ${accountModal.batchResult.succeeded} 个，失败 ${accountModal.batchResult.failed} 个</strong>
-                  <p>检查格式、域名、有效期、重复项和写入结果。在线状态由账号刷新确认。</p>
-                  ${accountModal.batchResult.results.map((r) => `<div class="sharky-batch-row ${r.ok ? "ok" : "error"}"><b>#${r.index + 1}</b> ${escapeHtml(r.alias || "未命名")} · ${r.ok ? "已写入" : escapeHtml(tBackend(r.error || "导入失败"))}</div>`).join("")}
+                  <p>已检查格式、域名、有效期和重复项。登录状态和额度将在后台逐个核验，可以先关闭本页。</p>
+                  ${accountModal.batchResult.results.map(row => renderBatchRow(state, row)).join("")}
                 </div>
               ` : ""}
             </div>
@@ -24582,6 +24620,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         render();
         const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
         try {
+          const seqBefore = snapshotEventSeq;
           const res = await invoke<BatchImportAccountsUiResult & { snapshot: ManagerSnapshot }>(
             "batch_import_accounts",
             {
@@ -24594,7 +24633,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               proxyViaRelay,
             }
           );
-          snapshot = res.snapshot;
+          // A fast status check may have arrived before the import command returns.
+          if (!snapshot || snapshotEventSeq === seqBefore ||
+              res.results.some(r => r.ok && !snapshot?.accounts.some(a => a.uuid === r.uuid))) {
+            snapshot = res.snapshot;
+          }
           syncViewModeFromSnapshot(snapshot);
           currentModal.batchResult = {
             total: res.total,
@@ -25939,7 +25982,7 @@ async function bootstrap(): Promise<void> {
         pendingRenderAfterComposition = false;
       }
     }
-    if (shouldDeferStateChangedWhileModalOpen(prevSnapshot, nextSnapshot)) {
+    if (patchBatchResults(nextSnapshot) || shouldDeferStateChangedWhileModalOpen(prevSnapshot, nextSnapshot)) {
       snapshot = nextSnapshot;
       syncViewModeFromSnapshot(snapshot);
       if (snapshot.activeAccount || !snapshot.switchingAccount) {

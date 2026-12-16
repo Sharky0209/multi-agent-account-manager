@@ -68,6 +68,7 @@ impl SessionManager {
     let hosts = spec.cookie_hosts();
     let mut seen = HashSet::new();
     let mut results = Vec::with_capacity(items.len());
+    let mut written = Vec::new();
     for (index, item) in items.into_iter().enumerate() {
       let name = item.alias.as_deref().unwrap_or_default().trim();
       let alias = if name.chars().count() > 60 || name.contains(['\n', '\r', '=', ';']) {
@@ -107,7 +108,8 @@ impl SessionManager {
             .await
           {
             Ok((_, key, label, _)) => {
-              result.uuid = Some(key.uuid);
+              result.uuid = Some(key.uuid.clone());
+              written.push(key);
               result.alias = label;
               result.ok = true;
             }
@@ -121,6 +123,7 @@ impl SessionManager {
     let succeeded = results.iter().filter(|r| r.ok).count();
     let snapshot = self.get_snapshot().await;
     self.emit_snapshot(app, &snapshot);
+    self.enqueue_account_refresh(app, written);
     Ok(BatchImportAccountsResult {
       snapshot,
       total,

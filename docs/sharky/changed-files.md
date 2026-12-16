@@ -2,7 +2,7 @@
 
 [功能和截图](README.md) · [验证结果](verification.md) · [GitHub 对比](https://github.com/Sharky0209/multi-agent-account-manager/compare/d3a228e...main)
 
-依据 `git diff --name-status --no-renames d3a228e` 统计，共 207 个路径，新增 69、修改 126、移除 12。移除文件链接指向上游版本。
+依据 `git diff --name-status --no-renames d3a228e` 统计，共 211 个路径，新增 73、修改 126、移除 12。移除文件链接指向上游版本。
 
 | 变更 | 仓库路径 |
 | --- | --- |
@@ -27,6 +27,9 @@
 | 新增 | [`docs/sharky/screenshots/desktop-group.png`](../../docs/sharky/screenshots/desktop-group.png) |
 | 新增 | [`docs/sharky/screenshots/desktop-quote.png`](../../docs/sharky/screenshots/desktop-quote.png) |
 | 新增 | [`docs/sharky/screenshots/desktop-tools.png`](../../docs/sharky/screenshots/desktop-tools.png) |
+| 新增 | [`docs/sharky/screenshots/local-dot-pending.png`](../../docs/sharky/screenshots/local-dot-pending.png) |
+| 新增 | [`docs/sharky/screenshots/local-dot-recovered.png`](../../docs/sharky/screenshots/local-dot-recovered.png) |
+| 新增 | [`docs/sharky/screenshots/mobile-batch.png`](../../docs/sharky/screenshots/mobile-batch.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-contacts.png`](../../docs/sharky/screenshots/mobile-contacts.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-denver.png`](../../docs/sharky/screenshots/mobile-denver.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-direct-keyboard.png`](../../docs/sharky/screenshots/mobile-direct-keyboard.png) |
@@ -164,6 +167,7 @@
 | 修改 | [`src-tauri/src/protocol_hark.rs`](../../src-tauri/src/protocol_hark.rs) |
 | 修改 | [`src-tauri/src/protocol_muse.rs`](../../src-tauri/src/protocol_muse.rs) |
 | 新增 | [`src-tauri/src/protocol_muse/drawer.rs`](../../src-tauri/src/protocol_muse/drawer.rs) |
+| 新增 | [`src-tauri/src/protocol_muse/quiet_socket.rs`](../../src-tauri/src/protocol_muse/quiet_socket.rs) |
 | 新增 | [`src-tauri/src/protocol_muse/sharky_sessions.rs`](../../src-tauri/src/protocol_muse/sharky_sessions.rs) |
 | 修改 | [`src-tauri/src/proxy_bridge.rs`](../../src-tauri/src/proxy_bridge.rs) |
 | 修改 | [`src-tauri/src/self_hosted_sync.rs`](../../src-tauri/src/self_hosted_sync.rs) |

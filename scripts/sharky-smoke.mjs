@@ -102,6 +102,10 @@ function fixture({ platform, group }) {
   window.__sharkyCalls = [];
   let publish, stream;
   window.__testSnapshot = (event) => {
+    if (event === "batchChecked") {
+      state.refreshingAccounts = [];
+      state.quotaErrors = [{ ...keys[1], message: "Muse 额度接口返回 HTTP 503" }];
+    }
     if (event === "avatar") accounts[8].avatarUrl = picture(6);
     if (event === "standalone") accounts[0].proxyUrl = location.origin + "/?hidden=sample";
     if (event === "quote") messages.push({ ...message(8, -1, "请复查潮汐时刻表。"),
@@ -156,6 +160,13 @@ function fixture({ platform, group }) {
           baseUrl: "http://127.0.0.1:19735/v1", apiKey: "", lanUrls: [], activePools: 0, totalRequests: 0 };
       }
       if (cmd === "check_desktop_control_permissions") throw new Error("Not a native test");
+      if (cmd === "batch_import_accounts") {
+        state.refreshingAccounts = keys.slice(0, 2);
+        return { snapshot: structuredClone(state), total: 3, succeeded: 2, failed: 1,
+          results: args.items.map((item, index) => index === 2
+            ? { index, alias: item.alias, ok: false, error: "重复项" }
+            : { index, alias: item.alias, ok: true, uuid: keys[index].uuid }) };
+      }
       if (cmd === "trigger_quota_sync") {
         state.quotaErrors = [];
         return structuredClone(state);
@@ -170,6 +181,7 @@ function fixture({ platform, group }) {
 }
 
 const output = process.env.SHARKY_SHOTS;
+const mobilePlatform = process.env.SHARKY_MOBILE === "android" ? "android" : "ios";
 if (output) await mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath: process.env.SHARKY_CHROMIUM, headless: true });
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
@@ -450,7 +462,29 @@ try {
   await desktop.waitForSelector("#gw-port-input");
   await shot(desktop, "desktop-gateway");
 
-  const mobile = await open("ios", false, 393, 852);
+  const batch = await open(mobilePlatform, false, 430, 932);
+  await batch.locator('[data-mobile-tab="contacts"]').click();
+  await batch.locator('[data-quick-add-provider="muse"]').first().click();
+  await batch.locator('[data-add-mode="batch"]').click();
+  await batch.locator("#modal-batch-cookie-input").fill("海面----theme=dark\n潮汐----theme=light\n重复----theme=light");
+  await batch.locator("#modal-confirm-btn").click();
+  const rows = batch.locator(".sharky-batch-row");
+  await rows.first().waitFor();
+  assert.equal(await rows.count(), 3);
+  assert.match(await rows.first().innerText(), /核验中/);
+  assert.match(await rows.nth(2).innerText(), /重复项/);
+  await batch.locator("#modal-batch-cookie-input").focus();
+  await batch.evaluate(() => window.__testSnapshot("batchChecked"));
+  assert.match(await rows.first().innerText(), /已登录/);
+  assert.match(await rows.nth(1).innerText(), /HTTP 503/);
+  assert.equal(await batch.evaluate(() => document.activeElement.id), "modal-batch-cookie-input");
+  assert.doesNotMatch(await batch.locator("#batch-results").innerText(), /theme=/);
+  await batch.locator("#modal-batch-cookie-input").blur();
+  await batch.locator("#modal-confirm-btn").scrollIntoViewIfNeeded();
+  await shot(batch, "mobile-batch");
+  await batch.close();
+
+  const mobile = await open(mobilePlatform, false, 393, 852);
   await shot(mobile, "mobile-messages");
   for (const index of [0, 5, 8]) {
     assert.equal(await mobile.locator(`.wx-mob-chat-row[data-switch-uuid="sample-${index}"] [data-remove-uuid]`).count(), 0);
@@ -489,7 +523,7 @@ try {
   await checkProse(mobile, true);
   await checkKeyboard(mobile, "#cue-direct-input", "mobile-direct-keyboard");
 
-  const group = await open("ios", true, 393, 852);
+  const group = await open(mobilePlatform, true, 393, 852);
   await checkRelayPaint(group);
   await group.reload();
   await group.waitForSelector("#group-chat-input");

@@ -37,8 +37,7 @@ fn should_refresh(provider: &ProviderId, auth: AuthState, lightweight: bool, mob
     return auth != AuthState::LoggedOut
       && (mobile || lightweight || auth == AuthState::Authenticated);
   }
-  auth == AuthState::Authenticated
-    && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue())
+  auth != AuthState::LoggedOut && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue())
 }
 
 impl SessionManager {
@@ -63,12 +62,34 @@ impl SessionManager {
         })
         .collect::<Vec<_>>()
     };
+    self.enqueue_account_refresh(app, keys);
+  }
+
+  // Imported accounts begin in Unknown state. Check just the successfully
+  // written profiles without opening a page or delaying the import response.
+  pub(super) fn enqueue_account_refresh(self: &Arc<Self>, app: &AppHandle, keys: Vec<AccountKey>) {
+    if keys.is_empty() {
+      return;
+    }
     let (mgr, app) = (Arc::clone(self), app.clone());
     tauri::async_runtime::spawn(async move {
       futures_util::stream::iter(keys)
         .for_each_concurrent(4, |key| {
           let (mgr, app) = (Arc::clone(&mgr), app.clone());
           async move {
+            // Startup, imports and timers may overlap. Share their concurrency
+            // budget and recheck the account in case it was signed out in line.
+            let Ok(_slot) = mgr.background_refresh_slots.acquire().await else {
+              return;
+            };
+            let eligible = mgr.inner.lock().await.store.accounts.iter().any(|a| {
+              a.provider_id == key.provider_id
+                && a.uuid == key.uuid
+                && should_refresh(&a.provider_id, a.auth_state, a.lightweight_chat, true)
+            });
+            if !eligible {
+              return;
+            }
             let _ = mgr
               .refresh_lightweight_account_status(&app, key, false)
               .await;
@@ -318,6 +339,26 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn imported_profiles_are_checked_before_webview_login_and_skip_explicit_logout() {
+    for provider in [
+      ProviderId::muse(),
+      ProviderId::hark(),
+      ProviderId::dot(),
+      ProviderId::cue(),
+      ProviderId::xiaodou(),
+    ] {
+      assert!(should_refresh(&provider, AuthState::Unknown, false, true));
+      assert!(!should_refresh(&provider, AuthState::LoggedOut, true, true));
+    }
+    assert!(should_refresh(
+      &ProviderId::dot(),
+      AuthState::Unknown,
+      true,
+      false
+    ));
+  }
+
   #[test]
   fn all_six_mobile_web_accounts_are_eligible_on_startup_and_timer() {
     let accounts = [false, false, false, true, false, true];

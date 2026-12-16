@@ -98,6 +98,8 @@ fn extract_muse_session_id(val: &Value) -> Option<String> {
 mod drawer;
 #[cfg(mobile)]
 pub(crate) use drawer::list_sessions;
+#[cfg(test)]
+mod quiet_socket;
 mod sharky_sessions;
 pub use sharky_sessions::{GroupReceipt, group_session_from_binding, group_session_binding,
   send_group_reply, recover_group_reply};
@@ -4904,6 +4906,9 @@ async fn stream_muse_reply_with_session(
   let hard_deadline = started_at + Duration::from_secs(360);
   let mut idle_deadline = started_at + Duration::from_secs(90);
   let mut last_probe_at = Instant::now();
+  // Approval polling also runs on a quiet socket. Sharing its clock starves
+  // history recovery when every read times out after the stream ends.
+  let mut last_history_probe_at = Instant::now();
   let mut auto_rounds = 0usize;
   let mut state = MuseStreamState {
     reply_text: String::new(),
@@ -5013,8 +5018,9 @@ async fn stream_muse_reply_with_session(
     }
 
     if conn.group_turn.is_some() && state.chat_stream_ended && state.reply_text.is_empty()
-      && last_probe_at.elapsed() >= Duration::from_secs(2)
+      && last_history_probe_at.elapsed() >= Duration::from_secs(2)
     {
+      last_history_probe_at = Instant::now();
       // Some daemon versions omit origin metadata on deltas. Only the scoped
       // history anchored to our own user node may fill in those gaps.
       try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;

@@ -12,6 +12,7 @@ import json
 import os
 import secrets
 import threading
+import time
 import uuid
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -139,4 +140,22 @@ def check_batch(ui):
     assert [r[0] for r in full["rows"]] == list(range(100))
     assert len({uuid.UUID(r[2]) for r in full["rows"]}) == 100
     assert full["count"] == ui.call()["accounts"] == 101
-    print("Batch sizes 0/100/101 and five mixed results passed, 100 distinct profile IDs", flush=True)
+    # Linux has no protocol cookie reader. Each write must still leave the
+    # queue and expose the per-account platform error instead of staying busy.
+    expected = {row[2] for row in mixed["rows"] + full["rows"] if row[1]}
+    deadline = time.monotonic() + 35
+    while True:
+        state = ui.request(ui.session + "/execute/async", {
+            "script": """
+                const done = arguments[0];
+                window.__TAURI_INTERNALS__.invoke('get_manager_state').then(r => done({
+                    pending:r.refreshingAccounts.length,
+                    errors:r.quotaErrors.filter(e=>e.message.includes("不支持协议 Cookie 读取")).map(e=>e.uuid)
+                }));
+            """, "args": []})
+        assert state["pending"] <= 4
+        if not state["pending"] and set(state["errors"]) == expected:
+            break
+        assert time.monotonic() < deadline, "Imported web profiles were not all checked"
+        time.sleep(0.1)
+    print("Batch sizes 0/100/101, five mixed results and 101 automatic Linux status checks passed", flush=True)

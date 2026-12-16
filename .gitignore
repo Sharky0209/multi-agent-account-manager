@@ -36,3 +36,6 @@ src/extensions/local/
 /public/fonts/zpix.woff2
 /src-tauri/fonts/zpix.ttf
 /src-tauri/plugins/account-session/android/src/main/assets/zpix.ttf
+
+# Local Python desktop tests
+/scripts/__pycache__/

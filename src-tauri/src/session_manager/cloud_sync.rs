@@ -1314,6 +1314,7 @@ impl SessionManager {
 
     self.emit_snapshot(app, &snap);
 
+    let mut web_profiles = Vec::new();
     for key in &refreshed_keys {
       if key.provider_id.is_cue() {
         let _ = self.refresh_cue_account_status(app, &key.uuid).await;
@@ -1334,9 +1335,12 @@ impl SessionManager {
           let _ = self
             .refresh_lightweight_account_status(app, key.clone(), false)
             .await;
+        } else {
+          web_profiles.push(key.clone());
         }
       }
     }
+    self.enqueue_account_refresh(app, web_profiles);
 
     #[cfg(desktop)]
     for key in &refreshed_keys {
