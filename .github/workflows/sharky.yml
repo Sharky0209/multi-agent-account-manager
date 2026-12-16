@@ -1,0 +1,96 @@
+name: Sharky · iOS + Windows
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 · NSIS
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - run: npm ci
+      - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
+      - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
+      - name: Verify installer and record SHA256
+        shell: pwsh
+        run: |
+          $files = @(Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe)
+          if ($files.Count -ne 1 -or $files[0].Length -lt 1MB) { throw 'Missing installer' }
+          $hash = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          "$hash  $($files[0].Name)" | Tee-Object -FilePath SHA256SUMS
+          "$hash  $($files[0].Name)" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sharky-windows-x64-nsis
+          path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+
+  ios:
+    name: iOS arm64 · Unsigned IPA
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version: '1.25.x'
+          cache-dependency-path: src-tauri/mobile-sing-box/go.sum
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ./src-tauri -> target
+      - name: Install iOS build tools
+        run: |
+          for pkg in xcodegen libimobiledevice cocoapods; do
+            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
+          done
+      - run: npm ci
+      - run: bash scripts/build-ios-ipa.sh
+      - name: Verify unsigned package and record SHA256
+        working-directory: src-tauri/target/ios
+        run: |
+          mv account-manager-ios-unsigned.ipa Sharky-unsigned.ipa
+          unzip -tq Sharky-unsigned.ipa
+          unzip -q Sharky-unsigned.ipa -d verification
+          app=$(find verification/Payload -maxdepth 1 -name '*.app' -type d -print -quit)
+          test -s "$app/Info.plist"
+          test -s "$app/AppIcon60x60@3x.png"
+          test ! -e "$app/embedded.mobileprovision"
+          test ! -e "$app/_CodeSignature"
+          test -x "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          shasum -a 256 Sharky-unsigned.ipa | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sharky-ios-unsigned-ipa
+          path: src-tauri/target/ios/Sharky-unsigned.ipa
+          if-no-files-found: error
+          compression-level: 0
