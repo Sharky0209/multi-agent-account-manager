@@ -68,6 +68,7 @@ impl SessionManager {
   pub(super) fn is_account_group_eligible(acc: &AccountRecord, now: u64) -> bool {
     resolve_provider(&acc.provider_id).is_some_and(|s| s.info.enabled)
       && acc.auth_state == AuthState::Authenticated
+      && acc.validate_dedicated_route().is_ok()
       && acc.cookie_expires_at_ms.is_none_or(|exp| exp > now)
   }
 
@@ -1482,34 +1483,53 @@ impl SessionManager {
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
+  // Preserve the complete roster when interpreting an explicit @. Otherwise
+  // a temporarily offline member can disappear from the parser and turn a
+  // direct request into a broadcast, or mark an unfinished relay as done.
+  pub(super) fn group_roster(
+    locked: &InnerState,
+    group: &GroupChatRecord,
+  ) -> Vec<(AccountKey, String)> {
+    group.members.iter().filter_map(|member| {
+      Self::resolve_member_alias_locked(locked, member).map(|name| (member.clone(), name))
+    }).collect()
+  }
+
+  pub(super) fn check_group_recipient(
+    locked: &InnerState,
+    group: &GroupChatRecord,
+    key: &AccountKey,
+  ) -> Result<(), (GroupReplyStatus, String)> {
+    let blocked = |reason: &str| (GroupReplyStatus::Error, reason.to_string());
+    if !group.members.contains(key) { return Err(blocked("指定成员已离开当前群聊，无法继续发送")); }
+    if key.provider_id.is_external() {
+      return if locked.store.external_agents.iter().any(|a| a.account_key() == *key) {
+        Ok(())
+      } else { Err(blocked("指定的 API/CLI 成员已移除")) };
+    }
+    let account = Self::find_group_member_account_locked(locked, key)
+      .ok_or_else(|| blocked("未找到指定成员账号"))?;
+    if account.auth_state == AuthState::LoggedOut
+      || account.cookie_expires_at_ms.is_some_and(|exp| exp <= now_ms())
+    {
+      return Err((GroupReplyStatus::NeedsAuth, "成员授权已到期，请重新登录后重试此步".into()));
+    }
+    if !resolve_provider(&account.provider_id).is_some_and(|s| s.info.enabled) {
+      return Err(blocked("此成员的平台不可用"));
+    }
+    account.validate_dedicated_route().map_err(|e| blocked(&e))?;
+    if let Some(err) = locked.account_page_errors.get(&base_account_key(key)) { return Err(blocked(err)); }
+    Ok(())
+  }
+
   pub(super) fn collect_group_eligible_members_locked(
     locked: &InnerState,
     g_idx: usize,
   ) -> Vec<(AccountKey, String)> {
-    let mut eligible_members = Vec::new();
-    for member in &locked.store.group_chats[g_idx].members {
-      if member.provider_id.is_external() {
-        if let Some(ext) = locked
-          .store
-          .external_agents
-          .iter()
-          .find(|e| &e.account_key() == member)
-        {
-          eligible_members.push((member.clone(), ext.name.clone()));
-        }
-      } else if let Some(acc) = Self::find_group_member_account_locked(locked, member) {
-        let base_key = base_account_key(member);
-        if acc.auth_state != AuthState::LoggedOut
-          && resolve_provider(&acc.provider_id).is_some_and(|s| s.info.enabled)
-          && !locked.account_page_errors.contains_key(&base_key)
-        {
-          let label = Self::resolve_member_alias_locked(locked, member)
-            .unwrap_or_else(|| acc.alias.clone());
-          eligible_members.push((member.clone(), label));
-        }
-      }
-    }
-    eligible_members
+    let group = &locked.store.group_chats[g_idx];
+    Self::group_roster(locked, group).into_iter()
+      .filter(|(key, _)| Self::check_group_recipient(locked, group, key).is_ok())
+      .collect()
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -1891,7 +1911,18 @@ impl SessionManager {
         } else {
           None
         };
-        let (mention_all, mentioned) = Self::parse_at_mentions(&trimmed, &eligible_members);
+        let group = &locked.store.group_chats[g_idx];
+        let roster = Self::group_roster(&locked, group);
+        let (mention_all, mentioned) = Self::parse_at_mentions(&trimmed, &roster);
+        if active_template.is_none() && !mention_all && !mentioned.is_empty() {
+          let count = if group.workflow_mode == GroupWorkflowMode::A2aRelay { 1 } else { mentioned.len() };
+          for key in mentioned.iter().take(count) {
+            if let Err((_, err)) = Self::check_group_recipient(&locked, group, key) {
+              let alias = Self::resolve_member_alias_locked(&locked, key).unwrap_or_default();
+              return Err(format!("@{alias} 无法接收消息。{err}"));
+            }
+          }
+        }
         let has_explicit_targets = target_members.as_ref().is_some_and(|v| !v.is_empty())
           || auto_channels.as_ref().is_some_and(|v| !v.is_empty())
           || mention_all
@@ -2970,21 +3001,8 @@ impl SessionManager {
           .as_deref()
           .and_then(ProviderId::parse);
 
-        let member_available = if member_key.provider_id.is_external() {
-          locked
-            .store
-            .external_agents
-            .iter()
-            .any(|e| e.account_key() == member_key)
-        } else {
-          Self::find_group_member_account_locked(&locked, &member_key).is_some_and(|acc| {
-            acc.auth_state != AuthState::LoggedOut
-              && resolve_provider(&acc.provider_id).is_some_and(|s| s.info.enabled)
-          })
-        };
-        if !member_available {
-          return Err("该成员当前未登录或配置不可用，请先检查成员状态".to_string());
-        }
+        Self::check_group_recipient(&locked, &locked.store.group_chats[g_idx], &member_key)
+          .map_err(|(_, e)| e)?;
 
         let group = &locked.store.group_chats[g_idx];
         let mut task = if let Some(task) = target_msg.task.as_deref() {

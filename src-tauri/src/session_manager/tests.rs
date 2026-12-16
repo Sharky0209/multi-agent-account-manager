@@ -1259,6 +1259,17 @@
 
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
     assert_eq!(eligible, vec![(k2.clone(), "Muse-Ok".to_string())]);
+    // An offline member must still be addressable, with an error on the
+    // actual recipient. The relay can retry that same step after recovery.
+    let group = &locked.store.group_chats[0];
+    let roster = SessionManager::group_roster(&locked, group);
+    let selected = SessionManager::select_a2a_relay_targets(
+      "@Muse-Err 请接手", &k2, &roster, &[], 1, true, 0,
+    );
+    assert_eq!(selected, vec![k1.clone()]);
+    let (status, reason) = SessionManager::check_group_recipient(&locked, group, &k1).unwrap_err();
+    assert_eq!(status, GroupReplyStatus::Error);
+    assert!(reason.contains("代理"));
 
     let (snap_recovered, became_auth, _, _, _) = SessionManager::apply_detected_metadata_locked(
       &mut locked,
@@ -1274,6 +1285,7 @@
     assert!(!became_auth);
     let snap_recovered = snap_recovered.expect("should emit snapshot when clearing page error");
     assert!(snap_recovered.account_errors.is_empty());
+    assert!(SessionManager::check_group_recipient(&locked, &locked.store.group_chats[0], &k1).is_ok());
     assert_eq!(
       SessionManager::collect_group_eligible_members_locked(&locked, 0).len(),
       2

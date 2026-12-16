@@ -954,6 +954,12 @@ impl SessionManager {
   ) -> Option<String> {
     let transport = {
       let mut locked = self.inner.lock().await;
+      let group = locked.store.group_chats.iter().find(|group| group.id == group_id)?;
+      if let Err((status, reason)) = Self::check_group_recipient(&locked, group, member_key) {
+        drop(locked);
+        self.update_group_message_state(app, group_id, msg_id, status, None, Some(Some(reason)), true).await;
+        return None;
+      }
       let message = locked.store.group_chats.iter_mut().find(|group| group.id == group_id)?
         .messages.iter_mut().find(|message| message.id == msg_id)?;
       if message.status == GroupReplyStatus::Error
@@ -3104,13 +3110,15 @@ impl SessionManager {
           .filter_map(|message| message.sender.clone())
           .collect();
 
+        let roster = Self::group_roster(&locked, &locked.store.group_chats[g_idx]);
         let explicit_targets = if active_tpl.is_some() || reply_text.trim().is_empty() {
           Vec::new()
         } else {
+          let (all, _) = Self::parse_at_mentions(&reply_text, &roster);
           Self::select_a2a_relay_targets(
             &reply_text,
             &actual_key,
-            &eligible_members,
+            if all { &eligible_members } else { &roster },
             &visited,
             1,
             allow_return,
@@ -3190,16 +3198,10 @@ impl SessionManager {
           let next_idx = (*cur_step_idx) + 1;
           if next_idx < tpl.steps.len() {
             let step = &tpl.steps[next_idx];
-            if eligible_members.iter().any(|(k, _)| *k == step.member) {
-              next_targets.push(step.member.clone());
-              next_template_step = Some(Self::build_template_step_context(tpl, next_idx, false));
-            } else {
-              blocked_reason = Some(format!(
-                "接力模板第 {}/{} 步成员当前不可用或已离开群聊",
-                next_idx + 1,
-                tpl.steps.len()
-              ));
-            }
+            // Queue the step even when unavailable. The common recipient
+            // check will block it before I/O and retain this step for retry.
+            next_targets.push(step.member.clone());
+            next_template_step = Some(Self::build_template_step_context(tpl, next_idx, false));
           }
         }
       } else if is_a2a_mode {

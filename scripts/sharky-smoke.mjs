@@ -93,7 +93,7 @@ function fixture({ platform, group }) {
     globalShortcutActive: false, globalShortcutError: null, groupChats, activeGroupId: group ? "coast" : null,
     externalAgents: [], cueDirectChats: [{ providerId: "muse", accountUuid: keys[0].uuid,
       messages: [message(4, -1, "明天带什么设备？"), message(5, 0, "防水相机、备用电池和纸质地图。")] }],
-    proxyPools: [], accountErrors: [], quotaErrors: [{ ...keys[1], message: "请求超时，请检查网络" }],
+    proxyPools: [], accountErrors: [{ ...keys[5], message: "未绑定专用节点，已阻止直连" }], quotaErrors: [{ ...keys[1], message: "请求超时，请检查网络" }],
     refreshingAccounts: [], promptTemplates: [{ id: "report", shortcut: "汇报", title: "只说结论与影响", content: "说人话，只报结论。" }],
     customProviders: [], notes: [],
   };
@@ -387,6 +387,9 @@ try {
   const desktop = await open("windows", true, 1344, 864);
   assert.ok(await desktop.evaluate(() => document.fonts.check("24px Zpix", "Sharky")));
   await shot(desktop, "desktop-group");
+  const quota = desktop.locator('.wx-chat-row[data-switch-uuid="sample-0"] .wx-quota-text-wide');
+  assert.equal(await quota.evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
+  assert.match(await quota.innerText(), /日18% 周26%/);
   await checkProse(desktop, false);
   await desktop.locator('[data-desktop-tab="contacts"]').first().click();
   await shot(desktop, "desktop-contacts");
@@ -402,6 +405,7 @@ try {
   const listAvatar = i => mobile.locator(`.wx-mob-chat-row[data-switch-uuid="sample-${i}"] .wx-avatar-img`);
   const savedPhotos = await Promise.all([0, 1, 8, 9].map(i => listAvatar(i).getAttribute("src")));
   assert.equal(new Set(savedPhotos).size, 4);
+  assert.equal(await mobile.locator('.wx-mob-chat-row[data-switch-uuid="sample-5"] .wx-presence-dot.online').count(), 0);
   const dotRow = mobile.locator('.wx-mob-chat-row[data-switch-uuid="sample-8"]');
   await dotRow.locator(".wx-presence-dot.online").waitFor();
   await mobile.evaluate(() => window.__testSnapshot("expired"));
@@ -477,6 +481,8 @@ try {
   await group.waitForSelector("#group-open-tasks-drawer-btn");
   await group.locator("#group-open-tasks-drawer-btn").click();
   await shot(group, "mobile-tasks");
+  assert.equal(await group.locator(".sharky-board-progress").getAttribute("value"), "1");
+  assert.match(await group.locator(".wx-detail-drawer").innerText(), /已完成任务\s*1\s*\/\s*4/);
   await group.locator('[data-task-card-status-id="card-3"]').selectOption("in_progress");
   await group.waitForSelector(".status-in_progress [data-task-owner=card-3]");
   await group.locator('[data-task-owner="card-3"]').selectOption("muse::sample-2");

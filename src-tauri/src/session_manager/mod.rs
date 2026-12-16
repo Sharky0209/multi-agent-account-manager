@@ -2129,7 +2129,7 @@ impl SessionManager {
         .collect();
       providers.sort_by_key(|p| rank.get(p.id.as_str()).copied().unwrap_or(usize::MAX));
     }
-    let account_errors = locked
+    let mut account_errors = locked
       .account_page_errors
       .iter()
       .map(|(k, msg)| AccountPageError {
@@ -2138,6 +2138,18 @@ impl SessionManager {
         message: msg.clone(),
       })
       .collect::<Vec<_>>();
+
+    // An unbound dedicated account cannot be online, even before its first
+    // quota refresh or before the user opens the page.
+    for account in locked.store.accounts.iter().filter(|a| a.dedicated_proxy_required) {
+      if let Err(message) = account.validate_dedicated_route() {
+        if !account_errors.iter().any(|e| e.uuid == account.uuid && e.provider_id == account.provider_id) {
+          account_errors.push(AccountPageError {
+            provider_id: account.provider_id.clone(), uuid: account.uuid.clone(), message,
+          });
+        }
+      }
+    }
 
     ManagerSnapshot {
       platform: current_platform_name(),

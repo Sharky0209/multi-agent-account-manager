@@ -3503,6 +3503,11 @@ function isCustomProviderId(providerId: string): boolean {
   return providerId.startsWith("custom-");
 }
 
+function missingDedicatedRoute(acc: AccountRecord): boolean {
+  return Boolean(acc.dedicatedProxyRequired && (acc.proxyViaRelay ||
+    (acc.proxyPoolId ? !acc.proxyPoolNodeId : !acc.proxyUrl)));
+}
+
 function resolveAccountPresence(
   state: ManagerSnapshot,
   acc: AccountRecord
@@ -3526,7 +3531,11 @@ function resolveAccountPresence(
       resetText: "",
     };
   }
-  if (acc.authState === "logged_out" || Boolean(pageError)) {
+  if (missingDedicatedRoute(acc)) {
+    return { state: "offline", label: t("未绑定专用节点，已阻止直连"), resetText: "" };
+  }
+  if (acc.authState === "logged_out" || Boolean(pageError) ||
+      (typeof acc.cookieExpiresAtMs === "number" && acc.cookieExpiresAtMs <= Date.now())) {
     return {
       state: "offline",
       label: pageError ? t("异常") : t("需重登"),
@@ -3599,7 +3608,7 @@ function formatCompactSidebarReset(raw: string | null): string {
   if (!/(重置|有效|后|天|小时|分|秒|reset|expire|valid|\d)/i.test(short)) {
     return "";
   }
-  return short.replace(/^约\s*/, "").trim();
+  return short.replace(/^约\s*/, "").replace(/\s*重置$/, "").trim();
 }
 
 function buildSidebarQuotaSummary(
@@ -3655,7 +3664,9 @@ function buildSidebarQuotaSummary(
       if (primaryPct !== null) parts.push(t(primaryKey, primaryPct));
       if (secondaryPct !== null) parts.push(t(secondaryKey, secondaryPct));
       const fallback = tBackend(splitQuotaValue(d.planValue).main || acc.quotaText || "");
-      const wideText = parts.length > 0 ? parts.join(" · ") : fallback;
+      const wideText = parts.length > 0
+        ? parts.map(text => text.replace(/^([日周月])\s+/, "$1")).join(" ")
+        : fallback;
       const narrowText = primaryPct !== null ? t(primaryKey, primaryPct) : fallback;
       return {
         tone,
@@ -4560,7 +4571,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const isAlertSub = presence.state === "offline" || presence.state === "limited";
     let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
     if (presence.state === "offline") {
-      preview = pageError ? tBackend(pageError) : t("登录态失效，请重登");
+      preview = missingDedicatedRoute(acc) ? presence.label : pageError ? tBackend(pageError) : t("登录态失效，请重登");
     } else if (presence.state === "limited" && !lastDirect) {
       preview = t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "");
     } else if (lastDirect) {
@@ -5317,7 +5328,7 @@ function renderDesktopDetailDrawer(
               <span class="wx-brand-tag group">${escapeHtml(modeLabel)}</span>
             </div>
             <div class="wx-drawer-kv"><span>${tHtml("成员数量")}</span><strong>${tHtml("{0} 个", group.members.length)}</strong></div>
-            <div class="wx-drawer-kv"><span>${tHtml("进行中任务")}</span><strong>${tHtml("{0} / {1}", activeCardCount, cards.length)}</strong></div>
+            <div class="wx-drawer-kv"><span>${tHtml("已完成任务")}</span><strong>${tHtml("{0} / {1}", cards.length - activeCardCount, cards.length)}</strong></div>
             <div class="wx-drawer-kv"><span>${tHtml("共享技能")}</span><strong>${tHtml("{0} 启用", group.sharedSkills.filter((s) => s.enabled).length)}</strong></div>
           </div>
 
@@ -5734,7 +5745,7 @@ function findAccountPageError(
 function isAccountGroupEligible(state: ManagerSnapshot, acc: AccountRecord): boolean {
   const provider = state.providers.find((p) => p.id === acc.providerId);
   if (!provider || !provider.enabled) return false;
-  if (acc.authState !== "authenticated") return false;
+  if (acc.authState !== "authenticated" || missingDedicatedRoute(acc)) return false;
   if (typeof acc.cookieExpiresAtMs === "number" && acc.cookieExpiresAtMs <= Date.now()) {
     return false;
   }
@@ -11111,8 +11122,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
 function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): string {
   if (isCustomProviderId(acc.providerId)) return "";
-  const needsProxy = acc.dedicatedProxyRequired && (acc.proxyViaRelay ||
-    (acc.proxyPoolId ? !acc.proxyPoolNodeId : !acc.proxyUrl));
+  const needsProxy = missingDedicatedRoute(acc);
   const error = needsProxy ? t("未绑定专用节点，已阻止直连。请导入加密备份或编辑账号。")
     : state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
   const pending = state.refreshingAccounts?.some((item) => isSameKey(item, acc));
@@ -11120,7 +11130,7 @@ function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): strin
   const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
   const desc = error ? tBackend(error) : pending ? t("同步头像和额度") : "";
   return `<div class="sharky-account-refresh ${error ? "failed" : ""}" role="status">
-    ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail ? tHtml("（显示上次结果）") : ""}</span>` : ""}
+    ${desc ? `<span>${escapeHtml(desc)}${error && !needsProxy && acc.quotaDetail && !findAccountPageError(state, acc) ? tHtml("（显示上次结果）") : ""}</span>` : ""}
     <button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}"
       type="button" title="${tHtml("刷新头像和额度")}" aria-label="${escapeHtml(t("刷新 {0} 的头像和额度", acc.alias))}" ${pending ? "disabled" : ""}>${escapeHtml(label)}</button>
   </div>`;
@@ -11211,6 +11221,9 @@ function renderAccountRowHtml(
         ? t("尚未登录，点击前往登录")
         : t("登录已失效，点击重新登录");
     compactSubHtml = `<div class="account-sub auth-logged-out"><span class="auth-dot-inline"></span><span class="quota-label-text">${loginHint}</span></div>`;
+  } else if (missingDedicatedRoute(acc)) {
+    // Editing the route or importing a backup fixes this case. Keep login data.
+    compactSubHtml = "";
   } else if (hasPageError) {
     compactSubHtml = `<div class="account-sub auth-page-error"><span class="auth-dot-inline error"></span><span class="quota-label-text">${escapeHtml(tBackend(pageError!))}</span><button class="inline-relogin-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-relogin-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("清理重登")}</button></div>`;
   } else if (!hasDetail) {
@@ -11478,7 +11491,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
     let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
     if (presence.state === "offline") {
-      preview = pageError ? tBackend(pageError) : t("登录态失效，请重登");
+      preview = missingDedicatedRoute(acc) ? presence.label : pageError ? tBackend(pageError) : t("登录态失效，请重登");
     } else if (presence.state === "limited" && !lastMsg) {
       preview = t("已限额{0}", presence.resetText ? ` · ${presence.resetText}` : "");
     } else if (lastMsg) {
@@ -14661,7 +14674,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       ext: meta.ext,
       providerShort: meta.providerShort,
       alias: meta.alias,
-      loggedOut: meta.loggedOut,
+      loggedOut: meta.loggedOut || Boolean(meta.pageError),
       warm: meta.warm,
       isNeedsAuth,
       isBusy,

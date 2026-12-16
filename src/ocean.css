@@ -370,6 +370,12 @@
 #app :is(.wx-brand-tag.group, .wx-brand-tag.proto, .group-status-pill.done) { color: var(--kelp); background: #14997620; }
 #app :is(.wx-unread-badge, .count-badge) { color: #050609; background: #ffb95d; border-color: #ffb95d; }
 #app :is(.quota-bar-track, .quota-bar-fill, .wx-quota-bar, .wx-quota-bar i) { border-radius: 0; }
+/* Keep daily and weekly figures visible in the original account column. */
+#app .wx-quota-strip { gap: 4px; }
+#app .wx-quota-strip .wx-quota-bar { width: 32px; }
+#app .wx-quota-strip :is(.wx-quota-text, .wx-quota-reset) { font-family: var(--prose); }
+#app .wx-quota-strip .wx-quota-text-wide { flex: 0 0 auto; max-width: 66%; }
+#app .wx-quota-strip .wx-quota-reset { min-width: 0; }
 #app :is(.quota-bar-track, .wx-quota-bar) { background: var(--line); }
 #app :is(.quota-bar-fill, .wx-quota-bar i) {
   background-color: var(--aqua);
