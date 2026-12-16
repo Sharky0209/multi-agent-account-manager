@@ -18,6 +18,10 @@ struct MobileAccountSessionSpec {
   let switchSeq: UInt64
   let viewInstanceId: UInt64
   let isColdStart: Bool
+  let prewarmOnly: Bool
+  let navigate: Bool
+  let poolRevision: UInt64
+  let keepUuids: [String]
   let desktopBridgeScript: String?
 }
 
@@ -271,7 +275,7 @@ final class AccountSessionCoordinator {
     let matched = activeSpec?.uuid.lowercased() == uuid.lowercased()
     let vc = matched ? controllerRef : nil
     lock.unlock()
-    return vc?.currentMainWebView
+    return vc?.currentMainWebView ?? SharkyPages.shared.view(uuid)
   }
 
   func activeWebViewForSwitchSeq(_ switchSeq: UInt64) -> WKWebView? {
@@ -352,6 +356,34 @@ final class AccountSessionCoordinator {
     let ch = valid ? eventChannel : nil
     lock.unlock()
     ch?.send(.dictionary(payload))
+  }
+
+  func deliverPanel(_ seq: UInt64, _ panel: String, _ body: [String: Any]) {
+    lock.lock()
+    let vc = activeSpec?.switchSeq == seq && latestSwitchSeq == seq ? controllerRef : nil
+    lock.unlock()
+    vc?.receivePanel(panel, body)
+  }
+
+  func requestPanel(_ spec: MobileAccountSessionSpec, panel: String, id: UInt64) {
+    sendEvent(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, [
+      "kind": "requestPanel", "panel": panel, "requestId": id,
+      "switchSeq": spec.switchSeq, "viewInstanceId": spec.viewInstanceId,
+    ])
+  }
+
+  func requestSwitch(_ spec: MobileAccountSessionSpec, provider: String, uuid: String) {
+    sendEvent(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, [
+      "kind": "switchRequested", "uuid": uuid, "providerId": provider,
+      "switchSeq": spec.switchSeq, "viewInstanceId": spec.viewInstanceId,
+    ])
+  }
+
+  func emitReleased(uuid: String, revision: UInt64) {
+    lock.lock()
+    let ch = eventChannel
+    lock.unlock()
+    ch?.send(.dictionary(["kind": "pageReleased", "uuid": uuid, "poolRevision": revision]))
   }
 
   func emitPageCommitVisible(spec: MobileAccountSessionSpec, url: String) {
@@ -466,6 +498,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let backButton = UIButton(type: .system)
   private let titleLabel = UILabel()
   private let reloadButton = UIButton(type: .system)
+  private let switchButton = UIButton(type: .system)
+  private var drawer: SharkyDrawer?
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let contentContainer = UIView()
 
@@ -542,14 +576,15 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   private func setupUI() {
-    view.backgroundColor = .systemBackground
+    view.backgroundColor = Ocean.sea
+    overrideUserInterfaceStyle = .dark
 
-    headerView.backgroundColor = .secondarySystemBackground
+    headerView.backgroundColor = Ocean.sea
     headerView.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(headerView)
 
     let separator = UIView()
-    separator.backgroundColor = .separator
+    separator.backgroundColor = Ocean.cyan
     separator.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(separator)
 
@@ -559,7 +594,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     headerView.addSubview(backButton)
 
     titleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
-    titleLabel.textColor = .label
+    titleLabel.textColor = .white
+    titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     titleLabel.textAlignment = .center
     titleLabel.lineBreakMode = .byTruncatingMiddle
     titleLabel.translatesAutoresizingMaskIntoConstraints = false
@@ -573,6 +609,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     reloadButton.addTarget(self, action: #selector(handleReloadTapped), for: .touchUpInside)
     reloadButton.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(reloadButton)
+    switchButton.addTarget(self, action: #selector(switchTapped), for: .touchUpInside)
+    switchButton.translatesAutoresizingMaskIntoConstraints = false
+    headerView.addSubview(switchButton)
+    switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
+    Ocean.button(reloadButton)
+    Ocean.button(switchButton, accent: true)
+    backButton.setTitleColor(Ocean.cyan, for: .normal)
+    spinner.color = Ocean.cyan
 
     contentContainer.translatesAutoresizingMaskIntoConstraints = false
     view.addSubview(contentContainer)
@@ -604,7 +648,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       headerView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
       headerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
       headerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-      headerView.heightAnchor.constraint(equalToConstant: 46),
+      headerView.heightAnchor.constraint(equalToConstant: 52),
 
       separator.leadingAnchor.constraint(equalTo: headerView.leadingAnchor),
       separator.trailingAnchor.constraint(equalTo: headerView.trailingAnchor),
@@ -614,15 +658,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       backButton.leadingAnchor.constraint(equalTo: headerView.leadingAnchor, constant: 12),
       backButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
-      reloadButton.trailingAnchor.constraint(equalTo: headerView.trailingAnchor, constant: -12),
+      switchButton.trailingAnchor.constraint(equalTo: headerView.safeAreaLayoutGuide.trailingAnchor, constant: -12),
+      switchButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+      reloadButton.trailingAnchor.constraint(equalTo: switchButton.leadingAnchor, constant: -8),
       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
       spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
-      titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 8),
-      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: spinner.leadingAnchor, constant: -8),
-      titleLabel.centerXAnchor.constraint(equalTo: headerView.centerXAnchor),
+      titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
+      titleLabel.trailingAnchor.constraint(equalTo: spinner.leadingAnchor, constant: -8),
+
       titleLabel.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       contentContainer.topAnchor.constraint(equalTo: headerView.bottomAnchor),
@@ -652,12 +698,85 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupWebSlot.trailingAnchor.constraint(equalTo: popupContainer.trailingAnchor),
       popupWebSlot.bottomAnchor.constraint(equalTo: popupContainer.bottomAnchor),
     ])
+    let panel = SharkyDrawer(host: contentContainer)
+    panel.request = { [weak self] kind, id in
+      guard let self = self else { return }
+      AccountSessionCoordinator.shared.requestPanel(self.currentSpec, panel: kind, id: id)
+    }
+    panel.choose = { [weak self] kind, item, script in
+      self?.openSelection(kind, item, script)
+    }
+    drawer = panel
+  }
+
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    drawer?.layout()
+  }
+
+  @objc private func switchTapped() {
+    closePopupWebView()
+    drawer?.accounts()
+  }
+
+  func receivePanel(_ panel: String, _ body: [String: Any]) {
+    drawer?.receive(panel, body)
+  }
+
+  private func openSelection(_ panel: String, _ item: [String: Any], _ script: String) {
+    if panel == "accounts", let id = item["id"] as? String, let pid = item["providerId"] as? String {
+      AccountSessionCoordinator.shared.requestSwitch(currentSpec, provider: pid, uuid: id)
+      return
+    }
+    guard panel == "sessions", currentSpec.providerId == "muse", let wv = mainWebView else { return }
+    if let raw = item["link"] as? String, let url = URL(string: raw), url.scheme == "https",
+       ["muse.ai", "www.muse.ai"].contains(url.host ?? "") {
+      wv.load(URLRequest(url: url))
+    } else if let data = try? JSONSerialization.data(withJSONObject: item),
+              let value = String(data: data, encoding: .utf8), !script.isEmpty {
+      wv.evaluateJavaScript(script.replacingOccurrences(of: "__SHARKY_SESSION__", with: value)) { [weak self, weak wv] result, _ in
+        guard let self = self, let wv = wv, self.mainWebView === wv, result as? Bool != true else { return }
+        let alert = UIAlertController(title: "没有找到该会话", message: "请展开网页会话列表后重试。", preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "好", style: .default))
+        self.present(alert, animated: true)
+      }
+    }
+  }
+
+  func parkCurrentPage() {
+    probeTimer?.invalidate()
+    probeTimer = nil
+    guard let page = mainWebView else { return }
+    persistLegacyCookiesIfNeeded()
+    mainWebView = nil
+    SharkyPages.shared.park(page, currentSpec)
+  }
+
+  private func install(_ page: WKWebView, _ spec: MobileAccountSessionSpec) {
+    page.navigationDelegate = self
+    page.uiDelegate = self
+    page.allowsBackForwardNavigationGestures = spec.providerId != "muse"
+    page.customUserAgent = Self.safariUserAgent
+    page.translatesAutoresizingMaskIntoConstraints = false
+    contentContainer.addSubview(page)
+    NSLayoutConstraint.activate([
+      page.topAnchor.constraint(equalTo: contentContainer.topAnchor),
+      page.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
+      page.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
+      page.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
+    ])
+    SharkyKeyboard.install(page)
+    mainWebView = page
+    if !spec.prewarmOnly {
+      probeTimer = Timer.scheduledTimer(withTimeInterval: 1.1, repeats: true) { [weak self] _ in
+        self?.runProbeTick()
+      }
+    }
   }
 
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
-    if mainWebView != nil {
-      persistLegacyCookiesIfNeeded()
-    }
+    parkCurrentPage()
+    drawer?.reset(muse: spec.providerId == "muse")
     currentSpec = spec
     committedSent = false
     consecutiveLoggedOutCount = 0
@@ -672,10 +791,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     closePopupWebView()
     cancelAllDownloads()
     pendingDismiss = false
-    probeTimer?.invalidate()
-    mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "diehaoDesktop")
-    mainWebView?.removeFromSuperview()
-    mainWebView = nil
+    spinner.stopAnimating()
+    if let cached = SharkyPages.shared.take(spec) {
+      cached.configuration.userContentController.add(WeakScriptMessageProxy(self), name: "diehaoDesktop")
+      install(cached, spec)
+      if spec.navigate, let url = URL(string: spec.entryUrl) {
+        cached.load(URLRequest(url: url))
+      } else if let url = cached.url,
+                AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: spec.allowedHosts) {
+        committedSent = true
+        AccountSessionCoordinator.shared.emitPageCommitVisible(spec: spec, url: url.absoluteString)
+        runProbeTick()
+      } else {
+        spinner.startAnimating()
+      }
+      return
+    }
 
     guard let uuid = UUID(uuidString: spec.uuid) else {
       AccountSessionCoordinator.shared.emitSessionFailed(
@@ -740,30 +871,15 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     let wv = WKWebView(frame: .zero, configuration: config)
-    wv.navigationDelegate = self
-    wv.uiDelegate = self
-    wv.allowsBackForwardNavigationGestures = true
-    wv.customUserAgent = Self.safariUserAgent
-    wv.translatesAutoresizingMaskIntoConstraints = false
-    contentContainer.addSubview(wv)
-    NSLayoutConstraint.activate([
-      wv.topAnchor.constraint(equalTo: contentContainer.topAnchor),
-      wv.leadingAnchor.constraint(equalTo: contentContainer.leadingAnchor),
-      wv.trailingAnchor.constraint(equalTo: contentContainer.trailingAnchor),
-      wv.bottomAnchor.constraint(equalTo: contentContainer.bottomAnchor),
-    ])
-    mainWebView = wv
+    install(wv, spec)
 
     if let entryUrl = URL(string: spec.entryUrl) {
       spinner.startAnimating()
       if #available(iOS 17.0, *) {
         let uuid = spec.uuid
-        let switchSeq = spec.switchSeq
-        let viewInstanceId = spec.viewInstanceId
-        dataStore.httpCookieStore.getAllCookies { [weak self, weak wv] existing in
+        dataStore.httpCookieStore.getAllCookies { [weak wv] existing in
           DispatchQueue.main.async {
-            guard let self = self, let wv = wv, self.mainWebView === wv else { return }
-            guard AccountSessionCoordinator.shared.isCurrent(switchSeq, viewInstanceId) else { return }
+            guard let wv = wv, wv.url == nil else { return }
             let savedCookies = existing.isEmpty ? LegacyCookieVault.shared.loadCookies(uuid: uuid) : []
             if savedCookies.isEmpty {
               wv.load(URLRequest(url: entryUrl))
@@ -775,9 +891,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
                   group.leave()
                 }
               }
-              group.notify(queue: .main) { [weak self, weak wv] in
-                guard let self = self, let wv = wv, self.mainWebView === wv else { return }
-                guard AccountSessionCoordinator.shared.isCurrent(switchSeq, viewInstanceId) else { return }
+              group.notify(queue: .main) { [weak wv] in
+                guard let wv = wv, wv.url == nil else { return }
                 wv.load(URLRequest(url: entryUrl))
               }
             }
@@ -795,18 +910,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
               group.leave()
             }
           }
-          group.notify(queue: .main) { [weak self, weak wv] in
-            guard let self = self, let wv = wv, self.mainWebView === wv else { return }
-            guard AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else { return }
+          group.notify(queue: .main) { [weak wv] in
+            guard let wv = wv, wv.url == nil else { return }
             wv.load(URLRequest(url: entryUrl))
           }
         }
       }
     }
 
-    probeTimer = Timer.scheduledTimer(withTimeInterval: 1.1, repeats: true) { [weak self] _ in
-      self?.runProbeTick()
-    }
   }
 
   private func persistLegacyCookiesIfNeeded() {
@@ -829,12 +940,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func closeFromManager() {
-    persistLegacyCookiesIfNeeded()
-    probeTimer?.invalidate()
-    probeTimer = nil
+    parkCurrentPage()
     closePopupWebView()
     cancelAllDownloads()
-    mainWebView?.stopLoading()
     if presentingViewController != nil {
       dismiss(animated: true)
     }
@@ -914,7 +1022,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard message.name == "diehaoDesktop" else { return }
+    guard message.name == "diehaoDesktop", message.webView === mainWebView, message.frameInfo.isMainFrame else { return }
     guard let bodyStr = message.body as? String,
           let data = bodyStr.data(using: .utf8),
           let dict = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -974,9 +1082,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       closePopupWebView()
       return
     }
-    persistLegacyCookiesIfNeeded()
-    probeTimer?.invalidate()
-    probeTimer = nil
+    parkCurrentPage()
     cancelAllDownloads()
     let spec = currentSpec
     AccountSessionCoordinator.shared.emitActivityClosed(spec: spec)
@@ -1156,10 +1262,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if webView === mainWebView {
+      SharkyKeyboard.install(webView)
       spinner.stopAnimating()
       persistLegacyCookiesIfNeeded()
       runProbeTick()
     }
+    guard webView === mainWebView || webView === popupWebView else { return }
     if currentSpec.providerId == "muse", AccountSessionCoordinator.shared.isGoogleOAuthHost(webView.url) {
       let checkJs = "(() => { const t = (document.body?.innerText || '').toLowerCase(); return t.includes('disallowed_useragent') || t.includes('403. that’s an error') || t.includes(\"403. that's an error\"); })()"
       webView.evaluateJavaScript(checkJs) { [weak self] result, _ in
@@ -1793,7 +1901,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (bm) cands.push(...bm);
     const clean = cands.map((x) => String(x).toLowerCase()).filter((x) => !bad.test(x) && !x.endsWith('@example.com'));
     const foundEmail = clean.find((e) => !providerMail.test(e)) || clean[0] || '';
-    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, typed, email: foundEmail, avatar: '', quotaText, quotaPct, quotaDetail: detail });
+    return JSON.stringify({ auth: true, loggedOut: false, staleSession: false, typed, email: foundEmail, avatar: window.__sharkyAvatar?.() || '', quotaText, quotaPct, quotaDetail: detail });
   } catch (_) {
     return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed: '', email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
   }

@@ -30,6 +30,10 @@ pub struct OpenMobileAccountPayload {
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
+  pub prewarm_only: bool,
+  pub navigate: bool,
+  pub pool_revision: u64,
+  pub keep_uuids: Vec<String>,
   #[serde(default)]
   pub desktop_bridge_script: Option<String>,
 }
@@ -46,6 +50,12 @@ pub struct MobileCapabilitiesResponse {
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MobileSessionEvent {
+  #[serde(rename_all = "camelCase")]
+  RequestPanel { switch_seq:u64, view_instance_id:u64, panel:String, request_id:u64 },
+  #[serde(rename_all = "camelCase")]
+  SwitchRequested { switch_seq:u64, view_instance_id:u64, provider_id:String, uuid:String },
+  #[serde(rename_all = "camelCase")]
+  PageReleased { uuid:String, pool_revision:u64 },
   #[serde(rename_all = "camelCase")]
   PageCommitVisible {
     provider_id: String,
@@ -208,6 +218,14 @@ pub async fn open_account_session(
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
+pub async fn deliver_mobile_ui(app:&AppHandle, seq:u64, panel:&str, data:serde_json::Value)->Result<(),String>{
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async::<serde_json::Value>("deliverMobileUi", serde_json::json!({
+    "switchSeq":seq, "panel":panel, "rawJson":data.to_string()
+  })).await.map(|_|()).map_err(|e|e.to_string())
 }
 
 #[cfg(mobile)]

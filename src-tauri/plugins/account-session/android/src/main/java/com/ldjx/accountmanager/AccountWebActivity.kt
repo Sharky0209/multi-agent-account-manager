@@ -77,6 +77,7 @@ class AccountWebActivity : AppCompatActivity() {
     private lateinit var headerTitleView: TextView
     private lateinit var backBtn: Button
     private lateinit var refreshBtn: Button
+    private lateinit var drawer: SharkyDrawer
     private lateinit var closePopupBtn: Button
     private lateinit var mainWebContainer: FrameLayout
     private lateinit var loadingView: ProgressBar
@@ -179,6 +180,65 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     companion object {
+        @SuppressLint("SetJavaScriptEnabled")
+        internal fun applyInitialSettings(
+            wv: WebView,
+            spec: AndroidAccountSessionSpec,
+            supportMultipleWindows: Boolean,
+            isPopup: Boolean,
+        ) {
+            wv.settings.apply {
+                javaScriptEnabled = true
+                domStorageEnabled = true
+                databaseEnabled = true
+                setSupportMultipleWindows(supportMultipleWindows)
+                javaScriptCanOpenWindowsAutomatically = false
+                allowFileAccess = false
+                allowContentAccess = false
+                mediaPlaybackRequiresUserGesture = false
+                useWideViewPort = true
+                loadWithOverviewMode = true
+                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                val cleanUa = sanitizeAndroidUserAgent(userAgentString)
+                if (cleanUa != userAgentString) {
+                    userAgentString = cleanUa
+                }
+            }
+            if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(
+                        wv,
+                        QUOTA_HOOK_INIT_SCRIPT,
+                        setOf(
+                            "https://muse.ai",
+                            "https://*.muse.ai",
+                            "https://app.hark.com",
+                            "https://*.hark.com",
+                            "https://cue.im",
+                            "https://*.cue.im",
+                            "https://manus.im",
+                            "https://*.manus.im",
+                        ),
+                    )
+                }
+            }
+            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                runCatching {
+                    WebViewCompat.addDocumentStartJavaScript(wv, BLOB_DOWNLOAD_INIT_SCRIPT, setOf("*"))
+                }
+            }
+            spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                    runCatching {
+                        WebViewCompat.addDocumentStartJavaScript(
+                            wv,
+                            tzScript,
+                            setOf("*"),
+                        )
+                    }
+                }
+            }
+        }
         private var proxyOwner: java.lang.ref.WeakReference<AccountWebActivity>? = null
 
         private const val QUOTA_HOOK_INIT_SCRIPT = """
@@ -1103,7 +1163,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (typeof qObj.pct === 'number') qPct = qObj.pct;
                   }
                 }
-                const av = extractAvatar();
+                const av = window.__sharkyAvatar?.() || extractAvatar();
                 for (const c of candidates) {
                   const clean = c.toLowerCase();
                   if (!bad.test(clean) && !clean.endsWith('@example.com') && !clean.endsWith('@sentry.io')) {
@@ -1125,14 +1185,15 @@ class AccountWebActivity : AppCompatActivity() {
         AccountSessionCoordinator.attachActivity(this)
         buildNativeHierarchy()
         WindowCompat.getInsetsController(window, window.decorView).apply {
-            isAppearanceLightStatusBars = true
-            isAppearanceLightNavigationBars = true
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
         }
 
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
                 override fun handleOnBackPressed() {
+                    if (drawer.close()) return
                     if (customView != null) {
                         hideFullscreenCustomView()
                         return
@@ -1275,9 +1336,21 @@ class AccountWebActivity : AppCompatActivity() {
             }
         }
 
+        val switchBtn = Button(this).apply {
+            text = AccountSessionLanguage.text("切号", "Switch")
+            textSize = 13f
+            setOnClickListener {
+                destroyPopupWebView()
+                drawer.showAccounts()
+            }
+        }
+        topBar.setBackgroundColor(Color.parseColor("#081423"))
+        root.setBackgroundColor(Color.parseColor("#081423"))
+        headerTitleView.setTextColor(Color.WHITE)
         topBar.addView(backBtn)
         topBar.addView(headerTitleView)
         topBar.addView(refreshBtn)
+        topBar.addView(switchBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
 
         val contentFrame = FrameLayout(this).apply {
             layoutParams = LinearLayout.LayoutParams(
@@ -1304,6 +1377,18 @@ class AccountWebActivity : AppCompatActivity() {
 
         contentFrame.addView(loadingView)
         contentFrame.addView(mainWebContainer)
+        drawer = SharkyDrawer(contentFrame, { currentSpec }) { link, script ->
+            val web = mainWebView
+            if (link != null) web?.loadUrl(link)
+            else if (script.isNotBlank()) web?.evaluateJavascript(script) { result ->
+                if (result != "true" && web === mainWebView) {
+                    android.widget.Toast.makeText(this, "未找到会话，请展开网页会话列表后重试", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+        drawer.pixelButton(refreshBtn)
+        drawer.pixelButton(switchBtn, accent = true)
+        drawer.pixelButton(backBtn)
         column.addView(topBar)
         column.addView(contentFrame)
 
@@ -1477,11 +1562,26 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled", "ClickableViewAccessibility")
+    fun receivePanel(panel: String, data: JSONObject) {
+        if (::drawer.isInitialized) drawer.receive(panel, data)
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean {
+        if (::drawer.isInitialized && popupWebView == null && customView == null && drawer.touch(event) {
+            val cancel = android.view.MotionEvent.obtain(event)
+            cancel.action = android.view.MotionEvent.ACTION_CANCEL
+            super.dispatchTouchEvent(cancel)
+            cancel.recycle()
+        }) return true
+        return super.dispatchTouchEvent(event)
+    }
+
     fun bindSessionSpec(spec: AndroidAccountSessionSpec) {
         releaseSessionViews(keepPage = true)
-        if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.discardAll()
+        if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.beforeRouteChange()
 
         currentSpec = spec
+        drawer.reset()
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
@@ -1506,7 +1606,7 @@ class AccountWebActivity : AppCompatActivity() {
             return
         }
 
-        val cached = RecentAccountPages.take(this, spec)
+        val cached = RecentAccountPages.take(spec)
         var wv: WebView? = cached
         try {
             val created = wv ?: WebView(MutableContextWrapper(applicationContext))
@@ -1732,13 +1832,17 @@ class AccountWebActivity : AppCompatActivity() {
             val restoredUrl = cached?.url
             applyAndroidProxyIfNeeded(spec) {
                 if (isDestroyed || isFinishing || !ownsMainView(created, spec)) return@applyAndroidProxyIfNeeded
-                if (restoredUrl == null) {
+                if (cached != null) {
+                    created.settings.blockNetworkLoads = false
+                    created.setNetworkAvailable(true)
+                    created.onResume()
+                }
+                if (restoredUrl == null || spec.navigate) {
                     created.loadUrl(spec.entryUrl)
                 } else {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         created.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
                     }
-                    created.onResume()
                     spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
                         created.evaluateJavascript(tzScript, null)
                     }
@@ -2147,7 +2251,7 @@ class AccountWebActivity : AppCompatActivity() {
     private fun releaseSessionViews(keepPage: Boolean = false) {
         val spec = currentSpec
         val view = mainWebView
-        val retain = keepPage && spec?.proxyUrl.isNullOrBlank() && mainInputEnabled &&
+        val retain = keepPage && mainInputEnabled &&
             popupWebView == null && committedAuthority != null &&
             view?.url?.let(Uri::parse)?.encodedAuthority == committedAuthority
         activeSessionGeneration.incrementAndGet()
@@ -2175,6 +2279,7 @@ class AccountWebActivity : AppCompatActivity() {
             RecentAccountPages.park(view, spec)
         } else {
             view.destroy()
+            if (spec != null) AccountSessionCoordinator.emitReleased(spec.uuid, spec.poolRevision)
         }
     }
 
@@ -2191,59 +2296,7 @@ class AccountWebActivity : AppCompatActivity() {
             cm.setAcceptCookie(true)
             cm.setAcceptThirdPartyCookies(wv, true)
         }
-        if (applyInitialSettings) {
-            wv.settings.apply {
-                javaScriptEnabled = true
-                domStorageEnabled = true
-                databaseEnabled = true
-                setSupportMultipleWindows(supportMultipleWindows)
-                javaScriptCanOpenWindowsAutomatically = false
-                allowFileAccess = false
-                allowContentAccess = false
-                mediaPlaybackRequiresUserGesture = false
-                useWideViewPort = true
-                loadWithOverviewMode = true
-                mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
-                val cleanUa = sanitizeAndroidUserAgent(userAgentString)
-                if (cleanUa != userAgentString) {
-                    userAgentString = cleanUa
-                }
-            }
-            if (!isPopup && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                runCatching {
-                    WebViewCompat.addDocumentStartJavaScript(
-                        wv,
-                        QUOTA_HOOK_INIT_SCRIPT,
-                        setOf(
-                            "https://muse.ai",
-                            "https://*.muse.ai",
-                            "https://app.hark.com",
-                            "https://*.hark.com",
-                            "https://cue.im",
-                            "https://*.cue.im",
-                            "https://manus.im",
-                            "https://*.manus.im",
-                        ),
-                    )
-                }
-            }
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                runCatching {
-                    WebViewCompat.addDocumentStartJavaScript(wv, BLOB_DOWNLOAD_INIT_SCRIPT, setOf("*"))
-                }
-            }
-            spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
-                if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
-                    runCatching {
-                        WebViewCompat.addDocumentStartJavaScript(
-                            wv,
-                            tzScript,
-                            setOf("*"),
-                        )
-                    }
-                }
-            }
-        }
+        if (applyInitialSettings) Companion.applyInitialSettings(wv, spec, supportMultipleWindows, isPopup)
         wv.addJavascriptInterface(blobBridge, ANDROID_DOWNLOAD_BRIDGE_NAME)
         if (!isPopup) {
             wv.addJavascriptInterface(desktopBridge, "__diehaoDesktop")

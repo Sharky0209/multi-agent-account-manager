@@ -94,6 +94,10 @@ fn extract_muse_session_id(val: &Value) -> Option<String> {
   None
 }
 
+#[cfg(any(mobile, test))]
+mod drawer;
+#[cfg(mobile)]
+pub(crate) use drawer::list_sessions;
 mod sharky_sessions;
 pub use sharky_sessions::{GroupReceipt, group_session_from_binding, group_session_binding,
   send_group_reply, recover_group_reply};

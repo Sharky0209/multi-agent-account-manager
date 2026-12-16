@@ -168,6 +168,7 @@ const APP_COMMANDS: &[&str] = &[
   "get_local_gateway_status",
   "update_local_gateway_config",
   "test_local_gateway_pool",
+  "configure_mobile_pool",
   "stop_group_relay",
 ];
 

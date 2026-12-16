@@ -527,6 +527,7 @@ type ModalMode =
       autoApprove: boolean;
       isolateSameProxyKeepAlive: boolean;
       maxWarmDesktopViews: number;
+      maxWarmMobileViews: number;
       idleReclaimMins: number;
       silentSyncIntervalMins: number;
       enableProtocolTransport: boolean;
@@ -3469,6 +3470,13 @@ const updateState: {
 
 const scrollOffsets: Record<string, number> = {};
 
+async function configureMobilePages(limit?: number): Promise<void> {
+  if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
+  const pins = snapshot.accounts.filter((a) => desktopPinnedIds.has(`acc:${a.providerId}:${a.uuid}`)).map((a) => a.uuid);
+  const updated = await invoke<ManagerSnapshot>("configure_mobile_pool", { limit: limit ?? null, pins });
+  if (snapshot) snapshot = { ...snapshot, warmAccounts: updated.warmAccounts, settings: { ...snapshot.settings, maxWarmMobileViews: updated.settings.maxWarmMobileViews } };
+}
+
 function toggleDesktopPin(itemId: string): void {
   if (desktopPinnedIds.has(itemId)) {
     desktopPinnedIds.delete(itemId);
@@ -3476,6 +3484,12 @@ function toggleDesktopPin(itemId: string): void {
     desktopPinnedIds.add(itemId);
   }
   saveStringSetStorage(DESKTOP_PINNED_IDS_KEY, desktopPinnedIds);
+  if (snapshot && isMobilePlatform(snapshot.platform) && itemId.startsWith("acc:")) {
+    void configureMobilePages().then(async () => {
+      const [, providerId, uuid] = itemId.split(":");
+      if (desktopPinnedIds.has(itemId)) await invoke("prewarm_account", { providerId, uuid });
+    }).catch((e) => showInlineNotice(String(e)));
+  }
 }
 
 function toggleDesktopCollapsedGroup(groupKey: string): void {
@@ -8229,6 +8243,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <input id="modal-ai-note-access-checkbox" class="setting-checkbox" type="checkbox" data-ai-note-access-toggle="1" ${state.settings.aiNoteAccessEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="modal-hint">${tHtml("开启后，所有单聊与群聊成员可自动新建/追加/读取笔记；改写或删除整篇笔记前仍需你点击确认。")}</div>
+      ${isMobile ? `
+      <label class="setting-row" for="mobile-warm-limit">
+        <span class="setting-label">保留账号网页</span>
+        <input class="modal-input" id="mobile-warm-limit" type="number" inputmode="numeric" min="1" max="24" step="1" style="width:84px" value="${modal.maxWarmMobileViews}" ${saving ? "disabled" : ""}/>
+      </label>
+      <div class="modal-hint">默认 6 页。切回已打开的账号时保留网页进度。满额后先释放最久未看的网页，置顶账号和当前页保留。系统回收除外。</div>` : ""}
       ${!isMobile ? `
       <label class="setting-row" for="modal-isolate-proxy-checkbox">
         <span class="setting-label">${tHtml("同代理仅保活当前账号（防多号同 IP 限流）")}</span>
@@ -18931,6 +18951,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
+      maxWarmMobileViews: Math.max(1, Math.min(24, state.settings.maxWarmMobileViews ?? 6)),
       maxWarmDesktopViews: Math.max(2, Math.min(24, state.settings.maxWarmDesktopViews ?? 10)),
       idleReclaimMins: Math.max(0, Math.min(180, state.settings.idleReclaimMins ?? 30)),
       silentSyncIntervalMins: state.settings.silentSyncIntervalMins ?? 15,
@@ -22947,6 +22968,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  document.querySelector<HTMLInputElement>("#mobile-warm-limit")?.addEventListener("input", (ev) => {
+    if (modal.kind === "settings") {
+      const value = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
+      modal.maxWarmMobileViews = Number.isFinite(value) ? Math.min(24, Math.max(1, value)) : 6;
+    }
+  });
+
   document.querySelector<HTMLInputElement>("#modal-max-warm-input")?.addEventListener("input", (ev) => {
     if (modal.kind === "settings") {
       const parsed = Number.parseInt((ev.currentTarget as HTMLInputElement).value, 10);
@@ -24903,6 +24931,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           translationSecondaryLang: currentModal.translationSecondaryLang,
           translationMuseUuids: currentModal.translationMuseUuids,
         });
+        if (saved && isMobilePlatform(state.platform)) {
+          try {
+            await configureMobilePages(currentModal.maxWarmMobileViews);
+          } catch (err) {
+            currentModal.error = String(err);
+            saved = false;
+          }
+        }
         if (saved && bridgeChanged) {
           try {
             const bridgeRes = await invoke<BrowserBridgeUpdateResponse>(
@@ -26098,6 +26134,14 @@ async function bootstrap(): Promise<void> {
     if (atBottom) setChatScrollTopProgrammatically(container, container.scrollHeight, true);
   }, { target: "manager" });
 
+  await listen<AccountKey>("sharky-open-direct", async ({ payload }) => {
+    if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
+    const current = await invoke<ManagerSnapshot>("get_manager_state");
+    if (current.activeAccount && sameAccountKey(current.activeAccount, payload)) {
+      snapshot = current;
+      await setModal({ kind: "cue-auth", providerId: payload.providerId, uuid: payload.uuid });
+    }
+  });
   await listen<ManagerSnapshot>("manager-state-changed", (event) => {
     snapshotEventSeq += 1;
     const prevSnapshot = snapshot;
@@ -26560,6 +26604,7 @@ async function bootstrap(): Promise<void> {
 
   try {
     snapshot = await invoke<ManagerSnapshot>("get_manager_state");
+    void configureMobilePages().catch((e) => showInlineNotice(String(e)));
   } catch (error) {
     const root = document.getElementById("app");
     const errText = String(error);

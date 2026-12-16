@@ -176,6 +176,7 @@
     "allow-get-local-gateway-status",
     "allow-update-local-gateway-config",
     "allow-test-local-gateway-pool",
+    "allow-configure-mobile-pool",
     "allow-stop-group-relay"
   ]
 }

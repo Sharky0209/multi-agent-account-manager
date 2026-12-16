@@ -2314,6 +2314,7 @@ impl SessionManager {
         timezone.as_deref(),
         self.auto_approve.load(Ordering::SeqCst),
       );
+      let (pool_revision, keep_uuids) = self.inner.lock().await.mobile_pool.policy();
       let payload = crate::platform::mobile::OpenMobileAccountPayload {
         provider_id: account.provider_id.as_str().to_string(),
         provider_name: spec.info.short_name,
@@ -2329,6 +2330,7 @@ impl SessionManager {
         switch_seq: expected_seq,
         view_instance_id,
         is_cold_start: false,
+        prewarm_only: false, navigate: true, pool_revision, keep_uuids,
       };
       if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
         let mut locked = self.inner.lock().await;

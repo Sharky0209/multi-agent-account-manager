@@ -54,7 +54,17 @@ private struct OpenSessionArgs: Decodable {
   let switchSeq: UInt64
   let viewInstanceId: UInt64
   let isColdStart: Bool
+  let prewarmOnly: Bool
+  let navigate: Bool
+  let poolRevision: UInt64
+  let keepUuids: [String]
   let desktopBridgeScript: String?
+}
+
+private struct PanelArgs: Decodable {
+  let panel: String
+  let rawJson: String
+  let switchSeq: UInt64
 }
 
 private struct EvalJsArgs: Decodable {
@@ -234,20 +244,7 @@ public class AccountSessionPlugin: Plugin {
     }
   }
 
-  private static func shellBackgroundColor(themeOverride: String? = nil) -> UIColor {
-    if themeOverride == "dark" {
-      return UIColor(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 17.0 / 255.0, alpha: 1.0)
-    }
-    if themeOverride == "light" {
-      return UIColor(red: 237.0 / 255.0, green: 237.0 / 255.0, blue: 237.0 / 255.0, alpha: 1.0)
-    }
-    return UIColor { traitCollection in
-      if traitCollection.userInterfaceStyle == .dark {
-        return UIColor(red: 17.0 / 255.0, green: 17.0 / 255.0, blue: 17.0 / 255.0, alpha: 1.0)
-      }
-      return UIColor(red: 237.0 / 255.0, green: 237.0 / 255.0, blue: 237.0 / 255.0, alpha: 1.0)
-    }
-  }
+  private static func shellBackgroundColor(themeOverride: String? = nil) -> UIColor { Ocean.sea }
 
   private static func applyShellBackgroundColor(_ bgColor: UIColor, to wv: WKWebView) {
     wv.backgroundColor = bgColor
@@ -330,6 +327,10 @@ public class AccountSessionPlugin: Plugin {
     let setup = { [weak self, weak webview] in
       guard let self = self, let webview = webview else { return }
       self.hostWebView = webview
+      SharkyKeyboard.install(webview)
+      DispatchQueue.main.async { [weak webview] in
+        if let view = webview { SharkyKeyboard.install(view) }
+      }
       self.applyHostWebViewLayout(webview, notifyResize: false)
 
       if self.orientationObserver == nil {
@@ -432,6 +433,10 @@ public class AccountSessionPlugin: Plugin {
         switchSeq: args.switchSeq,
         viewInstanceId: args.viewInstanceId,
         isColdStart: args.isColdStart,
+        prewarmOnly: args.prewarmOnly,
+        navigate: args.navigate,
+        poolRevision: args.poolRevision,
+        keepUuids: args.keepUuids,
         desktopBridgeScript: args.desktopBridgeScript
       )
       guard let parsedUuid = UUID(uuidString: spec.uuid) else {
@@ -441,12 +446,22 @@ public class AccountSessionPlugin: Plugin {
 
       DispatchQueue.main.async {
         let proceedOpen = {
+          SharkyPages.shared.update(spec.poolRevision, spec.keepUuids)
+          if spec.prewarmOnly {
+            if !AccountSessionCoordinator.shared.isUuidActive(spec.uuid) && SharkyPages.shared.view(spec.uuid) == nil {
+              let warmer = AccountWebViewController(initialSpec: spec)
+              warmer.loadViewIfNeeded()
+              warmer.parkCurrentPage()
+            }
+            invoke.resolve()
+            return
+          }
           let existing = AccountSessionCoordinator.shared.beginSession(spec)
           guard AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else {
             invoke.reject(AccountSessionLanguage.text("切换请求已过期", "Switch request expired"))
             return
           }
-          if let vc = existing, vc.presentingViewController != nil || vc.view.window != nil {
+          if let vc = existing, !vc.isBeingDismissed, vc.presentingViewController != nil || vc.view.window != nil {
             vc.bindSessionSpec(spec)
             invoke.resolve()
             return
@@ -490,6 +505,24 @@ public class AccountSessionPlugin: Plugin {
         "Invalid session arguments: \(error.localizedDescription)"
       ))
     }
+  }
+
+  @objc public func deliverMobileUi(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(PanelArgs.self)
+      guard let body = try JSONSerialization.jsonObject(with: Data(args.rawJson.utf8)) as? [String: Any] else {
+        invoke.reject("Invalid panel data")
+        return
+      }
+      DispatchQueue.main.async {
+        if args.panel == "pool", let rev = body["revision"] as? NSNumber, let keep = body["keep"] as? [String] {
+          SharkyPages.shared.update(rev.uint64Value, keep)
+        } else {
+          AccountSessionCoordinator.shared.deliverPanel(args.switchSeq, args.panel, body)
+        }
+        invoke.resolve()
+      }
+    } catch { invoke.reject("Invalid panel arguments") }
   }
 
   @objc public func updateAccountTitle(_ invoke: Invoke) {
@@ -544,6 +577,7 @@ public class AccountSessionPlugin: Plugin {
           invoke.reject(AccountSessionLanguage.text("目标 Profile 视图尚未销毁", "Target profile view is still active"))
           return
         }
+        SharkyPages.shared.discard(normUuid)
         if #available(iOS 17.0, *) {
           WKWebsiteDataStore.fetchAllDataStoreIdentifiers { uuids in
             guard uuids.contains(parsedUuid) else {
@@ -851,6 +885,7 @@ public class AccountSessionPlugin: Plugin {
           return
         }
 
+        SharkyPages.shared.discard(normUuid)
         let finish: (Bool) -> Void = { written in
           if written {
             invoke.resolve()

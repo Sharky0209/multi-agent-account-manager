@@ -312,6 +312,7 @@ export interface AppSettings {
   autoApprove: boolean;
   isolateSameProxyKeepAlive: boolean;
   maxWarmDesktopViews?: number;
+  maxWarmMobileViews?: number;
   idleReclaimMins?: number;
   silentSyncIntervalMins: number;
   enableProtocolTransport?: boolean;

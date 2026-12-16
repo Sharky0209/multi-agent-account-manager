@@ -43,7 +43,7 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri = { version = "=2.12.6", features = ["unstable", "tray-icon", "image-png"] }
-hyper = { version = "1", features = ["server","http1"] }
+hyper = { version = "1", features = ["server", "http1"] }
 http-body-util = "0.1"
 subtle = "2"
 tauri-plugin-dialog = "2"

@@ -239,6 +239,8 @@ pub fn normalize_idle_reclaim_mins(raw: u16) -> u16 {
   raw.min(MAX_IDLE_RECLAIM_MINS)
 }
 
+fn default_max_warm_mobile_views() -> u8 { 6 }
+
 fn default_max_warm_desktop_views() -> u8 {
   DEFAULT_WARM_DESKTOP_VIEWS
 }
@@ -749,6 +751,8 @@ pub struct AppSettings {
   pub isolate_same_proxy_keep_alive: bool,
   #[serde(default = "default_max_warm_desktop_views")]
   pub max_warm_desktop_views: u8,
+  #[serde(default = "default_max_warm_mobile_views")]
+  pub max_warm_mobile_views: u8,
   #[serde(default = "default_idle_reclaim_mins")]
   pub idle_reclaim_mins: u16,
   #[serde(default = "default_silent_sync_interval_mins")]
@@ -809,6 +813,7 @@ impl Default for AppSettings {
       auto_approve: false,
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
+      max_warm_mobile_views: default_max_warm_mobile_views(),
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
@@ -2259,6 +2264,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
       .and_then(|v| v.as_u64())
     {
       settings.max_warm_desktop_views = normalize_max_warm_desktop_views(max_warm.min(u8::MAX as u64) as u8);
+    }
+    if let Some(cap) = settings_obj.get("maxWarmMobileViews").and_then(|v|v.as_u64()) {
+      settings.max_warm_mobile_views = cap.clamp(1,24) as u8;
     }
     if let Some(reclaim_mins) = settings_obj
       .get("idleReclaimMins")

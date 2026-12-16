@@ -249,3 +249,25 @@ async fn test_local_gateway_pool(
     Err("本机 API 网关仅适用于桌面端".into())
   }
 }
+
+#[tauri::command]
+#[cfg_attr(desktop, allow(unused_variables))]
+async fn configure_mobile_pool(
+  app: AppHandle,
+  webview: tauri::Webview,
+  mgr: State<'_, Arc<SessionManager>>,
+  limit: Option<u8>,
+  pins: Vec<String>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可调整预热池".into());
+  }
+  #[cfg(mobile)]
+  {
+    mgr.configure_mobile_pool(&app, limit, pins).await
+  }
+  #[cfg(desktop)]
+  {
+    Ok(mgr.get_snapshot().await)
+  }
+}

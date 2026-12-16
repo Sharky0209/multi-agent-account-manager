@@ -1095,8 +1095,10 @@ impl SessionManager {
         locked.active_group_id = None;
         locked.selected_provider_id = key.provider_id.clone();
         locked.notice = None;
-        self.hide_foreground_slot(app, next_seq, &mut locked).await;
+        // Web-to-web switches rebind the existing controller in place. Only
+        // returning to a Rust-rendered chat should dismiss that controller.
         if Self::uses_native_direct_stage(&acc) {
+          self.hide_foreground_slot(app, next_seq, &mut locked).await;
           locked.active_slot = Some(ActiveSessionSlot {
             account_key: key.clone(),
             view_instance_id,
@@ -1127,7 +1129,7 @@ impl SessionManager {
       };
 
       self
-        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start)
+        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false)
         .await
     }
   }
@@ -2802,8 +2804,7 @@ impl SessionManager {
   ) -> Result<(), String> {
     #[cfg(not(desktop))]
     {
-      let _ = (app, raw_provider, raw_uuid);
-      Ok(())
+      self.prewarm_mobile(app, raw_provider, raw_uuid).await
     }
     #[cfg(desktop)]
     {
@@ -3005,8 +3006,9 @@ impl SessionManager {
   #[cfg(mobile)]
   pub(super) fn build_mobile_session_init_script(timezone: Option<&str>, auto_approve: bool) -> Option<String> {
     let flag = if auto_approve { "true" } else { "false" };
+    let avatar_probe = include_str!("avatar.js");
     let approve_js = format!(
-      "(() => {{\n  if (window !== window.top) return;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
+      "(() => {{\n  if (window !== window.top) return;\n  {avatar_probe}\n  window.__sharkyAvatar = extractAvatar;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
     );
     match timezone.map(platform::build_timezone_override_init_js) {
       Some(tz_js) if !tz_js.trim().is_empty() => Some(format!("{tz_js}\n{approve_js}")),
@@ -3022,11 +3024,15 @@ impl SessionManager {
     expected_seq: u64,
     view_instance_id: u64,
     is_cold_start: bool,
+    prewarm_only: bool,
   ) -> Result<ManagerSnapshot, String> {
     let caps = match crate::platform::mobile::check_capabilities(app).await {
       Ok(c) => c,
       Err(err) => {
         let mut locked = self.inner.lock().await;
+        if !prewarm_only && self.current_seq.load(Ordering::SeqCst) == expected_seq {
+          self.hide_foreground_slot(app,expected_seq,&mut locked).await;
+        }
         locked.notice = Some(format!("检测移动端 WebView 独立容器能力失败: {err}"));
         return Ok(Self::snapshot_from_locked(&locked));
       }
@@ -3038,12 +3044,18 @@ impl SessionManager {
       let msg = "当前系统 WKWebView 不支持独立会话隔离（需 iOS 16+）";
       #[cfg(not(target_os = "ios"))]
       let msg = "当前设备系统 WebView 不支持 MULTI_PROFILE 多资料隔离，请先更新 Android System WebView 后重试";
+      if !prewarm_only && self.current_seq.load(Ordering::SeqCst) == expected_seq {
+        self.hide_foreground_slot(app,expected_seq,&mut locked).await;
+      }
       locked.notice = Some(msg.to_string());
       return Ok(Self::snapshot_from_locked(&locked));
     }
 
     if is_cold_start && !caps.profile_names.iter().any(|n| n == &account.uuid) {
       let mut locked = self.inner.lock().await;
+      if !prewarm_only && self.current_seq.load(Ordering::SeqCst) == expected_seq {
+        self.hide_foreground_slot(app,expected_seq,&mut locked).await;
+      }
       locked.notice = Some("上次已提交账号的系统 Profile 已丢失，已停留在管理页".to_string());
       return Ok(Self::snapshot_from_locked(&locked));
     }
@@ -3053,7 +3065,7 @@ impl SessionManager {
       uuid: account.uuid.clone(),
     };
 
-    let (spec, target_entry_url, resolved_mobile_proxy, desktop_bridge_script) = {
+    let (spec, target_entry_url, resolved_mobile_proxy, desktop_bridge_script, navigate, pool_revision, keep_uuids) = {
       let mut locked = self.inner.lock().await;
       if self.current_seq.load(Ordering::SeqCst) != expected_seq {
         return Ok(Self::snapshot_from_locked(&locked));
@@ -3065,27 +3077,34 @@ impl SessionManager {
       let resolved_mobile_proxy = match proxy_result {
         Ok(proxy) => proxy.map(|url| platform::format_account_proxy(&url)),
         Err(err) => {
+          if !prewarm_only && self.current_seq.load(Ordering::SeqCst) == expected_seq {
+            self.hide_foreground_slot(app,expected_seq,&mut locked).await;
+          }
           locked.notice = Some(err);
           return Ok(Self::snapshot_from_locked(&locked));
         }
       };
-      let target_entry_url = locked
-        .pending_open_urls
-        .remove(&key)
-        .unwrap_or_else(|| spec.info.entry_url.clone());
-      locked.active_slot = Some(ActiveSessionSlot {
-        account_key: key,
-        view_instance_id,
-        switch_seq: expected_seq,
-        committed: false,
-      });
+      let destination = if prewarm_only { None } else { locked.pending_open_urls.remove(&key) };
+      let navigate = destination.is_some();
+      let target_entry_url = destination.unwrap_or_else(|| spec.info.entry_url.clone());
+      let limit = locked.store.settings.max_warm_mobile_views;
+      let active = if prewarm_only { locked.active_slot.as_ref().map(|s| s.account_key.clone()) } else { Some(key.clone()) };
+      if (prewarm_only && active.as_ref()==Some(&key)) || !locked.mobile_pool.touch(&key,limit,active.as_ref()) {
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+      let (pool_revision,keep_uuids) = locked.mobile_pool.policy();
+      if !prewarm_only {
+        locked.active_slot = Some(ActiveSessionSlot {
+          account_key: key.clone(), view_instance_id, switch_seq: expected_seq, committed: false,
+        });
+      }
       let remote_hosts = Self::collect_online_remote_control_hosts(&locked);
       let desktop_bridge_script = if remote_hosts.is_empty() {
         None
       } else {
         Some(crate::desktop_tools::build_mobile_webview_desktop_bridge_js(&remote_hosts))
       };
-      (spec, target_entry_url, resolved_mobile_proxy, desktop_bridge_script)
+      (spec, target_entry_url, resolved_mobile_proxy, desktop_bridge_script, navigate, pool_revision, keep_uuids)
     };
 
     let timezone_init_script = Self::build_mobile_session_init_script(
@@ -3107,12 +3126,15 @@ impl SessionManager {
       switch_seq: expected_seq,
       view_instance_id,
       is_cold_start,
+      prewarm_only, navigate, pool_revision, keep_uuids,
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
       let mut locked = self.inner.lock().await;
       if self.current_seq.load(Ordering::SeqCst) == expected_seq {
-        locked.active_slot = None;
+        locked.mobile_pool.forget(&key);
+        if prewarm_only { return Err(err); }
+        self.hide_foreground_slot(app,expected_seq,&mut locked).await;
         locked.notice = Some(format!("打开独立会话页面失败: {err}"));
       }
       return Ok(Self::snapshot_from_locked(&locked));
@@ -3325,6 +3347,21 @@ impl SessionManager {
   ) {
     use crate::platform::mobile::MobileSessionEvent;
     match event {
+      MobileSessionEvent::RequestPanel {switch_seq,view_instance_id,panel,request_id} => {
+        self.show_mobile_panel(app,switch_seq,view_instance_id,panel,request_id).await;
+      }
+      MobileSessionEvent::SwitchRequested {switch_seq,view_instance_id,provider_id,uuid} => {
+        self.switch_from_mobile_panel(app,switch_seq,view_instance_id,provider_id,uuid).await;
+      }
+      MobileSessionEvent::PageReleased {uuid,pool_revision} => {
+        let mut locked = self.inner.lock().await;
+        if locked.mobile_pool.policy().0 == pool_revision {
+          if let Some(key) = locked.mobile_pool.recent.iter().find(|k| k.uuid==uuid).cloned() {
+            locked.mobile_pool.forget(&key);
+            self.emit_snapshot(app,&Self::snapshot_from_locked(&locked));
+          }
+        }
+      }
       MobileSessionEvent::PageCommitVisible {
         provider_id,
         uuid,
@@ -3371,7 +3408,7 @@ impl SessionManager {
         let Some(norm_uuid) = normalize_uuid(&uuid) else {
           return;
         };
-        let _ = switch_seq;
+        if self.current_seq.load(Ordering::SeqCst) != switch_seq { return; }
         let parsed_detail = quota_detail_json
           .as_deref()
           .and_then(|s| serde_json::from_str::<QuotaDetail>(s).ok());
@@ -3410,7 +3447,7 @@ impl SessionManager {
           if !matches {
             return;
           }
-          locked.active_slot = None;
+          if let Some(slot) = locked.active_slot.take() { locked.mobile_pool.forget(&slot.account_key); }
           locked.notice = Some(reason);
           Self::snapshot_from_locked(&locked)
         };

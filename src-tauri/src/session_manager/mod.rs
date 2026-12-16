@@ -77,6 +77,8 @@ mod group_chat;
 mod group_execution;
 pub(crate) mod group_tasks;
 mod media_cache;
+#[cfg(any(mobile, test))]
+mod mobile_pool;
 mod notes_desktop_tools;
 mod webview_lifecycle;
 
@@ -398,6 +400,8 @@ pub(crate) struct InnerState {
   last_active_per_provider: HashMap<ProviderId, AccountKey>,
   #[cfg(desktop)]
   warm_pool: HashMap<AccountKey, WarmDesktopEntry>,
+  #[cfg(mobile)]
+  mobile_pool: mobile_pool::MobilePool,
   #[cfg(desktop)]
   prewarm_failed: HashSet<AccountKey>,
   #[cfg(desktop)]
@@ -1181,6 +1185,8 @@ impl SessionManager {
         last_active_per_provider: HashMap::new(),
         #[cfg(desktop)]
         warm_pool: HashMap::new(),
+        #[cfg(mobile)]
+        mobile_pool: mobile_pool::MobilePool::default(),
         #[cfg(desktop)]
         prewarm_failed: HashSet::new(),
         #[cfg(desktop)]
@@ -2107,8 +2113,8 @@ impl SessionManager {
       .map(|e| e.account_key.clone())
       .collect::<Vec<_>>();
 
-    #[cfg(not(desktop))]
-    let warm_accounts = Vec::new();
+    #[cfg(mobile)]
+    let warm_accounts = locked.mobile_pool.recent.clone();
 
     let mut providers = all_provider_infos();
     if !locked.store.settings.provider_order.is_empty() {

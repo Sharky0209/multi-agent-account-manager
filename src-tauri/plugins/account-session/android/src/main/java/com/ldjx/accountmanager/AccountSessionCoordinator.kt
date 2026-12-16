@@ -20,6 +20,10 @@ data class AndroidAccountSessionSpec(
     val switchSeq: Long,
     val viewInstanceId: Long,
     val isColdStart: Boolean,
+    val prewarmOnly: Boolean = false,
+    val navigate: Boolean = false,
+    val poolRevision: Long = 0L,
+    val keepUuids: List<String> = emptyList(),
     val desktopBridgeScript: String? = null,
 )
 
@@ -222,6 +226,40 @@ object AccountSessionCoordinator {
             if (!quotaDetailJson.isNullOrEmpty()) put("quotaDetailJson", quotaDetailJson)
         }
         ch.send(obj)
+    }
+
+    private fun emitPanelEvent(spec: AndroidAccountSessionSpec, type: String, data: JSObject) {
+        val ch = synchronized(lock) {
+            if (!isCurrent(spec.switchSeq, spec.viewInstanceId)) return
+            eventChannel
+        } ?: return
+        data.put("kind", type)
+        data.put("switchSeq", spec.switchSeq)
+        data.put("viewInstanceId", spec.viewInstanceId)
+        ch.send(data)
+    }
+
+    fun requestPanel(spec: AndroidAccountSessionSpec, panel: String, id: Long) {
+        emitPanelEvent(spec, "requestPanel", JSObject().apply {
+            put("panel", panel)
+            put("requestId", id)
+        })
+    }
+
+    fun requestSwitch(spec: AndroidAccountSessionSpec, provider: String, uuid: String) {
+        emitPanelEvent(spec, "switchRequested", JSObject().apply {
+            put("providerId", provider)
+            put("uuid", uuid)
+        })
+    }
+
+    fun emitReleased(uuid: String, revision: Long) {
+        val ch = synchronized(lock) { eventChannel } ?: return
+        ch.send(JSObject().apply {
+            put("kind", "pageReleased")
+            put("uuid", uuid)
+            put("poolRevision", revision)
+        })
     }
 
     fun emitSessionFailed(switchSeq: Long, viewInstanceId: Long, reason: String) {

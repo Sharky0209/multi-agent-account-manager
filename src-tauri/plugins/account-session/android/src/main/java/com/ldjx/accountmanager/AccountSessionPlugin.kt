@@ -100,7 +100,18 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
+    var prewarmOnly: Boolean = false
+    var navigate: Boolean = false
+    var poolRevision: Long = 0L
+    var keepUuids: Array<String> = emptyArray()
     var desktopBridgeScript: String? = null
+}
+
+@InvokeArg
+class PanelArgs {
+    var switchSeq: Long = 0L
+    var panel: String = ""
+    var rawJson: String = ""
 }
 
 @InvokeArg
@@ -313,9 +324,19 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
+                        prewarmOnly = args.prewarmOnly,
+                        navigate = args.navigate,
+                        poolRevision = args.poolRevision,
+                        keepUuids = args.keepUuids.toList(),
                         desktopBridgeScript = args.desktopBridgeScript,
                     )
 
+                    RecentAccountPages.update(spec.poolRevision, spec.keepUuids)
+                    if (spec.prewarmOnly) {
+                        RecentAccountPages.prewarm(activity, spec)
+                        invoke.resolve(JSObject())
+                        return@runOnUiThread
+                    }
                     val existing = AccountSessionCoordinator.beginSession(spec)
                     if (!AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
                         invoke.reject(AccountSessionLanguage.text("切换请求已过期", "Switch request expired"))
@@ -338,6 +359,25 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (t: Throwable) {
             val detail = t.message ?: t.javaClass.simpleName
             invoke.reject(AccountSessionLanguage.text("打开账号会话失败: $detail", "Failed to open account session: $detail"))
+        }
+    }
+
+    @Command
+    fun deliverMobileUi(invoke: Invoke) {
+        val args = invoke.parseArgs(PanelArgs::class.java)
+        activity.runOnUiThread {
+            try {
+                val body = org.json.JSONObject(args.rawJson)
+                if (args.panel == "pool") {
+                    val uuids = body.getJSONArray("keep")
+                    RecentAccountPages.update(body.getLong("revision"), List(uuids.length()) { uuids.getString(it) })
+                } else {
+                    AccountSessionCoordinator.currentActivityIfMatching(args.switchSeq)?.receivePanel(args.panel, body)
+                }
+                invoke.resolve(JSObject())
+            } catch (_: Throwable) {
+                invoke.reject("Invalid panel arguments")
+            }
         }
     }
 
