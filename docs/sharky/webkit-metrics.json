@@ -1,0 +1,766 @@
+{
+  "original393": {
+    "#group-chat-input": [
+      161,
+      34,
+      "14px",
+      "20px",
+      "7px 12px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-input-wrap": [
+      351,
+      36,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg .avatar-photo": [
+      30,
+      30,
+      "12.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.user .group-bubble": [
+      290.23,
+      62,
+      "14px",
+      "22.120001px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "100%",
+      "1"
+    ],
+    ".group-messages": [
+      393,
+      635,
+      "13.5px",
+      "normal",
+      "12px 10px 24px",
+      "0px",
+      "10px",
+      "none",
+      "1"
+    ],
+    ".group-composer": [
+      373,
+      158,
+      "13.5px",
+      "normal",
+      "8px 10px",
+      "0px 10px 10px",
+      "6px",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-bubble": [
+      312.61,
+      62,
+      "14px",
+      "22.120001px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "100%",
+      "1"
+    ],
+    ".group-msg.assistant .group-msg-text p": [
+      284.61,
+      42,
+      "14px",
+      "21.84px",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg": [
+      328.23,
+      62,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "8px",
+      "88%",
+      "1"
+    ],
+    ".wx-mobile": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ]
+  },
+  "originalrows": {
+    ".mobile-im-body": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-mob-chat-row": [
+      369,
+      73,
+      "13.5px",
+      "normal",
+      "11px 10px 11px 13px",
+      "0px",
+      "12px",
+      "none",
+      "1"
+    ],
+    ".mobile-im-header": [
+      393,
+      46,
+      "13.5px",
+      "normal",
+      "0px 12px 0px 16px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-chat-avatar": [
+      40,
+      44,
+      "14px",
+      "normal",
+      "2px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ]
+  },
+  "originalpeople": {
+    ".account-meta": [
+      154,
+      20,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".avatar-wrap": [
+      30,
+      30,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".qq-section": [
+      369,
+      154,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".mobile-im-body": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".mobile-im-header": [
+      393,
+      46,
+      "13.5px",
+      "normal",
+      "0px 12px 0px 16px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".account-header": [
+      339,
+      32,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "8px",
+      "none",
+      "1"
+    ],
+    "[data-switch-uuid]": [
+      367,
+      129,
+      "13.5px",
+      "normal",
+      "10px 14px",
+      "0px",
+      "6px",
+      "none",
+      "1"
+    ]
+  },
+  "original1344": {
+    ".group-input-wrap": [
+      920,
+      52,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-chat-row": [
+      261,
+      64,
+      "13.5px",
+      "normal",
+      "10px 12px",
+      "0px",
+      "10px",
+      "none",
+      "1"
+    ],
+    ".group-msg .avatar-photo": [
+      30,
+      30,
+      "12.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-messages": [
+      956,
+      572,
+      "13.5px",
+      "normal",
+      "18px 20px",
+      "0px",
+      "14px",
+      "none",
+      "1"
+    ],
+    ".group-composer": [
+      956,
+      146,
+      "13.5px",
+      "normal",
+      "10px 18px 14px",
+      "0px",
+      "6px",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-bubble": [
+      448,
+      41,
+      "13.5px",
+      "21.33px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg": [
+      452,
+      39,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "10px",
+      "88%",
+      "1"
+    ],
+    "#group-chat-input": [
+      694,
+      36,
+      "13px",
+      "20px",
+      "8px 12px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-desktop": [
+      1344,
+      864,
+      "13.5px",
+      "normal",
+      "14px",
+      "0px",
+      "14px",
+      "none",
+      "1"
+    ],
+    ".wx-chat-avatar": [
+      40,
+      40,
+      "14px",
+      "normal",
+      "2px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.user .group-bubble": [
+      410,
+      39,
+      "13.5px",
+      "21.33px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-msg-text p": [
+      420,
+      21,
+      "13.5px",
+      "21.059999px",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-rail": [
+      62,
+      772,
+      "13.5px",
+      "normal",
+      "10px 8px",
+      "0px",
+      "8px",
+      "none",
+      "1"
+    ]
+  },
+  "sharky393": {
+    "#group-chat-input": [
+      161,
+      36,
+      "14px",
+      "20px",
+      "7px 12px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-input-wrap": [
+      351,
+      36,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg .avatar-photo": [
+      30,
+      30,
+      "12.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.user .group-bubble": [
+      290.23,
+      62,
+      "14px",
+      "22.120001px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "100%",
+      "1"
+    ],
+    ".group-messages": [
+      393,
+      673,
+      "13.5px",
+      "normal",
+      "12px 10px 24px",
+      "0px",
+      "10px",
+      "none",
+      "1"
+    ],
+    ".group-composer": [
+      373,
+      120,
+      "13.5px",
+      "normal",
+      "8px 10px",
+      "0px 10px 10px",
+      "6px",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-bubble": [
+      312.61,
+      62,
+      "14px",
+      "22.120001px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "100%",
+      "1"
+    ],
+    ".group-msg.assistant .group-msg-text p": [
+      284.61,
+      42,
+      "14px",
+      "21.84px",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg": [
+      328.23,
+      62,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "8px",
+      "88%",
+      "1"
+    ],
+    ".wx-mobile": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ]
+  },
+  "sharkyrows": {
+    ".mobile-im-body": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-mob-chat-row": [
+      369,
+      73,
+      "13.5px",
+      "normal",
+      "11px 10px 11px 13px",
+      "0px",
+      "12px",
+      "none",
+      "1"
+    ],
+    ".mobile-im-header": [
+      393,
+      46,
+      "13.5px",
+      "normal",
+      "0px 12px 0px 16px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-chat-avatar": [
+      40,
+      44,
+      "14px",
+      "normal",
+      "2px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ]
+  },
+  "sharkypeople": {
+    ".account-meta": [
+      154,
+      19,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".avatar-wrap": [
+      30,
+      30,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".qq-section": [
+      369,
+      154,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".mobile-im-body": [
+      393,
+      852,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".mobile-im-header": [
+      393,
+      46,
+      "13.5px",
+      "normal",
+      "0px 12px 0px 16px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".account-header": [
+      339,
+      32,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "8px",
+      "none",
+      "1"
+    ],
+    "[data-switch-uuid]": [
+      367,
+      129,
+      "13.5px",
+      "normal",
+      "10px 14px",
+      "0px",
+      "6px",
+      "none",
+      "1"
+    ]
+  },
+  "sharky1344": {
+    ".group-input-wrap": [
+      920,
+      52,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-chat-row": [
+      261,
+      64,
+      "13.5px",
+      "normal",
+      "10px 12px",
+      "0px",
+      "10px",
+      "none",
+      "1"
+    ],
+    ".group-msg .avatar-photo": [
+      30,
+      30,
+      "12.5px",
+      "normal",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-messages": [
+      956,
+      575,
+      "13.5px",
+      "normal",
+      "18px 20px",
+      "0px",
+      "14px",
+      "none",
+      "1"
+    ],
+    ".group-composer": [
+      956,
+      143,
+      "13.5px",
+      "normal",
+      "10px 18px 14px",
+      "0px",
+      "6px",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-bubble": [
+      448,
+      41,
+      "13.5px",
+      "21.33px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg": [
+      452,
+      39,
+      "13.5px",
+      "normal",
+      "0px",
+      "0px",
+      "10px",
+      "88%",
+      "1"
+    ],
+    "#group-chat-input": [
+      694,
+      38,
+      "13px",
+      "20px",
+      "8px 12px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-desktop": [
+      1344,
+      864,
+      "13.5px",
+      "normal",
+      "14px",
+      "0px",
+      "14px",
+      "none",
+      "1"
+    ],
+    ".wx-chat-avatar": [
+      40,
+      40,
+      "14px",
+      "normal",
+      "2px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.user .group-bubble": [
+      410,
+      39,
+      "13.5px",
+      "21.33px",
+      "9px 13px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".group-msg.assistant .group-msg-text p": [
+      420,
+      21,
+      "13.5px",
+      "21.059999px",
+      "0px",
+      "0px",
+      "normal",
+      "none",
+      "1"
+    ],
+    ".wx-rail": [
+      62,
+      772,
+      "13.5px",
+      "normal",
+      "10px 8px",
+      "0px",
+      "8px",
+      "none",
+      "1"
+    ]
+  }
+}
