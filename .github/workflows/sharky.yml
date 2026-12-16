@@ -2,12 +2,24 @@ name: Sharky · iOS + Windows
 
 on:
   workflow_dispatch:
+    inputs:
+      target:
+        description: Packages to build
+        type: choice
+        options: [both, ios, windows]
+        default: both
+      mac:
+        description: macOS runner (always builds iOS arm64)
+        type: choice
+        options: [macos-15-intel, macos-15, macos-26]
+        default: macos-15-intel
 
 permissions:
   contents: read
 
 jobs:
   windows:
+    if: inputs.target != 'ios'
     name: Windows x64 · NSIS
     runs-on: windows-2025
     timeout-minutes: 90
@@ -44,8 +56,9 @@ jobs:
           compression-level: 0
 
   ios:
+    if: inputs.target != 'windows'
     name: iOS arm64 · Unsigned IPA
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 90
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
