@@ -66,6 +66,7 @@ for sdk_dep in ("CoreFoundation.framework", "SystemConfiguration.framework", "li
         if anchor in text:
             text = text.replace(anchor, f"{anchor}      {dep_line}\n", 1)
 
+text = re.sub(r"(?m)^(\s*CFBundleDisplayName:)[^\n]*$", r"\1 Sharky", text)
 if "        CFBundleDisplayName:" not in text:
     text = text.replace(
         "        LSRequiresIPhoneOS: true\n",
@@ -170,6 +171,12 @@ if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
+# Keep the final payload explicitly unsigned even if a new linker starts
+# inserting an ad hoc signature when targeting arm64.
+EXECUTABLE="$APP_PATH/$(plutil -extract CFBundleExecutable raw "$APP_PATH/Info.plist")"
+if codesign -d "$EXECUTABLE" >/dev/null 2>&1; then
+  codesign --remove-signature "$EXECUTABLE"
+fi
 cp -f "$ROOT_DIR/src-tauri/fonts/zpix.ttf" "$APP_PATH/zpix.ttf"
 ICON_SRC_DIR="$ROOT_DIR/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset"
 cp -f "$ICON_SRC_DIR/AppIcon-60x60@2x.png" "$APP_PATH/AppIcon60x60@2x.png"

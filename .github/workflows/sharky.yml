@@ -40,15 +40,28 @@ jobs:
       - run: npm ci
       - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
-      - name: Verify installer and record SHA256
+      - name: Verify Windows installer, NSIS archive and SHA256
+        id: installer
         shell: pwsh
         run: |
           $files = @(Get-ChildItem src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe)
           if ($files.Count -ne 1 -or $files[0].Length -lt 1MB) { throw 'Missing installer' }
-          $hash = (Get-FileHash $files[0].FullName -Algorithm SHA256).Hash
+          $setup = $files[0].FullName
+          $header = [System.IO.File]::OpenRead($setup)
+          try {
+            if ($header.ReadByte() -ne 0x4d -or $header.ReadByte() -ne 0x5a) { throw 'Invalid Windows header' }
+          } finally { $header.Dispose() }
+          $listing = 7z l -slt $setup
+          if ($LASTEXITCODE -ne 0 -or ! ($listing -match '^Type = Nsis$')) { throw 'Invalid NSIS archive' }
+          if (!($listing -match '^Path = .*\.exe$')) { throw 'Application executable missing from NSIS' }
+          7z t $setup
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to unpack NSIS archive' }
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
           "$hash  $($files[0].Name)" | Tee-Object -FilePath SHA256SUMS
           "$hash  $($files[0].Name)" >> $env:GITHUB_STEP_SUMMARY
-      - uses: actions/upload-artifact@v7
+      - name: Upload NSIS · SHA256 ${{ steps.installer.outputs.sha256 }}
+        uses: actions/upload-artifact@v7
         with:
           name: sharky-windows-x64-nsis
           path: src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*-setup.exe
@@ -88,7 +101,8 @@ jobs:
           done
       - run: npm ci
       - run: bash scripts/build-ios-ipa.sh
-      - name: Verify unsigned package and record SHA256
+      - name: Verify arm64, unsigned IPA, Zpix and supplied icons
+        id: ipa
         working-directory: src-tauri/target/ios
         run: |
           mv account-manager-ios-unsigned.ipa Sharky-unsigned.ipa
@@ -98,12 +112,20 @@ jobs:
           test -s "$app/Info.plist"
           cmp "$app/zpix.ttf" ../../fonts/zpix.ttf
           cmp "$app/AppIcon60x60@3x.png" ../../icons/ios/AppIcon-60x60@3x.png
-          test -s "$app/AppIcon60x60@3x.png"
+          cmp "$app/AppIcon60x60@2x.png" ../../icons/ios/AppIcon-60x60@2x.png
+          cmp "$app/AppIcon76x76@2x~ipad.png" ../../icons/ios/AppIcon-76x76@2x.png
+          cmp "$app/AppIcon83.5x83.5@2x~ipad.png" ../../icons/ios/AppIcon-83.5x83.5@2x.png
+          test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = Sharky
           test ! -e "$app/embedded.mobileprovision"
           test ! -e "$app/_CodeSignature"
-          test -x "$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
+          test -x "$exe"
+          lipo -verify_arch arm64 "$exe"
+          if codesign -d "$exe" >/dev/null 2>&1; then echo 'Unexpected signature'; exit 1; fi
           shasum -a 256 Sharky-unsigned.ipa | tee -a "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v7
+          echo "sha256=$(shasum -a 256 Sharky-unsigned.ipa | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - name: Upload IPA · SHA256 ${{ steps.ipa.outputs.sha256 }}
+        uses: actions/upload-artifact@v7
         with:
           name: sharky-ios-unsigned-ipa
           path: src-tauri/target/ios/Sharky-unsigned.ipa
