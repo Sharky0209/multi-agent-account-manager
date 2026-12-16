@@ -1,0 +1,99 @@
+/** Install once on the persistent application root. Native vertical scrolling
+ * and selection keep priority. The member carousel owns its entire gesture. */
+export function installGroupSwipe(
+  root: HTMLElement,
+  canStart: () => boolean,
+  makeUnderlay: () => HTMLElement,
+  settled: (exit: boolean) => void,
+): () => boolean {
+  let candidate: { id: number; x: number; y: number; front: HTMLElement } | undefined;
+  let drag: { front: HTMLElement; back: HTMLElement; width: number } | undefined;
+  let settling = false;
+  let suppressClick = false;
+  const controls = "button, a, input, textarea, select, summary, details, [contenteditable], [role=button], pre, table, audio, video, .group-composer, .group-member-bar, .group-mention-menu, .sharky-board-overlay";
+
+  function offset(dx: number) {
+    if (!drag) return;
+    const x = Math.max(0, Math.min(dx, drag.width));
+    drag.front.style.transform = "translate3d(" + x + "px,0,0)";
+    drag.back.style.setProperty("--swipe-shade", String(0.26 * (1 - x / drag.width)));
+  }
+
+  function finish(exit: boolean) {
+    candidate = undefined;
+    if (!drag || settling) return;
+    settling = true;
+    const { front, back, width } = drag;
+    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190;
+    front.style.transition = "transform " + duration + "ms cubic-bezier(.19,.7,.26,1)";
+    offset(exit ? width : 0);
+    function cleanup() {
+      if (drag?.back !== back) return;
+      front.removeEventListener("transitionend", onEnd);
+      clearTimeout(timer);
+      back.remove();
+      front.classList.remove("sharky-swiping");
+      front.style.removeProperty("transition");
+      front.style.removeProperty("transform");
+      drag = undefined;
+      settling = false;
+      settled(exit);
+    }
+    function onEnd(event: TransitionEvent) {
+      if (event.target === front && event.propertyName === "transform") cleanup();
+    }
+    const timer = window.setTimeout(cleanup, duration + 40);
+    front.addEventListener("transitionend", onEnd);
+  }
+
+  root.addEventListener("pointerdown", (ev) => {
+    suppressClick = false;
+    if (!ev.isPrimary) { finish(false); return; }
+    const target = ev.target;
+    if (drag || ev.button !== 0 || !(target instanceof Element) || target.closest(controls)) return;
+    const front = target.closest<HTMLElement>(".wx-mobile.sharky-group-screen");
+    if (!front || !canStart() || window.getSelection()?.isCollapsed === false) return;
+    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, front };
+  }, true);
+
+  root.addEventListener("pointermove", (ev) => {
+    if (!candidate || candidate.id !== ev.pointerId || settling) return;
+    const { x, y, front } = candidate;
+    const dx = ev.clientX - x;
+    const dy = Math.abs(ev.clientY - y);
+    if (!drag) {
+      if (Math.max(Math.abs(dx), dy) < 9) return;
+      if (dx <= dy * 1.25 || !front.isConnected || !canStart() || window.getSelection()?.isCollapsed === false) {
+        candidate = undefined;
+        return;
+      }
+      root.setPointerCapture(ev.pointerId);
+      const back = makeUnderlay();
+      drag = { front, back, width: front.getBoundingClientRect().width };
+      front.classList.add("sharky-swiping");
+      suppressClick = true;
+    }
+    ev.preventDefault();
+    offset(dx);
+  }, { passive: false, capture: true });
+
+  root.addEventListener("pointerup", ev => {
+    if (candidate?.id !== ev.pointerId) return;
+    // Do not use fling velocity. Exactly halfway is still a cancelled gesture.
+    finish(Boolean(drag && ev.clientX - candidate.x > drag.width / 2));
+  }, true);
+  for (const name of ["pointercancel", "lostpointercapture"] as const) {
+    root.addEventListener(name, ev => {
+      if (candidate?.id === ev.pointerId && (name === "pointercancel" || ev.target === root)) finish(false);
+    }, true);
+  }
+  root.addEventListener("click", ev => {
+    if (!suppressClick || !ev.detail) return;
+    ev.preventDefault();
+    ev.stopImmediatePropagation();
+    suppressClick = false;
+  }, true);
+  window.addEventListener("blur", () => finish(false));
+  window.addEventListener("orientationchange", () => finish(false));
+  return () => Boolean(drag);
+}

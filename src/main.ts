@@ -19,12 +19,11 @@ function localizeAccountAlias(alias: string | null | undefined): string {
 }
 import "./styles.css";
 import "./ocean.css";
+import { installChatViewport } from "./chatViewport";
+import { installGroupSwipe } from "./groupSwipe";
 import {
-  attachLiquidLens,
   animateModalMorphClose,
   animateModalMorphOpen,
-  ensureGooFilter,
-  isLiquidPerfMode,
 } from "./liquid_glass";
 import {
   closeActiveExtensionModal,
@@ -2109,7 +2108,7 @@ function collectDashboardAlertItems(state: ManagerSnapshot): Array<{
 
 const syncingMsgIds = new Set<string>();
 
-const THEME_STORAGE_KEY = "maam_theme_mode";
+const THEME_STORAGE_KEY = "sharky_theme_mode";
 const systemDarkQuery = window.matchMedia("(prefers-color-scheme: dark)");
 let themeMode: ThemeMode = loadSavedThemeMode();
 let nativeLanguageUpdate = Promise.resolve();
@@ -2131,7 +2130,7 @@ function loadSavedThemeMode(): ThemeMode {
   } catch {
     // ignore storage errors
   }
-  return "system";
+  return "dark";
 }
 
 function effectiveTheme(): "light" | "dark" {
@@ -2175,8 +2174,9 @@ function cycleThemeMode(): void {
 
 applyTheme();
 
-const APPEARANCE_STORAGE_KEY = "maam_appearance_v1";
+const APPEARANCE_STORAGE_KEY = "sharky_appearance_v1";
 const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
+  { label: "海洋青", color: "#42d2e9" },
   { label: "紫罗兰", color: "#6d28d9" },
   { label: "科技蓝", color: "#2563eb" },
   { label: "青碧", color: "#0891b2" },
@@ -2187,9 +2187,9 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  accent: "#2563eb",
+  accent: "#42d2e9",
   density: "comfortable",
-  glassBlurPx: 28,
+  glassBlurPx: 0,
   reduceMotion: false,
   performanceMode: false,
 };
@@ -3025,7 +3025,7 @@ function computeDesktopSplitLayout(): {
   const splitWidth = Math.max(minPaneW, Math.min(desktopSplitSocialWidth, maxAllowed));
   return { effectiveListVisible, rightExtra, maxAllowed, minPaneW, splitWidth };
 }
-let groupTargetPopoverOpen = false;
+const groupMemberScroll = new Map<string, number>();
 const groupTaskSummaryExpanded: Record<string, boolean> = {};
 let groupStoppingId = "";
 type DesktopChatSortMode = "manual" | "recent";
@@ -5310,6 +5310,7 @@ function renderDesktopDetailDrawer(
       <aside class="wx-detail-drawer">
         ${closeHeader}
         <div class="wx-drawer-body">
+          <div id="group-live-status-slot">${renderGroupLiveStatusSlotHtml(state, group)}</div>
           <div class="wx-drawer-card">
             <div class="wx-drawer-title-row">
               <span class="wx-drawer-name">${escapeHtml(group.name)}</span>
@@ -6636,7 +6637,7 @@ function renderQuotaDetailPanel(
     <div class="quota-compact-main">
       <span class="quota-plan-label ${status}">${escapeHtml(tBackend(detail.planLabel))}</span>
       ${barHtml}
-      <span class="quota-val ${status}">${escapeHtml(shortVal)}</span>
+      <span class="quota-val ${status}">${typeof detail.planUsedPercent === "number" ? tHtml("已用") + " " : ""}${escapeHtml(shortVal)}</span>
     </div>
     ${metaHtml}
   `;
@@ -6673,16 +6674,32 @@ function reconcileChatScrollAfterMediaLoad(imgEl: HTMLElement): void {
   }
 }
 
+function followMobileChatTail(list: HTMLElement): void {
+  const key = list.dataset.chatScrollKey;
+  if (!key || !list.isConnected || list.clientHeight <= 0) return;
+  if (chatScrollStates[key]?.atBottom === false) return;
+  setChatScrollTopProgrammatically(list, list.scrollHeight, true);
+}
+
+const mobileChatResize = typeof ResizeObserver !== "undefined"
+  ? new ResizeObserver((changes) => {
+      for (const change of changes) followMobileChatTail(change.target as HTMLElement);
+    }) : null;
+
 function bindChatMessageScrollTracking(): void {
+  mobileChatResize?.disconnect();
   document.querySelectorAll<HTMLElement>(".group-messages[data-chat-scroll-key]").forEach((msgEl) => {
     const key = msgEl.dataset.chatScrollKey;
     if (!key) return;
+    if (snapshot && isMobilePlatform(snapshot.platform)) mobileChatResize?.observe(msgEl);
     const markUserIntent = () => {
       msgEl.dataset.userInteracted = "1";
     };
     msgEl.addEventListener("wheel", markUserIntent, { passive: true });
-    msgEl.addEventListener("touchstart", markUserIntent, { passive: true });
-    msgEl.addEventListener("pointerdown", markUserIntent, { passive: true });
+    msgEl.addEventListener("touchmove", markUserIntent, { passive: true });
+    msgEl.addEventListener("pointerdown", (event) => {
+      if (event.pointerType === "mouse") markUserIntent();
+    }, { passive: true });
     msgEl.addEventListener("scroll", () => {
       const expectedRaw = msgEl.dataset.progScrollExpected;
       if (
@@ -6807,7 +6824,8 @@ function saveScrollPosition(preserveModalScroll = true): void {
   }
   const mobileScrollEl = document.querySelector<HTMLElement>(".mobile-im-scroll");
   if (mobileScrollEl) {
-    scrollOffsets[`mobile:${mobileTab}`] = mobileScrollEl.scrollTop;
+    const previous = document.querySelector<HTMLElement>(".mobile-nav-item.active")?.dataset.mobileTab ?? mobileTab;
+    scrollOffsets[`mobile:${previous}`] = mobileScrollEl.scrollTop;
   }
   const desktopScrollEl = document.querySelector<HTMLElement>(".wx-list-scroll");
   if (desktopScrollEl) {
@@ -9115,10 +9133,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="skill-editor-title">${kModal.editingTemplateId ? t("编辑接力模板") : t("新建接力模板")}</div>
           <input id="modal-tpl-name-input" class="modal-input" maxlength="48" placeholder="${tHtml("模板名称（如：内容生产 5 步流水线）")}" value="${escapeHtml(kModal.tplNameDraft)}" ${saving ? "disabled" : ""} />
           <input id="modal-tpl-desc-input" class="modal-input" maxlength="160" placeholder="${tHtml("适用说明（选填）")}" value="${escapeHtml(kModal.tplDescDraft)}" ${saving ? "disabled" : ""} />
-          <p class="modal-desc">按下列顺序执行，首位成员起步，每次交接计 1 跳。本群上限 ${latestGroup.maxRelayHops ?? 2} 跳。</p>
+          <p class="modal-desc">按下列顺序执行，首位成员起步，每次交接计 1 跳。本群${latestGroup.maxRelayHops === 0 ? "无限跳" : `上限 ${latestGroup.maxRelayHops ?? 2} 跳`}。</p>
           <div class="tpl-steps-list">${stepsHtml}</div>
           <div class="skill-editor-actions">
-            <button id="modal-tpl-add-step-btn" class="mini-btn" type="button" ${saving || kModal.tplStepsDraft.length >= 6 || latestGroup.members.length === 0 ? "disabled" : ""}>${tHtml("+ 添加步骤")}</button>
+            <button id="modal-tpl-add-step-btn" class="mini-btn" type="button" ${saving || latestGroup.members.length === 0 ? "disabled" : ""}>${tHtml("+ 添加步骤")}</button>
             ${kModal.editingTemplateId ? `<button id="modal-tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
             <button id="modal-tpl-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${kModal.editingTemplateId ? t("更新模板") : t("保存模板")}</button>
           </div>
@@ -11102,7 +11120,7 @@ function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): strin
   const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
   const desc = error ? tBackend(error) : pending ? t("同步头像和额度") : "";
   return `<div class="sharky-account-refresh ${error ? "failed" : ""}" role="status">
-    ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail ? tHtml("（下方为上次结果）") : ""}</span>` : ""}
+    ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail ? tHtml("（显示上次结果）") : ""}</span>` : ""}
     <button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}"
       type="button" title="${tHtml("刷新头像和额度")}" aria-label="${escapeHtml(t("刷新 {0} 的头像和额度", acc.alias))}" ${pending ? "disabled" : ""}>${escapeHtml(label)}</button>
   </div>`;
@@ -11270,7 +11288,6 @@ function renderAccountRowHtml(
           </div>
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
           ${compactSubHtml}
-          ${renderAccountRefresh(state, acc)}
           ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
@@ -11297,7 +11314,10 @@ function renderAccountRowHtml(
         </div>
       </div>
       ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted) : ""}
-      ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+      <div class="account-detail-actions">
+        ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+        ${renderAccountRefresh(state, acc)}
+      </div>
     </div>
   `;
 }
@@ -11906,7 +11926,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
                 ${renderAppLogo("me-profile-logo")}
                 <div class="me-profile-meta">
-                  <div class="me-profile-name">${tHtml("登录 / 注册Sharky账号")}</div>
+                  <div class="me-profile-name">${sharkyWordmark()}</div>
                   <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
                 </div>
                 <span class="me-login-cta">${tHtml("登录")}</span>
@@ -13996,7 +14016,7 @@ function formatComposerHintText(
       : workflowMode === "review"
         ? t(" · 评审流（初稿 → 评审 → 定稿）")
         : workflowMode === "a2a_relay"
-          ? t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
+          ? maxRelayHops === 0 ? t(" · A2A接力（无限跳）") : t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
           : "";
   if (inline.hasMention) {
     if (inline.isAll) {
@@ -14048,7 +14068,9 @@ function formatComposerHintText(
     return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
   }
   if (workflowMode === "a2a_relay") {
-    return t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
+    return maxRelayHops === 0
+      ? t("A2A 无限跳，回复中 @下一人 继续接力。可手动停止，空转会自动拦截。")
+      : t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
   }
   return t("向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）");
 }
@@ -14117,7 +14139,8 @@ function hasActiveGroupRelay(group: GroupChatRecord): boolean {
       (m.status === "queued" ||
         m.status === "sending" ||
         m.status === "streaming" ||
-        m.status === "waiting_approval")
+        m.status === "waiting_approval" ||
+        (m.status === "error" && m.task?.submissionUnconfirmed && m.task.dotReceipt && m.error !== "已手动停止接力"))
   );
 }
 
@@ -14391,7 +14414,7 @@ function renderGroupMessagesHtml(
                           ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
                           : msg.task?.kind === "a2a_relay" ? `<span class="group-status-pill done">已完成</span>` : "";
             const stagePill = msg.stageLabel
-              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}${msg.task?.relayHopLimit && (msg.hopDepth || 0) > 0 ? ` · ${msg.hopDepth}/${msg.task.relayHopLimit}` : ""}</span>`
+              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}${msg.task?.relayHopLimit != null && (msg.hopDepth || 0) > 0 ? ` · ${msg.hopDepth}/${msg.task.relayHopLimit === 0 ? "无限" : msg.task.relayHopLimit}` : ""}</span>`
               : "";
 
             const mediaItems = msg.media ?? [];
@@ -14534,6 +14557,16 @@ function renderGroupMessagesHtml(
           .join(""));
 }
 
+function workflowLimit(group: GroupChatRecord, mode = group.workflowMode): number {
+  const relay = Math.max(0, Math.min(5, group.maxRelayHops ?? 2));
+  return mode === "commander" ? Math.max(1, Math.min(3, group.commanderRounds ?? (relay || 2))) : relay;
+}
+
+function renderTargetAvatar(account?: AccountRecord): string {
+  const url = resolveAccountAvatarUrl(account);
+  return url ? `<img class="sharky-member-photo" src="${escapeHtml(url)}" alt="" referrerpolicy="no-referrer" draggable="false" />` : "";
+}
+
 function renderGroupRightStage(state: ManagerSnapshot): string {
   const activeGroup = state.activeGroupId
     ? state.groupChats.find((g) => g.id === state.activeGroupId)
@@ -14555,10 +14588,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   }
 
   const workflowMode: GroupWorkflowMode = activeGroup.workflowMode ?? "parallel";
-  const maxRelayHops = Math.min(workflowMode === "commander" ? 3 : 5, Math.max(1, activeGroup.maxRelayHops ?? 2));
-  const hopButtons = (workflowMode === "commander" ? [1, 2, 3] : [1, 2, 3, 4, 5]).map((h) =>
-    `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}">${h}${workflowMode === "commander" ? "轮" : "跳"}</button>`
-  ).join("");
+  const maxRelayHops = workflowLimit(activeGroup);
+  const hopButtons = (workflowMode === "commander" ? [1, 2, 3] : [1, 2, 3, 4, 5, 0]).map((h) => {
+    const label = h === 0 ? "无限跳" : `${h}${workflowMode === "commander" ? "轮" : "跳"}`;
+    return `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}" aria-label="${label}" title="${h === 0 ? "不设跳数上限，保留防空转和手动停止" : label}">${label}</button>`;
+  }).join("");
   const allowRelayReturn = activeGroup.allowRelayReturn !== false;
   const relayTemplates = activeGroup.relayTemplates ?? [];
   const selectedTplId = groupSelectedTemplateIds[activeGroup.id] ?? "";
@@ -14700,7 +14734,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           ? `@${resolveMemberMeta(state, selectedTargets[0]).alias}`
           : t("{0}(自动)", selectedAutoChannels[0].label)
         : t("已选 {0} 项", selectedTargets.length + selectedAutoChannels.length);
-  const desktopTargetChipsHtml = targetCategories
+  const targetChipsHtml = targetCategories
     .map((cat) => {
       const allCatSelected =
         cat.items.length > 0 &&
@@ -14708,11 +14742,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       const isAutoActive = selectedAutoIds.includes(cat.id);
       const autoBtnHtml =
         cat.items.length >= 2
-          ? `<button class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}" data-group-target-auto="${escapeHtml(cat.id)}" type="button">${tHtml("自动")}</button>`
+          ? `<button class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}" data-group-target-auto="${escapeHtml(cat.id)}" title="${tHtml("{0} 按剩余额度自动轮换选号（与该类具体 @ 互斥）", escapeHtml(cat.label))}" type="button">${tHtml("自动")}</button>`
           : "";
       return `
         <div class="target-category-group">
-          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" title="${escapeHtml(cat.label)}" type="button">${renderCategoryIcon(state, cat)}</button>
+          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" aria-label="${escapeHtml(cat.label)}" title="${tHtml("{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}" type="button">${renderCategoryIcon(state, cat)}</button>
           <div class="target-category-items">
             ${autoBtnHtml}
             ${cat.items
@@ -14720,7 +14754,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 const selectedIdx = selectedTargets.findIndex((t) => sameAccountKey(t, m.key));
                 const activeTarget = selectedIdx >= 0;
                 const orderPrefix = workflowMode === "review" && activeTarget ? `${selectedIdx + 1}·` : "";
-                return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button">${orderPrefix}@${escapeHtml(m.alias)}</button>`;
+                return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button" aria-pressed="${activeTarget}">${renderTargetAvatar(m.acc)}${orderPrefix}@${escapeHtml(m.alias)}</button>`;
               })
               .join("")}
           </div>
@@ -14738,6 +14772,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       return `<button class="im-group-badge-btn" data-open-im-settings="1" type="button" title="${escapeHtml(ch.name)}">${escapeHtml(lbl)}</button>`;
     })
     .join("");
+  const progressControls = `
+    <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
+    <button id="group-open-tasks-drawer-btn" class="wx-hdr-btn sharky-task-open" type="button"
+      aria-expanded="${desktopDrawerOpen}" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount ? ` · ${activeTaskCardsCount}` : ""}</button>`;
   const desktopHeaderHtml = `
     <div class="group-chat-header wx-group-header" data-wx-drag="1">
       <div class="group-header-main" data-wx-drag="1">
@@ -14749,6 +14787,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         </div>
       </div>
       <div class="group-header-actions wx-group-hdr-ops">
+        ${progressControls}
         <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
         <button id="group-knowledge-btn" class="wx-hdr-btn ${knowledgeCount > 0 ? "active" : ""}" type="button" title="${tHtml("共享上下文与技能")}">${tHtml("知识库{0}", knowledgeCount > 0 ? ` (${knowledgeCount})` : "")}</button>
       </div>
@@ -14806,7 +14845,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
         <div class="wx-mob-group-right">
-          <button id="group-open-tasks-drawer-btn" class="wx-hdr-btn sharky-task-open" type="button">任务卡${activeTaskCardsCount ? ` · ${activeTaskCardsCount}` : ""}</button>
+          ${progressControls}
           <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
           <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
         </div>
@@ -14839,7 +14878,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                             type="button"
                           >
                             <span class="group-chip-dot"></span>
-                            <span class="group-chip-name">${escapeHtml(m.alias)}</span>
+                            ${renderTargetAvatar(m.acc)}<span class="group-chip-name">${escapeHtml(m.alias)}</span>
                             ${m.hasBinding ? `<span class="group-chip-provider">${tHtml("会话")}</span>` : ""}
                           </button>
                         `;
@@ -14892,36 +14931,35 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       }
       <div class="group-messages" data-chat-scroll-key="group:${escapeHtml(activeGroup.id)}">${msgsHtml}</div>
       <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
-        <div id="group-live-status-slot">${renderGroupLiveStatusSlotHtml(state, activeGroup)}</div>
-        ${
-          !isMobile
-            ? `
-          <div class="wx-composer-toolbar">
-            <div class="wx-toolbar-left">
-              <div class="workflow-mode-group compact">
-                <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("接力")}</button>
-                <button class="workflow-mode-btn ${workflowMode === "commander" ? "active" : ""}" data-workflow-mode="commander" type="button">${tHtml("指挥官")}</button>
-              </div>
+        <div class="group-workflow-bar">
+          <div class="workflow-mode-group" role="group" aria-label="${tHtml("模式")}">
+            ${(["parallel", "review", "a2a_relay", "commander"] as const).map((mode, index) =>
+              `<button class="workflow-mode-btn ${workflowMode === mode ? "active" : ""}" data-workflow-mode="${mode}" aria-pressed="${workflowMode === mode}" type="button">${tHtml(["并行", "评审", "A2A接力", "指挥官"][index])}</button>`
+            ).join("")}
+          </div>
+          <details class="sharky-flow-options">
+            <summary class="wx-toolbar-chip" title="模式设置与接力模板">${
+              workflowMode === "a2a_relay" ? (maxRelayHops === 0 ? "无限跳" : `${maxRelayHops} 跳`) :
+              workflowMode === "commander" ? `${maxRelayHops} 轮` : "选项"
+            }${activeTplId ? " · 模板" : ""} <span aria-hidden="true">▴</span></summary>
+            <section class="sharky-flow-panel">
               ${commanderSelectHtml}
-              ${
-                workflowMode === "a2a_relay" || workflowMode === "commander"
-                  ? `<div class="workflow-hops-group compact">
-                      ${hopButtons}
-                    </div>`
-                  : ""
-              }
-              ${
-                workflowMode === "a2a_relay"
-                  ? `<button class="wx-toolbar-chip ${allowRelayReturn ? "active" : ""}" data-toggle-relay-return="1" type="button" title="${tHtml("允许下游 @ 前序成员退回修改")}">${tHtml("允许退回")}</button>`
-                  : ""
-              }
-              <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
-              ${relayTemplateSelectHtml}
-              <button id="wx-group-target-popover-btn" class="wx-toolbar-chip ${selectedTargets.length > 0 || selectedAutoChannels.length > 0 || groupTargetPopoverOpen ? "active" : ""}" type="button" title="${tHtml("指定接收成员（输入 @ 也可快捷点名）")}">@ ${escapeHtml(selectedTargetLabel)}</button>
-              <button class="wx-toolbar-chip ${crossMemberContext ? "active" : ""}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
-            </div>
+              ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
+                <span class="workflow-label">${workflowMode === "commander" ? tHtml("轮次上限") : tHtml("接力上限")}</span>
+                <div class="workflow-hops-group">${hopButtons}</div>
+              ` : ""}
+              <div class="sharky-flow-toggles">
+                ${workflowMode === "a2a_relay"
+                  ? `<button class="workflow-mode-btn ${allowRelayReturn ? "active" : ""}" aria-pressed="${allowRelayReturn}" data-toggle-relay-return="1" type="button" title="${tHtml("允许下游 @ 前序成员退回修改")}">${tHtml("允许退回")}</button>`
+                  : ""}
+                <button class="workflow-mode-btn ${crossMemberContext ? "active" : ""}" aria-pressed="${crossMemberContext}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
+                ${relayTemplateSelectHtml}
+              </div>
+              ${harkWorkflowHintHtml}
+              <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
+            </section>
+          </details>
+          ${!isMobile ? `
             <div class="wx-toolbar-right">
               ${
                 newTopicConfirmGroupId === activeGroup.id
@@ -14930,111 +14968,16 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全清空")}</button>
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
                     </div>`
-                  : `<button id="group-open-tasks-drawer-btn" class="wx-toolbar-chip ${desktopDrawerOpen ? "active" : ""}" type="button" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount > 0 ? ` (${activeTaskCardsCount})` : ""}</button>
-                     <button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录并让网页成员新开对话")}">${tHtml("新话题")}</button>
+                  : `<button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录并让网页成员新开对话")}">${tHtml("新话题")}</button>
                      ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("沉淀最近一轮结论至共享上下文")}">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}`
               }
             </div>
-          </div>
-          ${harkWorkflowHintHtml}
-          ${
-            groupTargetPopoverOpen
-              ? `<div class="wx-target-popover">
-                  <div class="wx-target-popover-head">
-                    <span>${escapeHtml(targetHint)}</span>
-                    <button id="wx-target-popover-close" class="wx-drawer-close" type="button">×</button>
-                  </div>
-                  <div class="group-target-chips grouped">
-                    <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
-                    ${desktopTargetChipsHtml}
-                  </div>
-                </div>`
-              : ""
-          }
-          `
-            : `
-        <div class="group-workflow-bar">
-          <div class="workflow-mode-group">
-            <span class="workflow-label">${tHtml("模式")}</span>
-            <button class="workflow-mode-btn ${workflowMode === "parallel" ? "active" : ""}" data-workflow-mode="parallel" type="button">${tHtml("并行")}</button>
-            <button class="workflow-mode-btn ${workflowMode === "review" ? "active" : ""}" data-workflow-mode="review" type="button">${tHtml("评审流")}</button>
-            <button class="workflow-mode-btn ${workflowMode === "a2a_relay" ? "active" : ""}" data-workflow-mode="a2a_relay" type="button">${tHtml("A2A接力")}</button>
-            <button class="workflow-mode-btn ${workflowMode === "commander" ? "active" : ""}" data-workflow-mode="commander" type="button">${tHtml("指挥官")}</button>
-          </div>
-          ${commanderSelectHtml}
-          ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
-            <div class="workflow-hops-group">
-              <span class="workflow-label">${workflowMode === "commander" ? tHtml("轮次上限") : tHtml("接力上限")}</span>
-              ${hopButtons}
-            </div>
           ` : ""}
-          ${
-            workflowMode === "a2a_relay"
-              ? `<button class="workflow-mode-btn ${allowRelayReturn ? "active" : ""}" data-toggle-relay-return="1" type="button">${tHtml("允许退回")}</button>`
-              : ""
-          }
-          <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
-          ${relayTemplateSelectHtml}
-          <button class="workflow-mode-btn ${crossMemberContext ? "active" : ""}" data-toggle-cross-ctx="1" type="button" title="${tHtml("开启后成员可互看未读回复；盲测对比时可关闭")}">${tHtml("成员互看")}</button>
         </div>
-        ${harkWorkflowHintHtml}
-        <div class="group-target-chips grouped">
+        <div class="group-target-chips grouped" role="group" aria-label="接收成员 · ${escapeHtml(selectedTargetLabel)}" data-members-for="${escapeHtml(activeGroup.id)}">
           <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
-          ${targetCategories
-            .map((cat) => {
-              const allCatSelected =
-                cat.items.length > 0 &&
-                cat.items.every((m) => selectedTargets.some((t) => sameAccountKey(t, m.key)));
-              const isAutoActive = selectedAutoIds.includes(cat.id);
-              const autoBtnHtml =
-                cat.items.length >= 2
-                  ? `<button
-                      class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}"
-                      data-group-target-auto="${escapeHtml(cat.id)}"
-                      title="${tHtml("{0} 按剩余额度自动轮换选号（与该类具体 @ 互斥）", escapeHtml(cat.label))}"
-                      type="button"
-                    >${tHtml("自动")}</button>`
-                  : "";
-              return `
-                <div class="target-category-group">
-                  <button
-                    class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}"
-                    data-group-target-cat="${escapeHtml(cat.id)}"
-                    title="${tHtml("{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}"
-                    aria-label="${escapeHtml(cat.label)}"
-                    type="button"
-                  >${renderCategoryIcon(state, cat)}</button>
-                  <div class="target-category-items">
-                    ${autoBtnHtml}
-                    ${cat.items
-                      .map((m) => {
-                        const selectedIdx = selectedTargets.findIndex((t) =>
-                          sameAccountKey(t, m.key)
-                        );
-                        const activeTarget = selectedIdx >= 0;
-                        const orderPrefix =
-                          workflowMode === "review" && activeTarget
-                            ? `${selectedIdx + 1}·`
-                            : "";
-                        return `
-                          <button
-                            class="group-target-chip ${activeTarget ? "active" : ""}"
-                            data-group-target-provider="${escapeHtml(m.key.providerId)}"
-                            data-group-target-uuid="${escapeHtml(m.key.uuid)}"
-                            type="button"
-                          >${orderPrefix}@${escapeHtml(m.alias)}</button>
-                        `;
-                      })
-                      .join("")}
-                  </div>
-                </div>
-              `;
-            })
-            .join("")}
+          ${targetChipsHtml}
         </div>
-        <div id="group-target-hint" class="group-composer-hint">${escapeHtml(targetHint)}</div>
-        `
-        }
         <div class="group-input-wrap">
           <div id="group-mention-menu" class="group-mention-menu" hidden></div>
           <div id="group-slash-menu" class="group-mention-menu slash-menu" hidden></div>
@@ -15057,7 +15000,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 id="group-chat-input"
                 class="group-chat-input"
                 rows="1"
-                placeholder="${isMobilePlatform(state.platform) ? t("输入消息，@ 点名…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
+                placeholder="${isMobilePlatform(state.platform) ? t("输入消息…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
               >${escapeHtml(draftVal)}</textarea>
             </div>
             <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
@@ -15068,7 +15011,68 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   `;
 }
 
+function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
+  const anyGroupNeedsAuth = state.groupChats.some(groupHasNeedsAuth);
+  const unreadTotal = totalUnreadCount();
+  const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
+  return `
+          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
+            <button class="mobile-nav-item ${tab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("消息")}</span>
+            </button>
+            <button class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-label">${tHtml("联系人")}</span>
+            </button>
+            <button class="mobile-nav-item ${tab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-label">${tHtml("我")}</span>
+            </button>
+          </nav>
+  `;
+}
+
+let groupSwipeActive = () => false;
+let deferredGroupRender = false;
+
+function leaveMobileGroup(): void {
+  desktopDrawerOpen = false;
+  mobileGroupToolsOpen = false;
+  groupSearchOpen = false;
+  groupSearchQuery = "";
+  mobileTab = "messages";
+  mobileGroupListOpen = true;
+  render();
+}
+
+function installMobileGroupSwipe(): void {
+  const root = document.querySelector<HTMLElement>("#app");
+  if (!root) return;
+  groupSwipeActive = installGroupSwipe(root, () =>
+    Boolean(snapshot && modal.kind === "none" && !desktopDrawerOpen && !mobileGroupToolsOpen &&
+      !groupSearchOpen && !root.querySelector(".sharky-flow-options[open], .direct-fullscreen-overlay") &&
+      !document.documentElement.classList.contains("ios-kb-open")),
+    () => {
+      const state = snapshot!;
+      const underlay = document.createElement("div");
+      underlay.className = "mobile-shell mobile-im-shell wx-mobile sharky-swipe-list";
+      underlay.inert = true;
+      underlay.setAttribute("aria-hidden", "true");
+      underlay.innerHTML = `<div class="mobile-im-body">${renderMobileMessagesTab(state)}</div>${mobileNavHtml(state, "messages")}`;
+      root.append(underlay);
+      const list = underlay.querySelector<HTMLElement>(".mobile-im-scroll");
+      if (list) list.scrollTop = scrollOffsets["mobile:messages"] ?? 0;
+      return underlay;
+    }, exit => {
+      if (exit) leaveMobileGroup();
+      else if (deferredGroupRender) render();
+    });
+}
+
 function render(): void {
+  if (groupSwipeActive()) { deferredGroupRender = true; return; }
+  deferredGroupRender = false;
   const root = document.querySelector<HTMLElement>("#app");
   if (!root || !snapshot) return;
   document.documentElement.dataset.platform = snapshot.platform;
@@ -15189,9 +15193,6 @@ function render(): void {
   const provider = currentProvider(snapshot);
   const isMobile = isMobilePlatform(snapshot.platform);
   const isGroupsView = viewMode === "groups";
-  const anyGroupNeedsAuth = snapshot.groupChats.some(groupHasNeedsAuth);
-  const unreadTotal = totalUnreadCount();
-  const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
   const showMobileGroupStage =
     isMobile &&
     isGroupsView &&
@@ -15202,12 +15203,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile">
-          <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
-            <div class="lg-blob lg-blob-1"></div>
-            <div class="lg-blob lg-blob-2"></div>
-            <div class="lg-blob lg-blob-3"></div>
-          </div>
+        <div class="mobile-shell wx-mobile sharky-group-screen">
           ${renderGroupRightStage(snapshot)}
           ${renderBoardOverlay(snapshot, provider)}
           ${renderDesktopNoticeToast(snapshot)}
@@ -15224,26 +15220,8 @@ function render(): void {
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
         <div class="mobile-shell mobile-im-shell wx-mobile">
-          <div class="lg-blobs lg-blobs-mobile" aria-hidden="true">
-            <div class="lg-blob lg-blob-1"></div>
-            <div class="lg-blob lg-blob-2"></div>
-            <div class="lg-blob lg-blob-3"></div>
-          </div>
           <div class="mobile-im-body">${mobileBodyHtml}</div>
-          <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
-            <button class="mobile-nav-item ${mobileTab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("消息")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
-              <span class="mobile-nav-label">${tHtml("联系人")}</span>
-            </button>
-            <button class="mobile-nav-item ${mobileTab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
-              <span class="mobile-nav-label">${tHtml("我")}</span>
-            </button>
-          </nav>
+          ${mobileNavHtml(snapshot, mobileTab)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -15264,11 +15242,6 @@ function render(): void {
       : null;
     root.innerHTML = `
       <div class="desktop-shell wx-desktop ${snapshot.platform === "windows" ? "is-windows" : snapshot.platform === "macos" ? "is-macos" : ""}">
-        <div class="lg-blobs" aria-hidden="true">
-          <div class="lg-blob lg-blob-1"></div>
-          <div class="lg-blob lg-blob-2"></div>
-          <div class="lg-blob lg-blob-3"></div>
-        </div>
         <div class="wx-top-edge-drag" data-wx-drag="1" aria-hidden="true"></div>
         ${renderDesktopTopCapsuleBar(snapshot)}
         <div class="wx-workspace-body">
@@ -15338,78 +15311,10 @@ function render(): void {
 
   bindEvents(snapshot, provider);
   if (!isMobilePlatform(snapshot.platform)) {
-    if (!isLiquidPerfMode()) ensureGooFilter();
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".wx-left-rail .wx-rail-nav"),
-      "rail-ai",
-      {
-        axis: "y",
-        goo: true,
-        itemSelector: ".wx-rail-btn",
-        activeSelector: ".wx-rail-btn.active",
-        iconSelector: ".wx-rail-icon",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".wx-split-right-rail .wx-rail-nav"),
-      "rail-social-split",
-      {
-        axis: "y",
-        goo: true,
-        itemSelector: ".wx-rail-btn",
-        activeSelector: ".wx-rail-btn.active",
-        iconSelector: ".wx-rail-icon",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".glass-seg-pill[data-lg-lens='theme-seg']"),
-      "theme-seg",
-      {
-        axis: "x",
-        goo: false,
-        itemSelector: ".glass-seg-btn",
-        activeSelector: ".glass-seg-btn.active",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(document.querySelector<HTMLElement>(".settings-nav-col"), "settings-nav", {
-      axis: "y",
-      goo: false,
-      itemSelector: ".settings-nav-item",
-      activeSelector: ".settings-nav-item.active",
-      iconSelector: ".settings-nav-dot",
-      onSelect: (el) => el.click(),
-    });
     if (shouldAnimateModal && modal.kind !== "none") {
       const cardEl = document.querySelector<HTMLElement>(".wx-desktop > .inline-modal .modal-card");
       animateModalMorphOpen(cardEl, lastModalTriggerRect);
     }
-  } else {
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".mobile-bottom-nav"),
-      "mobile-bottom-nav",
-      {
-        axis: "x",
-        goo: false,
-        itemSelector: ".mobile-nav-item",
-        activeSelector: ".mobile-nav-item.active",
-        iconSelector: ".mobile-nav-icon",
-        onSelect: (el) => el.click(),
-      }
-    );
-    attachLiquidLens(
-      document.querySelector<HTMLElement>(".wx-chat-filter-bar.is-mobile"),
-      "mobile-filter-pills",
-      {
-        axis: "x",
-        goo: false,
-        itemSelector: ".wx-chat-filter-pill",
-        activeSelector: ".wx-chat-filter-pill.active",
-        onSelect: (el) => el.click(),
-      }
-    );
   }
   hydrateCachedMediaElements();
   if (accountInputSelection) {
@@ -15480,7 +15385,7 @@ function bindGroupLiveStatusEvents(): void {
   });
 
   document.querySelector<HTMLButtonElement>("#group-summary-open-drawer-btn")?.addEventListener("click", () => {
-    void setDesktopDrawerOpen(!desktopDrawerOpen);
+    document.querySelector(".wx-drawer-section-head")?.scrollIntoView({ block: "start" });
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-summary-card-toggle-id]").forEach((btn) => {
@@ -17259,16 +17164,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (ext) await openExternalAgentsModal(ext);
   });
 
-  document.querySelector("#wx-group-target-popover-btn")?.addEventListener("click", (ev) => {
-    ev.stopPropagation();
-    groupTargetPopoverOpen = !groupTargetPopoverOpen;
-    rerenderPreservingScroll();
-  });
-
-  document.querySelector("#wx-target-popover-close")?.addEventListener("click", () => {
-    groupTargetPopoverOpen = false;
-    rerenderPreservingScroll();
-  });
+  const memberStrip = document.querySelector<HTMLElement>("[data-members-for]");
+  if (memberStrip?.dataset.membersFor) {
+    const key = memberStrip.dataset.membersFor;
+    memberStrip.scrollLeft = groupMemberScroll.get(key) ?? 0;
+    memberStrip.addEventListener("scroll", () => groupMemberScroll.set(key, memberStrip.scrollLeft), { passive: true });
+  }
 
   document.querySelector("#settings-update-btn")?.addEventListener("click", async () => {
     await setModal({ kind: "update" });
@@ -17326,12 +17227,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     await callCommand("select_group_chat", { groupId: targetId });
   });
 
-  document.querySelector("#mobile-group-back-btn")?.addEventListener("click", () => {
-    desktopDrawerOpen = false;
-    mobileGroupToolsOpen = false;
-    mobileGroupListOpen = true;
-    render();
-  });
+  document.querySelector("#mobile-group-back-btn")?.addEventListener("click", leaveMobileGroup);
 
   document.querySelector("#mobile-group-tools-toggle-btn")?.addEventListener("click", () => {
     mobileGroupToolsOpen = !mobileGroupToolsOpen;
@@ -17880,7 +17776,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: mode,
-        maxRelayHops: activeGroup.maxRelayHops ?? 2,
+        maxRelayHops: workflowLimit(activeGroup, mode),
         commander: activeGroup.commander ?? null,
       });
     });
@@ -17896,7 +17792,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     await callCommand("update_group_workflow", {
       groupId: activeGroup.id,
       workflowMode: activeGroup.workflowMode ?? "commander",
-      maxRelayHops: activeGroup.maxRelayHops ?? 2,
+      maxRelayHops: workflowLimit(activeGroup),
       commander: { providerId: raw.slice(0, sep) as ProviderId, uuid: raw.slice(sep + 2) },
     });
   });
@@ -17906,7 +17802,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal.kind !== "none" || !state.activeGroupId) return;
       const hops = Number(btn.dataset.relayHops ?? "2");
       const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-      if (!activeGroup || !Number.isFinite(hops) || (activeGroup.maxRelayHops ?? 2) === hops) {
+      if (!activeGroup || !Number.isFinite(hops) || workflowLimit(activeGroup) === hops) {
         return;
       }
       await callCommand("update_group_workflow", {
@@ -17927,7 +17823,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: activeGroup.workflowMode ?? "a2a_relay",
-        maxRelayHops: activeGroup.maxRelayHops ?? 2,
+        maxRelayHops: workflowLimit(activeGroup),
         commander: activeGroup.commander ?? null,
         allowRelayReturn: !cur,
       });
@@ -17956,7 +17852,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       await callCommand("update_group_workflow", {
         groupId: activeGroup.id,
         workflowMode: activeGroup.workflowMode ?? "parallel",
-        maxRelayHops: activeGroup.maxRelayHops ?? 2,
+        maxRelayHops: workflowLimit(activeGroup),
         commander: activeGroup.commander ?? null,
         crossMemberContext: !current,
       });
@@ -18443,7 +18339,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       categoryId: resolveMemberCategory(state, m).id,
     }));
     const activeWorkflowMode: GroupWorkflowMode = activeGroup?.workflowMode ?? "parallel";
-    const activeRelayHops = activeGroup?.maxRelayHops ?? 2;
+    const activeRelayHops = activeGroup ? workflowLimit(activeGroup) : 2;
     const composerCategories = activeGroup
       ? groupByMemberCategory(
           state,
@@ -23360,7 +23256,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const cur = modal;
     if (cur.kind !== "group-knowledge" || cur.saving) return;
     const g = state.groupChats.find((x) => x.id === cur.group.id) ?? cur.group;
-    if (cur.tplStepsDraft.length >= 6) return;
     const defMember = g.members[cur.tplStepsDraft.length % Math.max(1, g.members.length)];
     if (!defMember) return;
     cur.tplStepsDraft.push({ member: { ...defMember }, stagePrompt: "", expectedDeliverable: "" });
@@ -26011,7 +25906,7 @@ async function bootstrap(): Promise<void> {
         prevGroup.name === nextGroup.name &&
         prevGroup.members.length === nextGroup.members.length &&
         (prevGroup.workflowMode ?? "parallel") === (nextGroup.workflowMode ?? "parallel") &&
-        (prevGroup.maxRelayHops ?? 2) === (nextGroup.maxRelayHops ?? 2) &&
+        workflowLimit(prevGroup) === workflowLimit(nextGroup) &&
         (prevGroup.crossMemberContext !== false) === (nextGroup.crossMemberContext !== false);
       const msgContainer = nextGroup
         ? document.querySelector<HTMLElement>(
@@ -26465,51 +26360,22 @@ async function bootstrap(): Promise<void> {
   await syncNativeLanguage();
   syncViewModeFromSnapshot(snapshot);
   if (isMobilePlatform(snapshot.platform)) {
-    const syncIosViewport = () => {
-      const vv = window.visualViewport;
-      if (!vv) return;
-      const activeEl = document.activeElement as HTMLElement | null;
-      const hasEditableFocus = Boolean(
-        activeEl &&
-          (activeEl.tagName === "INPUT" ||
-            activeEl.tagName === "TEXTAREA" ||
-            activeEl.isContentEditable)
-      );
-      const keyboardVisible = hasEditableFocus && vv.height < window.innerHeight - 150;
-      if (keyboardVisible) {
-        document.documentElement.classList.add("ios-kb-open");
-        document.documentElement.style.setProperty("--ios-vv-height", `${Math.round(vv.height)}px`);
-        document.documentElement.style.setProperty(
-          "--ios-vv-top",
-          `${Math.max(0, Math.round(vv.offsetTop))}px`
-        );
-      } else {
-        document.documentElement.classList.remove("ios-kb-open");
-        document.documentElement.style.removeProperty("--ios-vv-height");
-        document.documentElement.style.removeProperty("--ios-vv-top");
-      }
-    };
-    const handleRotateOrResize = () => {
-      window.scrollTo(0, 0);
-      syncIosViewport();
-    };
-    syncIosViewport();
-    window.visualViewport?.addEventListener("resize", syncIosViewport);
-    window.visualViewport?.addEventListener("scroll", syncIosViewport);
-    window.addEventListener("resize", handleRotateOrResize);
-    window.addEventListener("pageshow", handleRotateOrResize);
-    window.addEventListener("orientationchange", () => {
-      handleRotateOrResize();
-      window.setTimeout(handleRotateOrResize, 120);
-      window.setTimeout(handleRotateOrResize, 350);
-    });
-    document.addEventListener("focusin", () => {
-      window.setTimeout(syncIosViewport, 80);
-    });
-    document.addEventListener("focusout", () => {
-      window.setTimeout(handleRotateOrResize, 60);
-    });
+    installChatViewport(followMobileChatTail);
+    installMobileGroupSwipe();
   }
+  document.addEventListener("pointerdown", (event) => {
+    const box = document.querySelector<HTMLDetailsElement>(".sharky-flow-options[open]");
+    if (box && event.target instanceof Node && !box.contains(event.target)) box.open = false;
+  }, true);
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape") return;
+    const box = document.querySelector<HTMLDetailsElement>(".sharky-flow-options[open]");
+    if (box) {
+      event.stopImmediatePropagation();
+      box.open = false;
+      box.querySelector("summary")?.focus();
+    }
+  }, true);
   clearUnreadForActiveSelection(snapshot);
   if (!isMobilePlatform(snapshot.platform)) {
     for (const ext of getDesktopExtensions()) {
@@ -27284,6 +27150,9 @@ function bindImChannelEvents(): void {
             snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId)
         );
       if (showGroupStage) {
+        const options = document.querySelector<HTMLDetailsElement>(".sharky-flow-options[open]");
+        if (options) { options.open = false; return true; }
+        if (desktopDrawerOpen) { void setDesktopDrawerOpen(false); return true; }
         if (mobileGroupToolsOpen) {
           mobileGroupToolsOpen = false;
           rerenderPreservingScroll();
@@ -27295,10 +27164,7 @@ function bindImChannelEvents(): void {
           rerenderPreservingScroll();
           return true;
         }
-        mobileGroupToolsOpen = false;
-        groupSearchOpen = false;
-        mobileGroupListOpen = true;
-        render();
+        leaveMobileGroup();
         return true;
       }
       if (mobileTab !== "messages") {

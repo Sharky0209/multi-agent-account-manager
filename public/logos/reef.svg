@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1152" height="240" viewBox="0 0 384 80" shape-rendering="crispEdges">
+  <defs>
+    <g id="plant" fill="#14526a">
+      <path d="M6 0H8V7H10V12H8V19H6V24H8V33H5V25H3V21H1V16H0V12H2V14H4V18H6V13H7V8H5V4H6Z"/>
+      <path d="M7 27V20H10V15H11V11H13V17H12V20H10V24H9V27Z"/>
+      <path fill="#218292" d="M6 0H8V2H6ZM0 12H2V15H0ZM11 11H13V14H11Z"/>
+    </g>
+    <g id="coral" fill="#a9572a">
+      <path d="M7 0H9V8H12V5H14V2H16V6H15V8H13V10H9V16H7V12H4V10H2V8H0V3H2V7H4V8H5V10H7V7H5V5H4V1H6V4H7Z"/>
+      <path fill="#ffb95d" d="M0 3H2V5H0ZM4 1H6V3H4ZM7 0H9V2H7ZM14 2H16V4H14Z"/>
+    </g>
+    <g id="fish" fill="#1d7487">
+      <path d="M0 0H2V1H3V2H4V1H6V0H11V1H13V2H14V4H13V5H11V6H6V5H4V4H3V5H2V6H0V4H1V2H0Z"/>
+      <path fill="#3694a5" d="M6 0H11V1H6ZM4 1H6V2H4Z"/>
+      <path fill="#071827" d="M11 2H12V3H11Z"/>
+    </g>
+    <g id="ring" fill="#26627e">
+      <path d="M1 0H3V1H1ZM0 1H1V3H0ZM3 1H4V3H3ZM1 3H3V4H1Z"/>
+    </g>
+    <g id="sand" fill="#1a485d">
+      <path d="M0 2H4V3H0ZM5 0H7V1H5ZM2 4H3V5H2Z"/>
+    </g>
+  </defs>
+  <path fill="#092436" d="M0 44H17V48H36V51H43V54H59V56H71V61H90V64H111V66H138V64H183V67H195V64H204V62H223V60H239V57H251V59H264V62H298V56H320V52H343V48H355V46H367V40H384V80H0Z"/>
+  <path fill="#0b3547" d="M0 55H29V58H51V61H75V64H105V66H116V68H162V66H182V65H191V63H198V64H209V66H215V69H266V67H285V63H306V60H338V59H344V52H351V50H365V44H384V80H0Z"/>
+  <use href="#plant" x="11" y="29"/><use href="#plant" transform="translate(32 43) scale(-.7 .7)"/>
+  <use href="#coral" x="38" y="49"/><use href="#plant" x="350" y="24"/>
+  <use href="#plant" transform="translate(380 30) scale(-.7 .7)"/>
+  <use href="#plant" transform="translate(322 51) scale(-.52 .52)"/>
+  <use href="#coral" transform="translate(336 48) scale(-1 1)"/>
+  <path fill="#071828" d="M0 54H18V57H25V60H30V64H44V63H58V66H69V69H91V70H125V72H129V73H178V72H205V74H245V72H260V70H280V68H313V65H330V62H341V60H349V55H360V51H371V46H384V80H0Z"/>
+  <path fill="#0e4a60" d="M0 54H18V55H0ZM18 57H25V58H18ZM30 64H44V65H30ZM45 63H58V64H45ZM91 70H107V71H91ZM178 72H205V73H178ZM260 70H280V71H260ZM313 65H330V66H313ZM349 55H360V56H349ZM371 46H384V47H371Z"/>
+  <use href="#sand" x="12" y="63"/><use href="#sand" x="78" y="72"/><use href="#sand" x="254" y="72"/><use href="#sand" x="337" y="65"/><use href="#sand" x="363" y="53"/>
+  <use href="#ring" x="24" y="31"/><use href="#ring" x="28" y="21"/><use href="#ring" x="334" y="35"/><use href="#ring" transform="translate(330 26) scale(.7)"/>
+  <use href="#fish" x="52" y="29"/><use href="#fish" transform="translate(74 36) scale(.72)"/>
+  <use href="#fish" transform="translate(46 39) scale(.56)"/>
+  <use href="#fish" transform="translate(298 15) scale(-.95 .95)"/><use href="#fish" transform="translate(319 22) scale(-.62 .62)"/>
+  <path fill="#2e9da3" d="M31 15H32V16H31ZM23 40H24V41H23ZM328 22H329V23H328ZM337 42H338V43H337ZM75 25H76V26H75ZM276 20H277V21H276Z"/>
+</svg>
+

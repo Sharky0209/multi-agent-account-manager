@@ -12,7 +12,7 @@ on:
         description: macOS runner (always builds iOS arm64)
         type: choice
         options: [macos-latest, macos-26, macos-15, macos-15-intel]
-        default: macos-latest
+        default: macos-26
 
 permissions:
   contents: read
