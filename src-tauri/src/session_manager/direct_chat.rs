@@ -3746,6 +3746,7 @@ impl SessionManager {
             .await
           } else if key.provider_id.is_muse() {
             crate::protocol_muse::resolve_approval_and_resume_in_session(
+              approval.dispatch_id.as_deref(),
               proxy_url.as_ref(),
               &cookie_header,
               approval.conversation_id.as_deref(),
@@ -3960,6 +3961,16 @@ impl SessionManager {
         .sender
         .clone()
         .ok_or_else(|| "找不到该消息对应的成员".to_string())?;
+      if member_key.provider_id.is_muse() && pending_ref.provider == "muse" {
+        let receipt = locked.store.group_chats[g_idx].messages[msg_idx].task.as_ref()
+          .and_then(|t| t.muse_receipt.as_ref())
+          .ok_or_else(|| "旧审批缺少群会话凭据，请在原会话中处理".to_string())?;
+        if pending_ref.conversation_id.as_ref() != Some(&receipt.session_id)
+          || pending_ref.dispatch_id.as_ref() != Some(&receipt.node_id)
+        {
+          return Err("审批与当前群会话不匹配，已停止操作".to_string());
+        }
+      }
       let is_webview_bridge =
         pending_ref.provider == "webview_input" || pending_ref.provider == "webview_click";
       let is_desktop_control = pending_ref.provider == "desktop";
@@ -4190,6 +4201,7 @@ impl SessionManager {
         .await
       } else if member_key.provider_id.is_muse() {
         crate::protocol_muse::resolve_approval_and_resume_in_session(
+          approval.dispatch_id.as_deref(),
           proxy_url.as_ref(),
           &cookie_header,
           approval.conversation_id.as_deref(),

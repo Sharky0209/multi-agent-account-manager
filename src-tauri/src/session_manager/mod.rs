@@ -882,6 +882,7 @@ pub(crate) async fn auto_resolve_protocol_approvals(
 
     let next_outcome = if provider_id.is_muse() {
       crate::protocol_muse::resolve_approval_and_resume_in_session(
+        approval.dispatch_id.as_deref(),
         proxy_url,
         cookie_header,
         approval.conversation_id.as_deref(),
@@ -1259,6 +1260,23 @@ impl SessionManager {
     progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
     checkpoint: Option<crate::protocol_client::SubmissionCheckpoint<'_, bool>>,
   ) -> crate::protocol_client::ProtocolOutcome<crate::protocol_client::ProtocolReply> {
+    let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
+      enabled: &self.auto_approve,
+      max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
+      pick_decision: &pick_muse_auto_approve_decision,
+    };
+    self.track_muse_request(key, crate::protocol_muse::send_and_stream_reply_with_auto_approve(
+      proxy_url,
+      cookie_header,
+      prompt,
+      attachments,
+      progress_tx,
+      Some(&muse_auto),
+      checkpoint,
+    )).await
+  }
+
+  async fn track_muse_request<T>(&self, key: &AccountKey, request: impl std::future::Future<Output = T>) -> T {
     let base_key = base_account_key(key);
     {
       let mut locked = self.inner.lock().await;
@@ -1268,21 +1286,7 @@ impl SessionManager {
         .or_insert(0) += 1;
       locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
     }
-    let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
-      enabled: &self.auto_approve,
-      max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
-      pick_decision: &pick_muse_auto_approve_decision,
-    };
-    let res = crate::protocol_muse::send_and_stream_reply_with_auto_approve(
-      proxy_url,
-      cookie_header,
-      prompt,
-      attachments,
-      progress_tx,
-      Some(&muse_auto),
-      checkpoint,
-    )
-    .await;
+    let res = request.await;
     let mut locked = self.inner.lock().await;
     if let Some(cnt) = locked.in_flight_protocol_muse.get_mut(&base_key) {
       *cnt = cnt.saturating_sub(1);

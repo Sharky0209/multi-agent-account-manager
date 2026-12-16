@@ -2365,6 +2365,48 @@ impl SessionManager {
     None
   }
 
+  pub(super) async fn store_muse_group_turn(
+    &self, group_id: &str, msg_id: &str, member: &AccountKey, expected: Option<&str>,
+    receipt: crate::protocol_muse::GroupReceipt,
+  ) -> Result<(), String> {
+    let mut locked = self.inner.lock().await;
+    let base = base_account_key(member);
+    let binding = crate::protocol_muse::group_session_binding(group_id, &base.uuid, &receipt.session_id);
+    for other in locked.store.group_chats.iter().filter(|g| g.id != group_id) {
+      if other.thread_bindings.iter().any(|b| b.member == *member &&
+        crate::protocol_muse::group_session_from_binding(&other.id, &base.uuid, &b.thread_url)
+          == Some(&receipt.session_id))
+      {
+        return Err("该 Muse 会话已绑定其他群，已阻止发送".into());
+      }
+    }
+    let gidx = locked.store.group_chats.iter().position(|g| g.id == group_id)
+      .ok_or_else(|| "群聊已删除".to_string())?;
+    let group = &mut locked.store.group_chats[gidx];
+    if group.thread_bindings.iter().find(|b| b.member == *member).map(|b| b.thread_url.as_str()) != expected {
+      return Err("会话已重置，请重新发送".into());
+    }
+    let midx = group.messages.iter().position(|m| m.id == msg_id && m.sender.as_ref() == Some(member)
+      && m.status == GroupReplyStatus::Sending)
+      .ok_or_else(|| "本轮任务已停止或已失效".to_string())?;
+    let task = group.messages[midx].task.as_mut().ok_or_else(|| "找不到本轮任务".to_string())?;
+    let previous = task.clone();
+    let previous_bindings = group.thread_bindings.clone();
+    task.muse_receipt = Some(receipt);
+    task.submission_unconfirmed = true;
+    group.thread_bindings.retain(|b| b.member != *member);
+    group.thread_bindings.push(GroupThreadBinding {
+      member: member.clone(), thread_url: binding, updated_at_ms: now_ms(),
+    });
+    if let Err(e) = locked.persist_message(msg_id) {
+      let group = &mut locked.store.group_chats[gidx];
+      group.messages[midx].task = Some(previous);
+      group.thread_bindings = previous_bindings;
+      return Err(e);
+    }
+    Ok(())
+  }
+
   pub(super) async fn store_group_submission(
     &self,
     group_id: &str,
@@ -2658,9 +2700,6 @@ impl SessionManager {
     let Some((task, member, app_data_dir)) = recovery else {
       return Ok(None);
     };
-    let Some(receipt) = task.dot_receipt.as_ref() else {
-      return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
-    };
     let base_key = base_account_key(&member);
     let proxy = {
       let locked = self.inner.lock().await;
@@ -2669,6 +2708,33 @@ impl SessionManager {
       Self::resolve_account_effective_proxy(&locked.store, account)?
     };
     let cookie = self.read_protocol_cookie_header_for_key(app, &base_key).await.unwrap_or_default();
+    if member.provider_id.is_muse() {
+      let receipt = task.muse_receipt.as_ref()
+        .ok_or_else(|| "旧消息缺少独立会话标识，已阻止读取主会话".to_string())?;
+      let _guard = self.lock_muse_turn(&base_key).await;
+      let text = crate::protocol_muse::recover_group_reply(proxy.as_ref(), &cookie, receipt).await?;
+      {
+        let mut locked = self.inner.lock().await;
+        let msg = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+          .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+          .ok_or_else(|| "原任务已失效".to_string())?;
+        if msg.task.as_deref() != Some(&task)
+          || !matches!(msg.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+        {
+          return Ok(Some(Self::snapshot_from_locked(&locked)));
+        }
+        msg.status = GroupReplyStatus::Streaming;
+      }
+      drop(_guard);
+      if self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::Done,
+        Some(text), Some(None), true).await {
+        self.resume_group_workflow_after_recovery(app, group_id, msg_id).await;
+      }
+      return Ok(Some(self.get_snapshot().await));
+    }
+    let Some(receipt) = task.dot_receipt.as_ref().filter(|_| member.provider_id.is_dot()) else {
+      return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
+    };
     let response = crate::protocol_dot::poll_room_dot_messages(
       &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt, true,
     ).await;
@@ -2946,16 +3012,16 @@ impl SessionManager {
     group_id: String,
     msg_id: String,
   ) -> Result<ManagerSnapshot, String> {
-    let is_dot_reply = {
+    let protocol_recovery = {
       let locked = self.inner.lock().await;
       locked.store.group_chats.iter().find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter().find(|message| message.id == msg_id))
         .and_then(|message| message.sender.as_ref())
-        .is_some_and(|member| member.provider_id.is_dot())
+        .is_some_and(|member| member.provider_id.is_dot() || member.provider_id.is_muse())
     };
-    if is_dot_reply {
+    if protocol_recovery {
       return self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await?
-        .ok_or_else(|| "当前消息没有待同步的 Dot 请求".to_string());
+        .ok_or_else(|| "当前消息没有待同步的群会话请求".to_string());
     }
     #[cfg(not(desktop))]
     {
@@ -3187,6 +3253,7 @@ impl SessionManager {
         if let Some(task) = m.task.as_mut() {
           task.submission_unconfirmed = false;
           task.dot_receipt = None;
+          task.muse_receipt = None;
           task.submitted_prompt = None;
           task.has_dispatch = has_dispatch;
         }

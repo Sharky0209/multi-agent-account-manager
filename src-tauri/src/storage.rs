@@ -1421,6 +1421,8 @@ pub struct GroupReplyTask {
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub dot_receipt: Option<crate::protocol_dot::DotFollowupMeta>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muse_receipt: Option<crate::protocol_muse::GroupReceipt>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub submitted_prompt: Option<String>,
   #[serde(default)]
   pub submission_unconfirmed: bool,
@@ -1446,6 +1448,7 @@ impl GroupReplyTask {
       fallback_instruction: None,
       attachment: None,
       dot_receipt: None,
+      muse_receipt: None,
       submitted_prompt: None,
       submission_unconfirmed: false,
       await_dispatch: false,
@@ -3251,7 +3254,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
             .or_else(|| tb_obj.get("thread_url"))
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_string())
-            .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+            .filter(|s| s.starts_with("https://") || s.starts_with("http://")
+              || (m_key.provider_id.is_muse() && s.starts_with("sharky-muse:")))
             .unwrap_or_default();
           if thread_url.is_empty()
             || !members.contains(&m_key)

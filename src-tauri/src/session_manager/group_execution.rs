@@ -34,6 +34,7 @@ impl SessionManager {
             && !member_key.provider_id.is_cue()
             && !member_key.provider_id.is_xiaodou()
             && !member_key.provider_id.is_muse()
+            && !member_key.provider_id.is_dot()
           {
             Err(if cfg!(not(desktop)) {
               SetupAbort::MobileError(
@@ -47,7 +48,7 @@ impl SessionManager {
               return None;
             };
             match Self::resolve_account_effective_proxy(&locked.store, acc) {
-              Err(err) => Err(if cfg!(not(desktop)) {
+              Err(err) => Err(if cfg!(not(desktop)) || member_key.provider_id.is_muse() {
                 SetupAbort::MobileError(format!("代理配置未就绪：{err}"))
               } else {
                 SetupAbort::Fallback
@@ -444,17 +445,18 @@ impl SessionManager {
         },
       }
     } else {
-      self
-        .send_muse_protocol_with_tracking(
-          &base_key,
-          proxy_url.as_ref(),
-          &cookie_header,
-          &prompt,
-          &user_uploads,
-          Some(prog_tx.clone()),
-          Some(&checkpoint),
-        )
-        .await
+      let save = |receipt| -> futures_util::future::BoxFuture<'_, Result<(), String>> {
+        Box::pin(self.store_muse_group_turn(group_id, msg_id, member_key, bound_thread_url.as_deref(), receipt))
+      };
+      let auto = crate::protocol_muse::MuseInlineAutoApprove {
+        enabled: &self.auto_approve,
+        max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
+        pick_decision: &pick_muse_auto_approve_decision,
+      };
+      self.track_muse_request(&base_key, crate::protocol_muse::send_group_reply(
+        group_id, &base_key.uuid, bound_thread_url.as_deref(), proxy_url.as_ref(),
+        &cookie_header, &prompt, &user_uploads, Some(prog_tx.clone()), Some(&auto), &save,
+      )).await
     };
     let outcome = auto_resolve_protocol_approvals(
       &member_key.provider_id,
@@ -683,7 +685,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
-          || (member_key.provider_id.is_muse() && !reason.contains("CVM"))
+          || member_key.provider_id.is_muse()
         {
           self
             .update_group_message_state(
@@ -1017,8 +1019,13 @@ impl SessionManager {
               hop_depth,
             )
             .await;
-          if proto_done.is_none() && (member_key.provider_id.is_cue() || member_key.provider_id.is_xiaodou()) {
-            let msg = if member_key.provider_id.is_cue() {
+          if proto_done.is_none() && (member_key.provider_id.is_cue() || member_key.provider_id.is_xiaodou()
+            || member_key.provider_id.is_muse() || member_key.provider_id.is_dot()) {
+            let msg = if member_key.provider_id.is_muse() {
+              "无法建立 Muse 群专属会话，已阻止向主会话发送"
+            } else if member_key.provider_id.is_dot() {
+              "Dot 协议未能启动，请检查登录状态和代理"
+            } else if member_key.provider_id.is_cue() {
               "Cue 原生协议调用未能启动，请检查账号凭据后重试"
             } else {
               "小豆原生协议调用未能启动，请检查账号 Cookie 后重试"

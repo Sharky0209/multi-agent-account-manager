@@ -94,6 +94,11 @@ fn extract_muse_session_id(val: &Value) -> Option<String> {
   None
 }
 
+mod sharky_sessions;
+pub use sharky_sessions::{GroupReceipt, group_session_from_binding, group_session_binding,
+  send_group_reply, recover_group_reply};
+use sharky_sessions::valid_side_session_id;
+
 async fn ensure_side_chat_session(
   conn: &mut MuseNoiseConn,
   account_uuid: &str,
@@ -144,6 +149,14 @@ async fn ensure_side_chat_session(
     }
   }
 
+  let sid = start_fresh_session(conn, clean_title).await?;
+  if let Ok(mut map) = side_chat_cache().lock() {
+    map.insert(cache_key, sid.clone());
+  }
+  Ok(sid)
+}
+
+async fn start_fresh_session(conn: &mut MuseNoiseConn, clean_title: &str) -> Result<String, String> {
   let start_body = serde_json::json!({
     "method": "/api/session/start",
     "params": {
@@ -171,10 +184,9 @@ async fn ensure_side_chat_session(
   }
   let _ = unwrap_muse_api_result(&start_val)
     .map_err(|detail| format!("创建 Muse 旁聊会话失败: {detail}"))?;
-  let sid = extract_muse_session_id(&start_val).ok_or_else(|| {
-    let snippet: String = start_val.to_string().chars().take(200).collect();
-    format!("Muse /session/start 未返回 session_id: {snippet}")
-  })?;
+  let sid = extract_muse_session_id(&start_val)
+    .filter(|sid| valid_side_session_id(sid))
+    .ok_or_else(|| "Muse 未返回有效的独立会话 ID，已停止发送".to_string())?;
 
   if !clean_title.is_empty() {
     let rename_body = serde_json::json!({
@@ -193,9 +205,6 @@ async fn ensure_side_chat_session(
       .await;
   }
 
-  if let Ok(mut map) = side_chat_cache().lock() {
-    map.insert(cache_key, sid.clone());
-  }
   Ok(sid)
 }
 
@@ -1142,6 +1151,7 @@ enum MuseStreamEvent {
 }
 
 struct MuseNoiseConn {
+  group_turn: Option<GroupReceipt>,
   ws: WebSocketStream<MaybeTlsStream<TcpStream>>,
   transport: snow::StatelessTransportState,
   send_nonce: u64,
@@ -1688,7 +1698,10 @@ impl MuseNoiseConn {
       .fetch_all_pending_approvals()
       .await
       .into_iter()
-      .find(|req| !ignored_ids.contains(&req.approval_id))
+      .find(|req| !ignored_ids.contains(&req.approval_id)
+        && self.group_turn.as_ref().is_none_or(|turn| {
+          req.conversation_id.as_deref() == Some(turn.session_id.as_str())
+        }))
   }
 
   async fn fetch_pending_approval_with_retry(
@@ -2379,6 +2392,7 @@ async fn connect_muse_noise(
   };
 
   ProtocolOutcome::Ok(MuseNoiseConn {
+    group_turn: None,
     ws,
     transport,
     send_nonce: 0,
@@ -3833,7 +3847,9 @@ async fn try_recover_muse_reply_from_history(
       if let ProtocolOutcome::Ok(fresh_conn) =
         connect_muse_noise(&client, proxy_url, cookie_header).await
       {
+        let turn = conn.group_turn.take();
         *conn = fresh_conn;
+        conn.group_turn = turn;
         hist_res = conn
           .unary_json(SERVICE_DAEMON, "GET", &hist_path, &[], Duration::from_secs(8))
           .await;
@@ -3842,6 +3858,7 @@ async fn try_recover_muse_reply_from_history(
   }
   if let Ok((st, hist_val)) = hist_res {
     if (200..300).contains(&st) {
+      let hist_val = sharky_sessions::scoped_history(hist_val, state.session_id.as_deref());
       let recovered = extract_current_turn_history_reply_text(&hist_val, &state.sent_node_id);
       if !recovered.trim().is_empty() {
         state.reply_text = recovered;
@@ -3889,6 +3906,7 @@ async fn finalize_muse_reply_media(
     .await
   {
     Ok((st, val)) if (200..300).contains(&st) => {
+      let val = sharky_sessions::scoped_history(val, state.session_id.as_deref());
       let hist_cands = extract_current_turn_history_media_candidates(
         &val,
         &state.sent_node_id,
@@ -4032,6 +4050,15 @@ async fn try_handle_muse_approval(
   hard_deadline: tokio::time::Instant,
   mut approval: DirectApprovalRequest,
 ) -> Option<ProtocolOutcome<ProtocolReply>> {
+  if let Some(turn) = &conn.group_turn {
+    if approval.conversation_id.as_ref().is_some_and(|sid| sid != &turn.session_id) {
+      ignored_approval_ids.insert(approval.approval_id);
+      return None;
+    }
+    // Muse has no dispatch ID. Carry the originating node through approval/reconnect.
+    approval.dispatch_id = Some(turn.node_id.clone());
+    approval.conversation_id = Some(turn.session_id.clone());
+  }
   if approval
     .conversation_id
     .as_deref()
@@ -4149,6 +4176,11 @@ async fn process_muse_event_line(
   let ev_low = ev_name.to_ascii_lowercase();
   let payload = ev.get("payload").unwrap_or(&Value::Null);
   let is_subagent = is_muse_subagent_event(&ev, payload);
+  if let Some(turn) = &conn.group_turn {
+    if !turn.accepts_event(&ev, state.execution_id.as_deref(), &state.seen_message_ids) {
+      return None;
+    }
+  }
   if !state.sent_node_id.is_empty() {
     if muse_origin(&ev).is_some_and(|id| id != state.sent_node_id)
       || state.execution_id.as_deref().zip(muse_execution_id(&ev)).is_some_and(|(a, b)| a != b)
@@ -4956,6 +4988,16 @@ async fn stream_muse_reply_with_session(
       }
     }
 
+    if conn.group_turn.is_some() && state.chat_stream_ended && state.reply_text.is_empty()
+      && last_probe_at.elapsed() >= Duration::from_secs(2)
+    {
+      // Some daemon versions omit origin metadata on deltas. Only the scoped
+      // history anchored to our own user node may fill in those gaps.
+      try_recover_muse_reply_from_history(conn, proxy_url, cookie_header, &mut state).await;
+      if !state.reply_text.is_empty() || !state.media.is_empty() {
+        break 'stream_wait;
+      }
+    }
     if state.last_text_at.elapsed() >= Duration::from_secs(1)
       && last_probe_at.elapsed() >= Duration::from_millis(2000)
     {
@@ -5734,7 +5776,8 @@ async fn send_on_connected_muse(
     items.push(serde_json::json!({ "type": "text", "text": effective_prompt }));
   }
 
-  let node_id = Uuid::new_v4().hyphenated().to_string();
+  let node_id = conn.group_turn.as_ref().map(|r| r.node_id.clone())
+    .unwrap_or_else(|| Uuid::new_v4().hyphenated().to_string());
   let mut chat_json = serde_json::json!({
     "items": items,
     "node_id": node_id,
@@ -5772,6 +5815,7 @@ async fn send_on_connected_muse(
 }
 
 pub async fn resolve_approval_and_resume_in_session(
+  group_node_id: Option<&str>,
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   session_id: Option<&str>,
@@ -5810,6 +5854,12 @@ pub async fn resolve_approval_and_resume_in_session(
   };
 
   let clean_sid = session_id.map(str::trim).filter(|s| !s.is_empty());
+  if let Some(node) = group_node_id {
+    let Some(sid) = clean_sid.filter(|sid| valid_side_session_id(sid)) else {
+      return ProtocolOutcome::FallbackWebView("找不到本轮 Muse 群会话，已停止审批".into());
+    };
+    conn.group_turn = Some(GroupReceipt { node_id: node.to_owned(), session_id: sid.to_owned() });
+  }
   let sub_body = if let Some(sid) = clean_sid {
     serde_json::json!({ "delta_stream": true, "session_id": sid }).to_string()
   } else {
@@ -5864,7 +5914,7 @@ pub async fn resolve_approval_and_resume_in_session(
     &mut conn,
     proxy_url,
     cookie_header,
-    String::new(),
+    group_node_id.unwrap_or_default().to_owned(),
     clean_sid.map(ToString::to_string),
     progress_tx,
     ignored_ids,
@@ -5885,6 +5935,7 @@ pub async fn resolve_approval_and_resume(
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
 ) -> ProtocolOutcome<ProtocolReply> {
   resolve_approval_and_resume_in_session(
+    None,
     proxy_url,
     cookie_header,
     None,
