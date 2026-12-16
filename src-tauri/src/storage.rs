@@ -753,6 +753,8 @@ pub struct AppSettings {
   pub max_warm_desktop_views: u8,
   #[serde(default = "default_max_warm_mobile_views")]
   pub max_warm_mobile_views: u8,
+  #[serde(default)]
+  pub sharky_prompts_seeded: bool,
   #[serde(default = "default_idle_reclaim_mins")]
   pub idle_reclaim_mins: u16,
   #[serde(default = "default_silent_sync_interval_mins")]
@@ -814,6 +816,7 @@ impl Default for AppSettings {
       isolate_same_proxy_keep_alive: false,
       max_warm_desktop_views: default_max_warm_desktop_views(),
       max_warm_mobile_views: default_max_warm_mobile_views(),
+      sharky_prompts_seeded: false,
       idle_reclaim_mins: default_idle_reclaim_mins(),
       silent_sync_interval_mins: default_silent_sync_interval_mins(),
       enable_protocol_transport: true,
@@ -1637,7 +1640,7 @@ pub struct PromptTemplate {
 }
 
 pub fn default_prompt_templates() -> Vec<PromptTemplate> {
-  vec![
+  let mut presets = vec![
     PromptTemplate {
       id: "builtin-sum".to_string(),
       shortcut: "sum".to_string(),
@@ -1662,7 +1665,58 @@ pub fn default_prompt_templates() -> Vec<PromptTemplate> {
       title: "润色与精简表达".to_string(),
       content: "请在不改变原意的前提下润色以下文案，使表达更简洁、专业且重点突出：\n".to_string(),
     },
-  ]
+  ];
+  presets.extend(sharky_prompt_templates());
+  presets
+}
+
+fn sharky_prompt_templates() -> impl Iterator<Item = PromptTemplate> {
+  [
+    ("assign", "派单", "发一张能验收的任务单", "请按原文派单。写清目标与负责人、工作路径（仓库、分支、文件或页面）、输入和参数值、不能改的范围、交付时间。逐项给出验收方法、应通过的数量与阈值。要求执行者原文返回命令输出、结果路径和证据链接，失败也要报实际数。缺项标为待确认，不自行编造。"),
+    ("accept", "验收", "逐条核对交付证据", "对照原始要求逐项验收，列出预期、实测、证据、结论。标出通过数、失败数和未验证数。缺证据的条目单独列明如何复测，最后说能否交付、谁负责补齐。"),
+    ("root", "根治", "复现问题并验证根因", "先给最小复现，沿输入、状态变化和调用链定位根因。用日志或对照实验排除其他解释，在根因处修复。补一条修前必败、修后通过的回归测试，并覆盖相邻场景。重试、重启、遮掉错误等止血措施不许冒充根治。未证实之处标清。"),
+    ("report", "汇报", "只说结论与影响", "说人话，只报结论。第一句说做成了什么、实际结果是多少。还有问题才补一句影响和下一步。需要我拍板就明确写出选项。省略过程、套话和自我评价。"),
+    ("copy", "文案", "按受众和渠道写成稿", "按指定受众、发布渠道和长度写一版可直接发布的文案。开头点出读者的具体问题，正文给可核对的好处与限制，结尾只留一个明确动作。保留原始数字和专名，不虚构用户评价。"),
+    ("lookup", "查表", "定位表格记录与异常", "按给定条件核对表格，先确认表名、列名、日期范围、单位和去重键。返回命中行、原始行号、匹配数和合计。重复、空值与冲突另列，写出可复算的筛选条件或公式。"),
+    ("draw", "开奖", "核对开奖公告与期次", "核对指定活动、期次、开奖时间和时区，优先查看主办方原始公告。按公布顺序列结果、对应规则、来源链接和核对时间。尚未公布或无法查询就直说，不猜号码、不编中奖结果。"),
+    ("review", "复盘", "从偏差推导改进行动", "对照原计划和实际结果还原时间线，挑出影响最大的偏差。区分事实、推测与缺失证据。每条改进写明负责人、期限、验证指标以及下次如何及早发现。"),
+    ("plan", "计划", "按依赖安排可执行步骤", "从交付目标和截止日期倒排。按依赖顺序列步骤、负责人、预计耗时、输入、产出和验收条件。标出能并行的事项、关键路径、缓冲时间与今天可以开始的第一步。"),
+    ("risk", "风险", "识别风险与回退条件", "按影响和发生可能性排序，优先列出最可能改变决策的风险。每项给出触发信号、影响范围、预防动作、负责人、回退条件和剩余风险。未知概率不要编数字。"),
+    ("compare", "对比", "用同一口径比较方案", "先列决策标准和硬约束，用同一时间范围、币种和指标逐项比较。表格列出收益、总成本、限制和来源，标记无法核实的值。最后推荐一个方案，并说明什么条件会改变结论。"),
+    ("headline", "标题", "生成可直接使用的标题", "根据原文给出 5 个不同角度的标题，每个不超过 22 个汉字。保留关键对象与事实，数字必须来自原文。避免夸大和空泛口号，最后选出最适合目标读者的一个并简述理由。"),
+  ].into_iter().map(|(id, shortcut, title, content)| PromptTemplate {
+    id: format!("sharky-{id}"), shortcut: shortcut.into(), title: title.into(),
+    content: format!("{content}\n\n"),
+  })
+}
+
+impl AccountsStoreFile {
+  pub(crate) fn seed_sharky_prompts(&mut self) -> bool {
+    if self.settings.sharky_prompts_seeded { return false; }
+    for item in sharky_prompt_templates() {
+      if !self.prompt_templates.iter().any(|p| p.id == item.id || p.shortcut == item.shortcut) {
+        self.prompt_templates.push(item);
+      }
+    }
+    self.settings.sharky_prompts_seeded = true;
+    true
+  }
+}
+
+#[test]
+fn sharky_prompt_migration_respects_edited_and_deleted_commands() {
+  let mut store = AccountsStoreFile::default();
+  assert_eq!(store.prompt_templates.len(), 16);
+  store.prompt_templates.truncate(4);
+  store.prompt_templates[0].shortcut = "汇报".into();
+  store.prompt_templates[0].content = "个人内容".into();
+  assert!(store.seed_sharky_prompts());
+  assert_eq!(store.prompt_templates.len(), 15);
+  assert_eq!(store.prompt_templates[0].content, "个人内容");
+  store.prompt_templates.clear();
+  let mut reopened: AccountsStoreFile = serde_json::from_str(&serde_json::to_string(&store).unwrap()).unwrap();
+  assert!(!reopened.seed_sharky_prompts());
+  assert!(reopened.prompt_templates.is_empty());
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2311,6 +2365,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
     {
       settings.max_warm_desktop_views = normalize_max_warm_desktop_views(max_warm.min(u8::MAX as u64) as u8);
     }
+    settings.sharky_prompts_seeded = settings_obj.get("sharkyPromptsSeeded")
+      .and_then(|v| v.as_bool()).unwrap_or(false);
     if let Some(cap) = settings_obj.get("maxWarmMobileViews").and_then(|v|v.as_u64()) {
       settings.max_warm_mobile_views = cap.clamp(1,24) as u8;
     }

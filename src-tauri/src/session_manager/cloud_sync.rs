@@ -3845,7 +3845,7 @@ impl SessionManager {
         w.sync_device_id.clone(),
       ));
     }
-    Err("请先登录叠号账号".to_string())
+    Err("请先登录Sharky账号".to_string())
   }
 
   pub async fn account_auth(

@@ -46,7 +46,6 @@ import type {
   BrowserBridgeStatus,
   BrowserBridgeUpdateResponse,
   CachedMediaPayload,
-  CommunityQrInfo,
   ComputerUseApprovalMode,
   CueDirectChatRecord,
   CustomProviderRecord,
@@ -642,8 +641,6 @@ type ModalMode =
       error?: string;
     }
   | { kind: "update" }
-  | { kind: "community"; loading: boolean; data: CommunityQrInfo | null; error?: string }
-  | { kind: "sponsor" }
   | { kind: "cue-auth"; providerId?: ProviderId; uuid: string }
   | {
       kind: "custom-provider";
@@ -1893,8 +1890,6 @@ const ICON_PANEL_RIGHT_OPEN = `<svg width="15" height="15" viewBox="0 0 24 24" f
 const ICON_PANEL_RIGHT_CLOSE = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><line x1="15" y1="3" x2="15" y2="21"/><polyline points="10 9 13 12 10 15"/></svg>`;
 const ICON_CHEVRON_DOWN = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>`;
 const ICON_CHEVRON_RIGHT = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"/></svg>`;
-const ICON_COMMUNITY = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><path d="M14 14h3v3h-3z"/><path d="M20 14v7h-6"/></svg>`;
-const ICON_SPONSOR = `<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s-7-4.5-9.2-8.5C1 9.1 2.7 5 6.5 5c2.2 0 4 1.2 5.5 3 1.5-1.8 3.3-3 5.5-3C21.3 5 23 9.1 21.2 12.5 19 16.5 12 21 12 21z"/></svg>`;
 const ICON_WIN_MIN = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4"><line x1="2" y1="6" x2="10" y2="6"/></svg>`;
 const ICON_WIN_MAX = `<svg width="10" height="10" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.2"><rect x="2.5" y="2.5" width="7" height="7" rx="0.8"/></svg>`;
 const ICON_WIN_CLOSE = `<svg width="10" height="10" viewBox="0 0 12 12" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><line x1="2.5" y1="2.5" x2="9.5" y2="9.5"/><line x1="9.5" y1="2.5" x2="2.5" y2="9.5"/></svg>`;
@@ -3910,24 +3905,12 @@ function renderGroupAvatarGrid(
   return `<div class="wx-group-grid count-${members.length} ${sizeClass}">${cells}</div>`;
 }
 
-async function openCommunityModal(force = false): Promise<void> {
-  await setModal({ kind: "community", loading: true, data: null });
-  try {
-    const data = await invoke<CommunityQrInfo>("get_community_qr", { force });
-    if (modal.kind === "community") {
-      modal = { kind: "community", loading: false, data };
-      rerenderPreservingScroll();
-    }
-  } catch (err) {
-    if (modal.kind === "community") {
-      modal = { kind: "community", loading: false, data: null, error: String(err) };
-      rerenderPreservingScroll();
-    }
-  }
+function renderAppLogo(className: string): string {
+  return `<img class="${className}" src="/logos/sharky.png" alt="" width="32" height="32" />`;
 }
 
-function renderAppLogoSvg(className: string): string {
-  return `<svg class="${className}" viewBox="0 0 512 512" aria-label="叠号" role="img"><rect x="20" y="20" width="472" height="472" rx="112" fill="#1556E8"/><rect x="127" y="130" width="302" height="210" rx="36" fill="#65DED0"/><rect x="83" y="172" width="302" height="210" rx="36" fill="#F7FAFF"/><circle cx="234" cy="247" r="33" fill="#1556E8"/><path d="M 167 333 C 167 308 190 290 220 290 H 248 C 278 290 301 308 301 333 Q 301 342 292 342 H 176 Q 167 342 167 333 Z" fill="#1556E8"/></svg>`;
+function sharkyWordmark(): string {
+  return `<span class="sharky-wordmark" aria-label="Sharky">Shark<span>y</span></span>`;
 }
 
 function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_hosted" | "webdav" {
@@ -4131,12 +4114,6 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
                </button>`
             : ""
         }
-        <button id="community-btn" class="wx-rail-util-btn" title="${tHtml("加入 AI 交流群 · QQ 1134249277")}" type="button">
-          ${ICON_COMMUNITY}
-        </button>
-        <button id="sponsor-btn" class="wx-rail-util-btn" title="${tHtml("Token 赞助 · 支持项目持续维护")}" type="button">
-          ${ICON_SPONSOR}
-        </button>
         <button id="settings-btn" class="wx-rail-util-btn ${state.globalShortcutError || updateState.result?.hasUpdate ? "has-warn" : ""}" title="${state.globalShortcutError ? escapeHtml(state.globalShortcutError) : t("设置与外观")}" type="button">
           ${ICON_SETTINGS}
           ${state.globalShortcutError || updateState.result?.hasUpdate ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}
@@ -4272,8 +4249,8 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
   return `
     <header class="glass-topbar" data-wx-drag="1">
       <div class="glass-topbar-left" data-wx-drag="1">
-        ${renderAppLogoSvg("glass-topbar-brand-img")}
-        <span class="glass-topbar-title">${tHtml("叠号")}</span>
+        ${renderAppLogo("glass-topbar-brand-img")}
+        <span class="glass-topbar-title">${sharkyWordmark()}</span>
         <div class="lg-topbar-nav-chips">
           <button class="lg-topbar-chip ${desktopTab === "contacts" ? "active" : ""}" data-desktop-tab="contacts" type="button">${tHtml("通讯录")}</button>
           <button class="lg-topbar-chip ${desktopTab === "pools" ? "active" : ""}" data-desktop-tab="pools" type="button">${tHtml("代理池")}</button>
@@ -4300,9 +4277,9 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
           const initial = acctName ? acctName[0].toUpperCase() : "U";
           const isPro = isEffectiveAccountPro(state);
           if (!loggedIn) {
-            return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录或注册叠号账号")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
+            return `<button id="open-account-btn" class="glass-account-pill" title="${tHtml("登录或注册Sharky账号")}" type="button"><span class="glass-account-icon">${ICON_ME}</span><span>${tHtml("登录")}</span></button>`;
           }
-          return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理叠号账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
+          return `<button id="open-account-btn" class="glass-account-pill is-logged-in" title="${tHtml("管理Sharky账号：{0}", acctName)}" type="button"><span class="glass-account-avatar">${escapeHtml(initial)}</span><span class="glass-account-name">${escapeHtml(acctName)}</span>${isPro ? `<span class="account-pro-badge">PRO</span>` : ""}</button>`;
         })()}
         <button id="sync-btn" class="glass-icon-pill ${syncInd?.dotClass === "online" ? "active" : ""}" title="${escapeHtml(syncInd ? syncInd.tooltip : t("多端加密同步"))}" type="button">${ICON_SYNC}</button>
         ${updateState.result?.hasUpdate ? `<button id="check-update-btn" class="lg-topbar-chip active" title="${tHtml("发现新版本")}" type="button">${tHtml("更新")}</button>` : ""}
@@ -7398,7 +7375,6 @@ function renderUpdateModal(): string {
         ${bodyHtml}
         <div class="modal-footer">
           <button id="modal-cancel-btn" class="btn" type="button" ${updateState.installing ? "disabled" : ""}>${tHtml("关闭")}</button>
-          <button id="update-community-btn" class="btn" type="button">${tHtml("交流群")}</button>
           ${pageBtn}
           ${primaryBtn}
         </div>
@@ -7445,81 +7421,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "update") {
     return renderUpdateModal();
-  }
-  if (modal.kind === "community") {
-    const info = modal.data;
-    const qqQrSrc = info?.qrDataUrl || "/community-qr.jpg";
-    const wechatQrSrc = info?.wechatQrDataUrl || "/community-wechat-qr.jpg";
-    const groupNumber = info?.wechatId || "1134249277";
-    const telegramUrl = info?.telegramUrl || "https://t.me/+MvesIGdQFGxiODk9";
-    const qrBody = modal.loading
-      ? `<div class="community-qr-placeholder"><div class="community-spinner"></div><span>${tHtml("正在获取最新交流群二维码…")}</span></div>`
-      : `
-        <div class="community-qr-grid">
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("QQ 交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(qqQrSrc)}" alt="${tHtml("QQ交流群二维码")}" class="community-qr-img" /></div>
-          </div>
-          <div class="community-qr-item">
-            <div class="community-qr-label">${tHtml("微信交流群")}</div>
-            <div class="community-qr-frame"><img src="${escapeHtml(wechatQrSrc)}" alt="${tHtml("微信交流群二维码")}" class="community-qr-img" /></div>
-          </div>
-        </div>
-      `;
-
-    return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card community-modal-card">
-          <div class="modal-title">${escapeHtml(t(info?.title || "加入「叠号」AI交流群"))}</div>
-          <div class="modal-desc">${escapeHtml(t(info?.subtitle || "问题反馈 · 许愿新 AI 平台适配 · 交流多账号玩法"))}</div>
-          <div class="community-qr-stage">${qrBody}</div>
-          <div class="community-tip-box">${escapeHtml(t(info?.groupTip || "可扫码加入 QQ 群（群号 1134249277）或微信群，也可直接加入 Telegram 群组。"))}</div>
-          <div class="community-wechat-row">
-            <span>${tHtml("QQ 群号：")}<code>${escapeHtml(groupNumber)}</code></span>
-            <button id="community-copy-wechat-btn" class="btn mini-test-btn" data-copy-wechat="${escapeHtml(groupNumber)}" type="button">${tHtml("复制群号")}</button>
-          </div>
-          <div class="community-wechat-row">
-            <span>${tHtml("Telegram 群组：")}</span>
-            <button id="community-open-telegram-btn" class="btn mini-test-btn" data-telegram-url="${escapeHtml(telegramUrl)}" type="button">${tHtml("打开 Telegram 群")}</button>
-            <button id="community-copy-telegram-btn" class="btn mini-test-btn" data-copy-telegram="${escapeHtml(telegramUrl)}" type="button">${tHtml("复制链接")}</button>
-          </div>
-          ${info?.updatedAt ? `<div class="modal-hint">${tHtml("更新时间：{0}", escapeHtml(info.updatedAt))}</div>` : ""}
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn" type="button">${tHtml("关闭")}</button>
-            <button id="community-open-github-btn" class="btn" data-github-url="${escapeHtml(info?.githubUrl || "https://github.com/ldjx7/multi-agent-account-manager/discussions")}" type="button">${tHtml("GitHub 讨论区")}</button>
-            <button id="community-refresh-btn" class="btn primary" type="button" ${modal.loading ? "disabled" : ""}>${modal.loading ? t("刷新中...") : t("刷新二维码")}</button>
-          </div>
-        </div>
-      </div>
-    `;
-  }
-  if (modal.kind === "sponsor") {
-    return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card sponsor-modal-card">
-          <div class="modal-title">${tHtml("Token 赞助")}</div>
-          <div class="modal-desc">${tHtml("如果「叠号」帮你省下了时间，欢迎赞助一点 AI Token 续命 ☕")}</div>
-          <div class="sponsor-qr-grid">
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("微信支付")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-wechat.jpg" alt="${tHtml("微信支付二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("支付宝")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-alipay.jpg" alt="${tHtml("支付宝二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-            <div class="community-qr-item">
-              <div class="community-qr-label">${tHtml("币安支付")}</div>
-              <div class="community-qr-frame"><img src="/sponsor-binance.png" alt="${tHtml("币安支付二维码")}" class="sponsor-qr-img" /></div>
-            </div>
-          </div>
-          <div class="community-tip-box">${tHtml("开源免费、纯属自愿，感谢每一份支持！")}</div>
-          <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("关闭")}</button>
-          </div>
-        </div>
-      </div>
-    `;
   }
   if (modal.kind === "sync") {
     const busyAny = Boolean(
@@ -8594,14 +8495,6 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
                   .join("")}
                 <div class="settings-nav-footer">
-                  <button id="settings-community-btn" class="settings-nav-link" type="button" title="${tHtml("QQ 群 1134249277 · 微信群 · Telegram 群")}">
-                    <span class="settings-nav-link-icon">${ICON_COMMUNITY}</span>
-                    <span>${tHtml("AI 交流群")}</span>
-                  </button>
-                  <button id="settings-sponsor-btn" class="settings-nav-link" type="button" title="${tHtml("微信支付 · 支付宝 · 币安支付")}">
-                    <span class="settings-nav-link-icon">${ICON_SPONSOR}</span>
-                    <span>${tHtml("Token 赞助")}</span>
-                  </button>
                   <button id="settings-update-btn" class="settings-nav-link" type="button">
                     <span class="settings-nav-link-icon">${ICON_UPDATE}</span>
                     <span>${tHtml("检查更新")}</span>
@@ -9497,7 +9390,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const computerTabHtml = `
       <label class="modal-check-row">
         <input id="cu-enabled-checkbox" class="setting-checkbox" type="checkbox" ${bModal.cuEnabledDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("允许叠号中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
+        <span>${tHtml("允许Sharky中的 AI 助手控制当前电脑（Muse / Hark / Cue / 内置大脑均可用，无需强制配置大脑）")}</span>
       </label>
       ${
         remoteAllowed
@@ -9578,7 +9471,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const mcpTabHtml = `
       <div class="mcp-section-box">
         <div class="mcp-section-head">
-          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放叠号能力给 Claude Code / Codex）")}</span>
+          <span class="mcp-section-title">${tHtml("本地 MCP Server（开放Sharky能力给 Claude Code / Codex）")}</span>
           <span class="cu-perm-pill ${localMcpSt?.running ? "ok" : "warn"}">${localMcpSt?.running ? tHtml("运行中") : tHtml("未启动")}</span>
         </div>
         <label class="modal-check-row">
@@ -9819,7 +9712,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card brain-modal-card">
           <div class="modal-title">${tHtml("内置大脑")}</div>
-          <div class="modal-desc">${tHtml("为叠号配置唯一的主大模型（支持视觉识图与控制电脑），可用于单聊与群聊协作。")}</div>
+          <div class="modal-desc">${tHtml("为Sharky配置唯一的主大模型（支持视觉识图与控制电脑），可用于单聊与群聊协作。")}</div>
           ${
             isDesktop
               ? `
@@ -10876,11 +10769,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       }
     }
     const quickCmds: Array<{ label: string; tag: string; action: string }> = [
-      { label: state.cloudAccount?.loggedIn ? t("管理叠号账号与设备") : t("登录 / 注册叠号账号"), tag: t("账号"), action: "open-account" },
+      { label: state.cloudAccount?.loggedIn ? t("管理Sharky账号与设备") : t("登录 / 注册Sharky账号"), tag: t("账号"), action: "open-account" },
       { label: t("打开外观与毛玻璃设置"), tag: t("设置"), action: "open-appearance" },
       { label: t("切换浅色 / 深色主题"), tag: t("主题"), action: "cycle-theme" },
-      { label: t("加入 AI 交流群"), tag: t("社区"), action: "open-community" },
-      { label: t("Token 赞助支持"), tag: t("赞赏"), action: "open-sponsor" },
     ];
     for (const qc of quickCmds) {
       if (!q || qc.label.toLowerCase().includes(q)) {
@@ -10935,9 +10826,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
           <div class="modal-card account-modal-card">
             <div class="account-modal-head">
-              ${renderAppLogoSvg("account-modal-logo")}
+              ${renderAppLogo("account-modal-logo")}
               <div class="account-modal-head-meta">
-                <div class="modal-title">${tHtml(isReg ? "注册叠号账号" : "登录叠号账号")}</div>
+                <div class="modal-title">${tHtml(isReg ? "注册Sharky账号" : "登录Sharky账号")}</div>
                 <div class="modal-desc">${tHtml(shouldShowProAccountUi(state) ? "四端通用账号，用于多端云同步、远程控制与 Pro 会员权益漫游" : "四端通用账号，用于多端云同步、远程控制与登录设备管理")}</div>
               </div>
             </div>
@@ -11757,7 +11648,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tHtml("叠号")}</div>
+      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${sharkyWordmark()}</div>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
@@ -12013,9 +11904,9 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           if (!loggedIn) {
             return `
               <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
-                ${renderAppLogoSvg("me-profile-logo")}
+                ${renderAppLogo("me-profile-logo")}
                 <div class="me-profile-meta">
-                  <div class="me-profile-name">${tHtml("登录 / 注册叠号账号")}</div>
+                  <div class="me-profile-name">${tHtml("登录 / 注册Sharky账号")}</div>
                   <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
                 </div>
                 <span class="me-login-cta">${tHtml("登录")}</span>
@@ -12173,22 +12064,6 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <span class="me-cell-label">${tHtml("检查更新")}</span>
             </span>
             ${hasUpdate ? `<span class="me-update-badge">v${escapeHtml(updateState.result!.latestVersion)}</span>` : ""}
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="community-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_COMMUNITY}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("AI 交流群")}</span>
-              <span class="me-cell-sub">${tHtml("QQ 群 1134249277 · 微信群 · Telegram 群")}</span>
-            </span>
-            <span class="me-cell-arrow">›</span>
-          </button>
-          <button id="sponsor-btn" class="me-cell" type="button">
-            <span class="me-cell-icon">${ICON_SPONSOR}</span>
-            <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("Token 赞助")}</span>
-              <span class="me-cell-sub">${tHtml("微信支付 · 支付宝 · 币安支付")}</span>
-            </span>
             <span class="me-cell-arrow">›</span>
           </button>
         </div>
@@ -12922,7 +12797,7 @@ function renderExternalDirectStageCard(
     ? !remoteSt.allowed
       ? `<div class="wx-limit-banner warn">${tHtml("开源版与自建同步不支持跨设备远程控制电脑（仅支持同步账号、Cookie、代理池与聊天记录），请切换官方 Pro 同步服务后使用。")}</div>`
       : !remoteSt.online
-        ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」当前离线，请保持电脑端叠号运行并连接官方实时同步。", escapeHtml(remoteSt.hostName))}</div>`
+        ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」当前离线，请保持电脑端Sharky运行并连接官方实时同步。", escapeHtml(remoteSt.hostName))}</div>`
         : !remoteSt.remoteControlEnabled
           ? `<div class="wx-limit-banner warn">${tHtml("目标电脑「{0}」未开启「允许远程控制」，请在电脑端 内置大脑 → 电脑控制 中勾选。", escapeHtml(remoteSt.hostName))}</div>`
           : ""
@@ -13438,7 +13313,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
                 <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
               </div>
               <div class="placeholder-title">${tHtml("正在等待系统浏览器完成 Google 授权…")}</div>
-              <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「叠号」，授权完成后将自动接入原生协议单聊。")}</div>
+              <div class="placeholder-desc">${tHtml("请在默认浏览器中选择 Google 账号并确认返回「Sharky」，授权完成后将自动接入原生协议单聊。")}</div>
               <div class="progress-track"><div class="progress-bar"></div></div>
               ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
               <div class="cue-stage-actions">
@@ -13482,7 +13357,7 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
               <div class="stage-logo-tile">${renderProviderLogo(provider)}</div>
             </div>
             <div class="placeholder-title">${tHtml("正在等待系统浏览器完成授权…")}</div>
-            <div class="placeholder-desc">${tHtml("请在默认浏览器中选择登录账号，授权完成后将自动同步会话并返回「叠号」。")}</div>
+            <div class="placeholder-desc">${tHtml("请在默认浏览器中选择登录账号，授权完成后将自动同步会话并返回「Sharky」。")}</div>
             <div class="progress-track"><div class="progress-bar"></div></div>
             ${harkStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(harkStageError))}</div>` : ""}
             <div class="cue-stage-actions">
@@ -17395,24 +17270,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
-  document.querySelector("#community-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void openCommunityModal(false);
-  });
-
-  document.querySelector("#sponsor-btn")?.addEventListener("click", () => {
-    if (modal.kind !== "none") return;
-    void setModal({ kind: "sponsor" });
-  });
-
-  document.querySelector("#settings-community-btn")?.addEventListener("click", () => {
-    void openCommunityModal(false);
-  });
-
-  document.querySelector("#settings-sponsor-btn")?.addEventListener("click", () => {
-    void setModal({ kind: "sponsor" });
-  });
-
   document.querySelector("#settings-update-btn")?.addEventListener("click", async () => {
     await setModal({ kind: "update" });
     const stale =
@@ -17421,40 +17278,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (stale && !updateState.checking && !updateState.installing) {
       await runCheckForUpdates(false);
     }
-  });
-
-  document.querySelector("#update-community-btn")?.addEventListener("click", () => {
-    void openCommunityModal(false);
-  });
-
-  document.querySelector("#community-refresh-btn")?.addEventListener("click", () => {
-    if (modal.kind === "community" && !modal.loading) {
-      void openCommunityModal(true);
-    }
-  });
-
-  document.querySelector("#community-copy-wechat-btn")?.addEventListener("click", (ev) => {
-    const btn = ev.currentTarget as HTMLButtonElement;
-    const wechatId = btn.dataset.copyWechat ?? "";
-    void copyTextWithFlash(wechatId, btn, t("已复制群号"));
-  });
-
-  document.querySelector("#community-copy-telegram-btn")?.addEventListener("click", (ev) => {
-    const btn = ev.currentTarget as HTMLButtonElement;
-    const telegramUrl = btn.dataset.copyTelegram ?? "";
-    void copyTextWithFlash(telegramUrl, btn, t("已复制链接"));
-  });
-
-  document.querySelector("#community-open-telegram-btn")?.addEventListener("click", async (ev) => {
-    const url = (ev.currentTarget as HTMLButtonElement).dataset.telegramUrl;
-    if (!url) return;
-    await invoke("open_external_url", { url }).catch(() => {});
-  });
-
-  document.querySelector("#community-open-github-btn")?.addEventListener("click", async (ev) => {
-    const url = (ev.currentTarget as HTMLButtonElement).dataset.githubUrl;
-    if (!url) return;
-    await invoke("open_external_url", { url }).catch(() => {});
   });
 
   document.querySelectorAll<HTMLElement>("[data-wx-drag]").forEach((el) => {
@@ -18561,7 +18384,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       activeStart = slashStart;
-      filtered = matched.slice(0, 12);
+      filtered = matched.sort((a, b) =>
+        Number(b.shortcut.toLowerCase() === queryLower) - Number(a.shortcut.toLowerCase() === queryLower));
       activeIdx = 0;
       renderMenu();
     };
@@ -18575,7 +18399,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     return {
       isOpen: () => Boolean(menuEl && !menuEl.hidden && filtered.length > 0),
       handleKeyDown: (ev: KeyboardEvent) => {
-        if (!menuEl || menuEl.hidden || filtered.length === 0) return false;
+        if (ev.isComposing || !menuEl || menuEl.hidden || filtered.length === 0) return false;
         if (ev.key === "ArrowDown") {
           ev.preventDefault();
           activeIdx = (activeIdx + 1) % filtered.length;
@@ -25884,10 +25708,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await openSettingsModal("appearance");
       } else if (act === "cycle-theme") {
         cycleThemeMode();
-      } else if (act === "open-community") {
-        await openCommunityModal(false);
-      } else if (act === "open-sponsor") {
-        await setModal({ kind: "sponsor" });
       } else if (act && snapshot && !isMobilePlatform(snapshot.platform)) {
         const extCtx = buildDesktopExtensionContext(snapshot);
         for (const ext of getDesktopExtensions()) {
@@ -26967,7 +26787,7 @@ function renderImChannelsSettingsCard(
           })
           .join("")}
       </div>`
-    : `<div class="modal-hint">${tHtml("暂未配置外部消息通道。接入后可在微信或 QQ 里直接给叠号群聊或单聊账号发指令并接收回复。")}</div>`;
+    : `<div class="modal-hint">${tHtml("暂未配置外部消息通道。接入后可在微信或 QQ 里直接给Sharky群聊或单聊账号发指令并接收回复。")}</div>`;
 
   const ed = m.imEditing;
   const editorHtml = ed

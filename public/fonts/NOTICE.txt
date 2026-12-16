@@ -1,0 +1,12 @@
+Zpix 最像素 v3.3.0 © SolidZORO
+https://github.com/SolidZORO/zpix-pixel-font/tree/v3.3.0
+https://github.com/SolidZORO/zpix-pixel-font/releases/tag/v3.3.0
+
+Sharky 个人自用版使用作者发布的原版字体。该字体不适用本仓库的 Apache-2.0 许可。
+作者许可个人与教育项目免费使用。商业使用须另行获得授权。禁止修改、反编译、
+转换、拆分字体及非法传播。完整条款请查阅上述项目的 README。
+
+Zpix is bundled unchanged for personal use. The font is not licensed under
+Apache-2.0. The author permits personal and educational projects at no charge.
+Commercial use requires a separate license. See the upstream README for terms.
+

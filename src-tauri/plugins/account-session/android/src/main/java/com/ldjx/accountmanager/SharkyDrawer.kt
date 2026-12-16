@@ -22,6 +22,7 @@ internal class SharkyDrawer(
     private val navigate: (String?, String) -> Unit,
 ) {
     private val context = host.context
+    val pixelFont = runCatching { Typeface.createFromAsset(context.assets, "zpix.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
     private val scale = context.resources.displayMetrics.density
     private fun dp(v: Int) = (v * scale).toInt()
     private val shade = View(context)
@@ -55,7 +56,7 @@ internal class SharkyDrawer(
         val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
         title.setTextColor(cyan)
         title.textSize = 18f
-        title.typeface = Typeface.DEFAULT_BOLD
+        title.typeface = pixelFont
         bar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
         bar.addView(Button(context).apply {
             text = "刷新"
@@ -99,7 +100,7 @@ internal class SharkyDrawer(
     fun pixelButton(button: Button, accent: Boolean = false) {
         button.apply {
             setTextColor(if (accent) sea else cyan)
-            typeface = Typeface.DEFAULT_BOLD
+            typeface = pixelFont
             isAllCaps = false
             minimumWidth = dp(53)
             minWidth = dp(53)

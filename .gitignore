@@ -31,3 +31,8 @@ src-tauri/src/extensions_local/
 src-tauri/capabilities/extensions-local.json
 src-tauri/tauri.desktop.pro.conf.json
 src/extensions/local/
+
+# Original third-party files fetched and verified by scripts/fetch-zpix.mjs
+/public/fonts/zpix.woff2
+/src-tauri/fonts/zpix.ttf
+/src-tauri/plugins/account-session/android/src/main/assets/zpix.ttf

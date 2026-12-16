@@ -7,6 +7,7 @@ export IPHONEOS_DEPLOYMENT_TARGET="16.0"
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
+node scripts/fetch-zpix.mjs --native
 npm run build
 
 if [ ! -f "src-tauri/gen/apple/project.yml" ]; then
@@ -169,6 +170,7 @@ if [ -z "$APP_PATH" ] || [ ! -d "$APP_PATH" ]; then
   exit 1
 fi
 
+cp -f "$ROOT_DIR/src-tauri/fonts/zpix.ttf" "$APP_PATH/zpix.ttf"
 ICON_SRC_DIR="$ROOT_DIR/src-tauri/gen/apple/Assets.xcassets/AppIcon.appiconset"
 cp -f "$ICON_SRC_DIR/AppIcon-60x60@2x.png" "$APP_PATH/AppIcon60x60@2x.png"
 cp -f "$ICON_SRC_DIR/AppIcon-60x60@3x.png" "$APP_PATH/AppIcon60x60@3x.png"

@@ -47,7 +47,7 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate, 
     sheet.backgroundColor = Ocean.sea
     sheet.layer.borderColor = Ocean.cyan.cgColor
     sheet.layer.borderWidth = 1
-    heading.font = .monospacedSystemFont(ofSize: 17, weight: .bold)
+    heading.font = Ocean.font(18)
     heading.textColor = Ocean.cyan
     note.numberOfLines = 0
     note.font = .systemFont(ofSize: 14)

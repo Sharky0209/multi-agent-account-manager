@@ -11,8 +11,8 @@ on:
       mac:
         description: macOS runner (always builds iOS arm64)
         type: choice
-        options: [macos-15-intel, macos-15, macos-26]
-        default: macos-15-intel
+        options: [macos-latest, macos-26, macos-15, macos-15-intel]
+        default: macos-latest
 
 permissions:
   contents: read
@@ -96,6 +96,8 @@ jobs:
           unzip -q Sharky-unsigned.ipa -d verification
           app=$(find verification/Payload -maxdepth 1 -name '*.app' -type d -print -quit)
           test -s "$app/Info.plist"
+          cmp "$app/zpix.ttf" ../../fonts/zpix.ttf
+          cmp "$app/AppIcon60x60@3x.png" ../../icons/ios/AppIcon-60x60@3x.png
           test -s "$app/AppIcon60x60@3x.png"
           test ! -e "$app/embedded.mobileprovision"
           test ! -e "$app/_CodeSignature"

@@ -1388,6 +1388,7 @@ class AccountWebActivity : AppCompatActivity() {
         }
         drawer.pixelButton(refreshBtn)
         drawer.pixelButton(switchBtn, accent = true)
+        headerTitleView.typeface = drawer.pixelFont
         drawer.pixelButton(backBtn)
         column.addView(topBar)
         column.addView(contentFrame)

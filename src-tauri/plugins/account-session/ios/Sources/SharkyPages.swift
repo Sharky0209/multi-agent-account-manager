@@ -1,8 +1,19 @@
 import UIKit
+import CoreText
 import WebKit
 import ObjectiveC
 
 enum Ocean {
+  private static let pixelName: String? = {
+    guard let url = Bundle.main.url(forResource: "zpix", withExtension: "ttf"),
+          let provider = CGDataProvider(url: url as CFURL), let font = CGFont(provider),
+          let name = font.postScriptName else { return nil }
+    CTFontManagerRegisterGraphicsFont(font, nil)
+    return name as String
+  }()
+  static func font(_ size: CGFloat) -> UIFont {
+    pixelName.flatMap { UIFont(name: $0, size: size) } ?? .monospacedSystemFont(ofSize: size, weight: .semibold)
+  }
   static let sea = UIColor(red: 8/255, green: 20/255, blue: 35/255, alpha: 1)
   static let tile = UIColor(red: 15/255, green: 42/255, blue: 62/255, alpha: 1)
   static let cyan = UIColor(red: 111/255, green: 231/255, blue: 238/255, alpha: 1)
@@ -10,7 +21,7 @@ enum Ocean {
   static func button(_ button: UIButton, accent: Bool = false) {
     button.backgroundColor = accent ? orange : tile
     button.setTitleColor(accent ? sea : cyan, for: .normal)
-    button.titleLabel?.font = .monospacedSystemFont(ofSize: 14, weight: .bold)
+    button.titleLabel?.font = Ocean.font(15)
     button.titleLabel?.adjustsFontSizeToFitWidth = true
     button.contentEdgeInsets = UIEdgeInsets(top: 8, left: 9, bottom: 8, right: 9)
     button.layer.borderWidth = 1.5
