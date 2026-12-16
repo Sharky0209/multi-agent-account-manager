@@ -1835,7 +1835,6 @@ impl SessionManager {
         .unwrap_or("我")
         .to_string();
 
-      let group_automation_allowed = crate::extensions::is_group_automation_available(app).await;
       let (snap, user_msg_id, workflow_mode, dispatch_jobs) = {
         let mut locked = self.inner.lock().await;
         if !locked.conflicts.is_empty() {
@@ -1858,18 +1857,19 @@ impl SessionManager {
           .as_deref()
           .map(str::trim)
           .filter(|s| !s.is_empty());
-        let active_template = if group_automation_allowed {
-          if let Some(tid) = req_template_id {
+        let hop_limit = locked.store.group_chats[g_idx].max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS);
+        let active_template = if let Some(tid) = req_template_id {
             let found = locked.store.group_chats[g_idx]
               .relay_templates
               .iter()
               .find(|t| t.id == tid)
               .cloned()
               .ok_or_else(|| "未找到对应的接力模板".to_string())?;
+            let required = found.steps.len().saturating_sub(1);
+            if required > hop_limit as usize {
+              return Err(format!("该模板需要 {required} 跳。请先在本群把接力上限从 {hop_limit} 调至 {required} 跳，或精简模板。"));
+            }
             Some(found)
-          } else {
-            None
-          }
         } else {
           None
         };
@@ -1894,10 +1894,10 @@ impl SessionManager {
         } else {
           (effective_target_members, auto_channels)
         };
-        let target_accounts = Self::resolve_group_dispatch_targets_locked(
+        let mut target_accounts = Self::resolve_group_dispatch_targets_locked(
           &mut locked,
           &group_id,
-          &trimmed,
+          if active_template.is_some() { "" } else { &trimmed },
           &eligible_members,
           resolved_targets,
           resolved_auto_channels,
@@ -1914,6 +1914,10 @@ impl SessionManager {
         } else {
           locked.store.group_chats[g_idx].workflow_mode
         };
+        // A relay has one owner per turn. Parallel mode still dispatches to the whole selection.
+        if workflow_mode == GroupWorkflowMode::A2aRelay {
+          target_accounts.truncate(1);
+        }
         let valid_reply_to_id = reply_to_id
           .as_deref()
           .map(str::trim)
@@ -1982,6 +1986,8 @@ impl SessionManager {
             Some("指挥拆解".to_string())
           } else if let Some(ref tpl) = active_template {
             Some(format!("模板·{} 1/{}", tpl.name, tpl.steps.len()))
+          } else if workflow_mode == GroupWorkflowMode::A2aRelay {
+            Some(format!("A2A 起步 · 最多 {hop_limit} 跳"))
           } else {
             None
           };
@@ -1996,6 +2002,7 @@ impl SessionManager {
             },
           );
           if workflow_mode == GroupWorkflowMode::A2aRelay && offset == 0 {
+            task_obj.relay_hop_limit = Some(hop_limit);
             task_obj.instruction = tpl_step0_hint.clone();
           }
           task_obj.task_card_id = linked_task_card_id.clone();
@@ -2022,21 +2029,17 @@ impl SessionManager {
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
         }
 
-        let created_auto_card = group_automation_allowed
-          && workflow_mode == GroupWorkflowMode::A2aRelay
+        let created_auto_card = workflow_mode == GroupWorkflowMode::A2aRelay
           && linked_task_card_id.is_none()
           && sender_name_override.as_deref() != Some("进度提醒");
         if created_auto_card {
-          if locked.store.group_chats[g_idx].task_cards.len() >= 100 {
-            locked.store.group_chats[g_idx].task_cards.remove(0);
-          }
           let step_lbl = active_template
             .as_ref()
             .map(|tpl| format!("模板 1/{}", tpl.steps.len()))
             .unwrap_or_else(|| "A2A 初始处理".to_string());
           locked.store.group_chats[g_idx].task_cards.push(GroupTaskCard {
             id: Uuid::new_v4().hyphenated().to_string(),
-            title: crate::extensions::clean_task_card_title(&effective_raw_content),
+            title: group_tasks::card_title(&effective_raw_content),
             status: GroupTaskCardStatus::InProgress,
             root_user_msg_id: Some(user_id.clone()),
             current_owner: first_owner_pair.as_ref().map(|p| p.0.clone()),
@@ -4415,24 +4418,9 @@ impl SessionManager {
       .find(|m| m.id == msg_id)
       .and_then(|m| m.task.as_ref());
     let is_a2a_task = current_msg_task.is_some_and(|t| t.kind == GroupTaskKind::A2aRelay);
-    let task_card_id_opt = current_msg_task.and_then(|t| t.task_card_id.as_deref());
-    let tpl_min_hops = group
-      .task_cards
-      .iter()
-      .find(|c| {
-        task_card_id_opt.is_some_and(|cid| c.id == cid)
-          || c.root_user_msg_id.as_deref() == Some(user_msg_id)
-      })
-      .and_then(|c| c.template_id.as_deref())
-      .and_then(|tid| group.relay_templates.iter().find(|t| t.id == tid))
-      .map(|tpl| (tpl.steps.len().saturating_sub(1)) as u8)
-      .unwrap_or(0);
-    let effective_max_hops = group
-      .max_relay_hops
-      .clamp(1, MAX_GROUP_RELAY_HOPS)
-      .max(tpl_min_hops)
-      .min(MAX_GROUP_RELAY_HOPS);
-    let is_a2a_active = (group.workflow_mode == GroupWorkflowMode::A2aRelay || is_a2a_task)
+    let effective_max_hops = current_msg_task.and_then(|t| t.relay_hop_limit)
+      .unwrap_or(group.max_relay_hops).clamp(1, MAX_GROUP_RELAY_HOPS);
+    let is_a2a_active = (is_a2a_task || (current_msg_task.is_none() && group.workflow_mode == GroupWorkflowMode::A2aRelay))
       && hop_depth < effective_max_hops;
     let is_commander_stage =
       group.workflow_mode == GroupWorkflowMode::Commander && stage_clean.is_some();

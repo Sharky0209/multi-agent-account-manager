@@ -164,6 +164,14 @@
     "allow-delete-mcp-server",
     "allow-test-mcp-server",
     "allow-pick-local-attachment-files",
+    "allow-upsert-group-task-card",
+    "allow-update-group-task-card-status",
+    "allow-delete-group-task-card",
+    "allow-save-task-as-relay-template",
+    "allow-save-group-relay-template",
+    "allow-delete-group-relay-template",
+    "allow-update-group-automation",
+    "allow-trigger-group-daily-report",
     "allow-stop-group-relay"
   ]
 }

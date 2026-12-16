@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-group-automation"
+description = "Enables the update_group_automation command without any pre-configured scope."
+commands.allow = ["update_group_automation"]
+
+[[permission]]
+identifier = "deny-update-group-automation"
+description = "Denies the update_group_automation command without any pre-configured scope."
+commands.deny = ["update_group_automation"]

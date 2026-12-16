@@ -27,6 +27,8 @@ mod storage;
 mod sync_bundle;
 mod updater;
 
+include!("sharky_commands.rs");
+
 use platform::ProxyTestResult;
 use session_manager::{
   CachedMediaPayload, ImportSyncBundleResponse, ManagerSnapshot, ScanQrResult, SessionManager,
@@ -3365,6 +3367,14 @@ pub fn run() {
       test_mcp_server,
       pick_local_attachment_files,
       update_group_workflow,
+      upsert_group_task_card,
+      update_group_task_card_status,
+      delete_group_task_card,
+      save_task_as_relay_template,
+      save_group_relay_template,
+      delete_group_relay_template,
+      update_group_automation,
+      trigger_group_daily_report,
       stop_group_relay,
       reset_group_thread_binding,
       get_site_adapters,

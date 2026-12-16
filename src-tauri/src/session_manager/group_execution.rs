@@ -2951,7 +2951,6 @@ impl SessionManager {
       return;
     }
 
-    let group_automation_allowed = crate::extensions::is_group_automation_available(&app).await;
 
     enum NextHopOutcome {
       Spawn {
@@ -2981,7 +2980,7 @@ impl SessionManager {
         .iter()
         .find(|m| m.id == user_msg_id)
         .is_some_and(|m| m.content.trim_start().starts_with("[进度催办]"));
-      let Some((msg_media, msg_sender_name, linked_card_id, msg_task_kind)) = locked.store.group_chats[g_idx]
+      let Some((msg_media, msg_sender_name, linked_card_id, msg_task_kind, round_limit)) = locked.store.group_chats[g_idx]
         .messages
         .iter()
         .find(|message| message.id == msg_id)
@@ -2991,6 +2990,7 @@ impl SessionManager {
             message.sender_name.clone(),
             message.task.as_ref().and_then(|t| t.task_card_id.clone()),
             message.task.as_ref().map(|t| t.kind),
+            message.task.as_ref().and_then(|t| t.relay_hop_limit),
           )
         })
       else {
@@ -2998,12 +2998,11 @@ impl SessionManager {
       };
 
       let extracted_deliverables =
-        if !group_automation_allowed
-          || (reply_text.trim().is_empty() && msg_media.is_empty())
+        if reply_text.trim().is_empty() && msg_media.is_empty()
         {
           Vec::new()
         } else {
-          crate::extensions::extract_deliverables_from_reply(
+          group_tasks::extract_deliverables(
             &reply_text,
             &msg_media,
             Some(&actual_key),
@@ -3012,17 +3011,13 @@ impl SessionManager {
           )
         };
       let prev_cards = locked.store.group_chats[g_idx].task_cards.clone();
-      let target_card_idx = if group_automation_allowed {
-        locked.store.group_chats[g_idx]
+      let target_card_idx = locked.store.group_chats[g_idx]
           .task_cards
           .iter()
           .position(|c| {
             linked_card_id.as_deref().is_some_and(|cid| c.id == cid)
               || c.root_user_msg_id.as_deref() == Some(user_msg_id.as_str())
-          })
-      } else {
-        None
-      };
+          });
       if let Some(c_idx) = target_card_idx {
         let card = &mut locked.store.group_chats[g_idx].task_cards[c_idx];
         for item in &extracted_deliverables {
@@ -3054,18 +3049,8 @@ impl SessionManager {
           .find(|t| t.id == *tpl_id)
           .cloned()
       });
-      let effective_max_hops = active_tpl
-        .as_ref()
-        .map(|tpl| {
-          max_hops
-            .max((tpl.steps.len().saturating_sub(1)) as u8)
-            .min(MAX_GROUP_RELAY_HOPS)
-        })
-        .unwrap_or(max_hops);
-
-      let is_a2a_mode = locked.store.group_chats[g_idx].workflow_mode == GroupWorkflowMode::A2aRelay
-        || msg_task_kind == Some(GroupTaskKind::A2aRelay)
-        || card_template_info.is_some();
+      let effective_max_hops = round_limit.unwrap_or(max_hops).clamp(1, MAX_GROUP_RELAY_HOPS);
+      let is_a2a_mode = msg_task_kind == Some(GroupTaskKind::A2aRelay) || card_template_info.is_some();
 
       let mut next_targets: Vec<AccountKey> = Vec::new();
       let mut next_template_step: Option<(u8, String, String)> = None;
@@ -3074,7 +3059,7 @@ impl SessionManager {
       let mut pingpong_intercepted_msg: Option<Option<String>> = None;
 
       if is_a2a_mode && hop_depth < effective_max_hops {
-        let mut visited: Vec<AccountKey> = locked.store.group_chats[g_idx]
+        let visited: Vec<AccountKey> = locked.store.group_chats[g_idx]
           .messages
           .iter()
           .filter(|message| {
@@ -3084,9 +3069,8 @@ impl SessionManager {
           })
           .filter_map(|message| message.sender.clone())
           .collect();
-        visited.push(actual_key.clone());
 
-        let explicit_targets = if reply_text.trim().is_empty() {
+        let explicit_targets = if active_tpl.is_some() || reply_text.trim().is_empty() {
           Vec::new()
         } else {
           Self::select_a2a_relay_targets(
@@ -3094,7 +3078,7 @@ impl SessionManager {
             &actual_key,
             &eligible_members,
             &visited,
-            2,
+            1,
             allow_return,
             max_revisits,
           )
@@ -3345,6 +3329,7 @@ impl SessionManager {
           let target_step_instr = target_step.as_ref().map(|s| s.2.clone());
           let reply_msg_id = Uuid::new_v4().hyphenated().to_string();
           let mut next_task = GroupReplyTask::new(&user_msg_id, &relay_prompt, GroupTaskKind::A2aRelay);
+          next_task.relay_hop_limit = Some(effective_max_hops);
           next_task.instruction = target_step_instr;
           next_task.task_card_id = linked_card_id.clone();
           locked.store.group_chats[g_idx].messages.push(GroupChatMessage {

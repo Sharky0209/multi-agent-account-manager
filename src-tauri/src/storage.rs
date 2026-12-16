@@ -16,6 +16,10 @@ fn default_true() -> bool {
   true
 }
 
+fn read_hop_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
+  u64::deserialize(d).map(|h| h.clamp(1, MAX_GROUP_RELAY_HOPS as u64) as u8)
+}
+
 fn default_relay_hops() -> u8 {
   2
 }
@@ -24,7 +28,7 @@ fn default_relay_max_revisits() -> u8 {
   3
 }
 
-pub const MAX_GROUP_RELAY_HOPS: u8 = 15;
+pub const MAX_GROUP_RELAY_HOPS: u8 = 5;
 pub const BUILTIN_BRAIN_AGENT_ID: &str = "00000000-0000-4000-8000-000000000b01";
 pub const MOBILE_BRAIN_AGENT_ID: &str = "00000000-0000-4000-8000-000000000b02";
 
@@ -1429,6 +1433,8 @@ pub struct GroupReplyTask {
   #[serde(default)]
   pub await_dispatch: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub relay_hop_limit: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub commander_round_limit: Option<u8>,
   #[serde(default)]
   pub has_dispatch: bool,
@@ -1452,6 +1458,7 @@ impl GroupReplyTask {
       submitted_prompt: None,
       submission_unconfirmed: false,
       await_dispatch: false,
+      relay_hop_limit: None,
       commander_round_limit: None,
       has_dispatch: false,
       worker_label: None,
@@ -1518,7 +1525,7 @@ pub struct GroupChatRecord {
   pub member_roles: Vec<GroupMemberRole>,
   #[serde(default)]
   pub workflow_mode: GroupWorkflowMode,
-  #[serde(default = "default_relay_hops")]
+  #[serde(default = "default_relay_hops", deserialize_with = "read_hop_limit")]
   pub max_relay_hops: u8,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub commander: Option<AccountKey>,
@@ -3966,7 +3973,7 @@ mod tests {
     let g = &store.group_chats[0];
     assert_eq!(g.members.len(), 3);
     assert_eq!(g.workflow_mode, GroupWorkflowMode::Review);
-    assert_eq!(g.max_relay_hops, 15);
+    assert_eq!(g.max_relay_hops, 5);
     assert_eq!(g.thread_bindings.len(), 1);
     assert_eq!(g.thread_bindings[0].thread_url, "https://muse.ai/c/thread-123");
     assert_eq!(g.messages[0].stage_label.as_deref(), Some("交叉评审"));

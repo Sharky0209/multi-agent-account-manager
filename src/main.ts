@@ -18,6 +18,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 import "./styles.css";
+import "./ocean.css";
 import {
   attachLiquidLens,
   animateModalMorphClose,
@@ -3278,6 +3279,7 @@ function canShowDesktopDrawer(): boolean {
 
 async function setDesktopDrawerOpen(open: boolean): Promise<void> {
   desktopDrawerOpen = open;
+  if (snapshot && isMobilePlatform(snapshot.platform)) { rerenderPreservingScroll(); return; }
   try {
     await invoke<void>("set_desktop_drawer_open", { open });
   } catch {
@@ -3324,6 +3326,7 @@ const groupTargets: Record<string, AccountKey[]> = {};
 const groupAutoChannels: Record<string, string[]> = {};
 const groupSelectedTemplateIds: Record<string, string> = {};
 let groupTaskFilter: "all" | GroupTaskCardStatus = "all";
+let drawerTaskGroupId = "";
 let drawerTaskFormOpen = false;
 let drawerTaskTitleDraft = "";
 let drawerTaskOwnerDraft = "";
@@ -5220,6 +5223,14 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
   `;
 }
 
+function renderBoardOverlay(state: ManagerSnapshot, provider: ProviderInfo): string {
+  if (!desktopDrawerOpen || (!isMobilePlatform(state.platform) && canShowDesktopDrawer())) return "";
+  return `<div class="sharky-board-overlay" role="dialog" aria-label="任务进度" aria-modal="true">
+    <button class="sharky-board-dismiss" type="button" aria-label="关闭进度" data-board-dismiss></button>
+    ${renderDesktopDetailDrawer(state, provider, true)}
+  </div>`;
+}
+
 function renderDesktopDetailDrawer(
   state: ManagerSnapshot,
   _provider: ProviderInfo,
@@ -5227,7 +5238,7 @@ function renderDesktopDetailDrawer(
 ): string {
   const closeHeader = `
     <div class="wx-drawer-header">
-      <span>${tHtml("详情信息")}</span>
+      <span>${isGroupsView ? "任务进度" : tHtml("详情信息")}</span>
       <button id="desktop-drawer-close-btn" class="wx-drawer-close" title="${tHtml("收起详情")}" type="button">×</button>
     </div>
   `;
@@ -5248,15 +5259,20 @@ function renderDesktopDetailDrawer(
             : t("并行广播");
     const cards = group.taskCards ?? [];
     const activeCardCount = cards.filter((c) => c.status !== "done").length;
-    const filteredCards =
-      groupTaskFilter === "all" ? cards : cards.filter((c) => c.status === groupTaskFilter);
-    const memberOwnerOpts = group.members
+    if (drawerTaskGroupId !== group.id) {
+      drawerTaskGroupId = group.id;
+      drawerTaskTitleDraft = drawerTaskOwnerDraft = drawerTaskStepDraft = drawerTaskDeliverableDraft = "";
+      drawerTaskFormOpen = false;
+      groupTaskFilter = "all";
+    }
+    const memberOwnerOpts = (choice: string) => group.members
       .map((m) => {
         const meta = resolveMemberMeta(state, m);
         const val = `${m.providerId}::${m.uuid}`;
-        return `<option value="${escapeHtml(val)}" ${drawerTaskOwnerDraft === val ? "selected" : ""}>${escapeHtml(meta.alias)} (${escapeHtml(meta.providerShort)})</option>`;
+        return `<option value="${escapeHtml(val)}" ${choice === val ? "selected" : ""}>${escapeHtml(meta.alias)} (${escapeHtml(meta.providerShort)})</option>`;
       })
       .join("");
+    const filteredCards = groupTaskFilter === "all" ? cards : cards.filter((c) => c.status === groupTaskFilter);
     const taskCardsHtml = filteredCards
       .slice()
       .reverse()
@@ -5274,21 +5290,24 @@ function renderDesktopDetailDrawer(
             <div class="wx-task-card-head">
               <span class="wx-task-card-title" title="${escapeHtml(card.title)}">${escapeHtml(card.title)}</span>
               <select class="wx-task-status-select" data-task-card-status-id="${escapeHtml(card.id)}" aria-label="${tHtml("任务卡状态")}">
-                <option value="todo" ${card.status === "todo" ? "selected" : ""}>${tHtml("待开始")}</option>
+                <option value="todo" ${card.status === "todo" ? "selected" : ""}>${tHtml("待办")}</option>
                 <option value="in_progress" ${card.status === "in_progress" ? "selected" : ""}>${tHtml("进行中")}</option>
                 <option value="blocked" ${card.status === "blocked" ? "selected" : ""}>${tHtml("卡住")}</option>
                 <option value="done" ${card.status === "done" ? "selected" : ""}>${tHtml("已完成")}</option>
               </select>
             </div>
             <div class="wx-task-card-meta">
-              <span>${escapeHtml(card.currentOwnerName || t("未指派"))}</span>
+              <select class="wx-task-owner-select" aria-label="分派成员" data-task-owner="${escapeHtml(card.id)}" data-current-status="${card.status}">
+                <option value="" disabled ${!card.currentOwner ? "selected" : ""}>分派成员</option>
+                ${memberOwnerOpts(card.currentOwner ? `${card.currentOwner.providerId}::${card.currentOwner.uuid}` : "")}
+              </select>
               ${card.stepLabel ? `<span>· ${escapeHtml(card.stepLabel)}</span>` : ""}
               ${card.hopCount > 0 ? `<span>· ${tHtml("{0}跳", card.hopCount)}</span>` : ""}
             </div>
             ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
-              ${card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tHtml("存为模板")}</button>` : ""}
+              ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tHtml("存为模板")}</button>` : ""}
               <button class="mini-btn danger-text" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tHtml("删除")}</button>
             </div>
           </div>
@@ -5305,10 +5324,10 @@ function renderDesktopDetailDrawer(
               <span class="wx-brand-tag group">${escapeHtml(modeLabel)}</span>
             </div>
             <div class="wx-drawer-kv"><span>${tHtml("成员数量")}</span><strong>${tHtml("{0} 个", group.members.length)}</strong></div>
-            ${hasProExtensions() ? `<div class="wx-drawer-kv"><span>${tHtml("进行中任务")}</span><strong>${tHtml("{0} / {1}", activeCardCount, cards.length)}</strong></div>` : ""}
+            <div class="wx-drawer-kv"><span>${tHtml("进行中任务")}</span><strong>${tHtml("{0} / {1}", activeCardCount, cards.length)}</strong></div>
             <div class="wx-drawer-kv"><span>${tHtml("共享技能")}</span><strong>${tHtml("{0} 启用", group.sharedSkills.filter((s) => s.enabled).length)}</strong></div>
           </div>
-          ${hasProExtensions() ? `
+
           <div class="wx-drawer-section-head">
             <span class="wx-drawer-section-title" style="margin:0;">${tHtml("任务卡 ({0})", cards.length)}</span>
             <button id="drawer-task-new-toggle-btn" class="mini-btn primary-text" type="button">${drawerTaskFormOpen ? tHtml("收起") : tHtml("+ 新建")}</button>
@@ -5319,7 +5338,7 @@ function renderDesktopDetailDrawer(
                   <input id="drawer-task-title-input" class="modal-input" maxlength="80" placeholder="${tHtml("任务标题（必填）")}" value="${escapeHtml(drawerTaskTitleDraft)}" />
                   <select id="drawer-task-owner-select" class="modal-input modal-select">
                     <option value="">${tHtml("指派负责人（可选）")}</option>
-                    ${memberOwnerOpts}
+                    ${memberOwnerOpts(drawerTaskOwnerDraft)}
                   </select>
                   <input id="drawer-task-step-input" class="modal-input" maxlength="60" placeholder="${tHtml("当前阶段（可选，如：初稿）")}" value="${escapeHtml(drawerTaskStepDraft)}" />
                   <input id="drawer-task-deliv-input" class="modal-input" maxlength="260" placeholder="${tHtml("交付物路径/链接（可选）")}" value="${escapeHtml(drawerTaskDeliverableDraft)}" />
@@ -5327,14 +5346,20 @@ function renderDesktopDetailDrawer(
                 </div>`
               : ""
           }
+          <div class="sharky-board-actions">
+            <button class="mini-btn" data-board-tab="templates" type="button">接力模板</button>
+            <button class="mini-btn" data-board-tab="automation" type="button">提醒与日报</button>
+          </div>
+          <progress class="sharky-board-progress" aria-label="完成进度" value="${cards.length-activeCardCount}" max="${cards.length || 1}"></progress>
           <div class="wx-task-filter-row">
             <button class="mini-btn ${groupTaskFilter === "all" ? "primary-text" : ""}" data-task-filter="all" type="button">${tHtml("全部")}</button>
+            <button class="mini-btn ${groupTaskFilter === "todo" ? "primary-text" : ""}" data-task-filter="todo" type="button">待办</button>
             <button class="mini-btn ${groupTaskFilter === "in_progress" ? "primary-text" : ""}" data-task-filter="in_progress" type="button">${tHtml("进行中")}</button>
             <button class="mini-btn ${groupTaskFilter === "blocked" ? "primary-text" : ""}" data-task-filter="blocked" type="button">${tHtml("卡住")}</button>
             <button class="mini-btn ${groupTaskFilter === "done" ? "primary-text" : ""}" data-task-filter="done" type="button">${tHtml("已完成")}</button>
           </div>
           <div class="wx-task-cards-list">${taskCardsHtml || `<div class="modal-hint" style="margin:4px 0;">${tHtml("暂无任务卡（A2A 接力发送时自动建卡）")}</div>`}</div>
-          ` : ""}
+
           <div class="wx-drawer-section-title">${tHtml("群成员 ({0})", group.members.length)}</div>
           <div class="wx-drawer-member-grid">
             ${group.members
@@ -5655,6 +5680,7 @@ function renderDesktopStageArea(
           ${cornerActionsHtml}
         </div>
         ${drawerOpen && hasTarget && state.conflicts.length === 0 ? renderDesktopDetailDrawer(state, provider, isGroupsView) : ""}
+        ${isGroupsView && hasTarget ? renderBoardOverlay(state, provider) : ""}
       </div>
     </main>
   `;
@@ -7225,10 +7251,10 @@ async function callCommand(
       ((cmd === "create_group_chat" || cmd === "update_group_chat") && modal.kind === "group") ||
       ((cmd === "update_group_knowledge" ||
         cmd === "reset_group_thread_binding" ||
-        cmd === "plugin:pro|save_group_relay_template" ||
-        cmd === "plugin:pro|delete_group_relay_template" ||
-        cmd === "plugin:pro|update_group_automation" ||
-        cmd === "plugin:pro|trigger_group_daily_report") &&
+        cmd === "save_group_relay_template" ||
+        cmd === "delete_group_relay_template" ||
+        cmd === "update_group_automation" ||
+        cmd === "trigger_group_daily_report") &&
         modal.kind === "group-knowledge") ||
       ((cmd === "upsert_external_agent" || cmd === "delete_external_agent") &&
         (modal.kind === "external-agents" || modal.kind === "brain")) ||
@@ -9178,9 +9204,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="skill-editor-title">${kModal.editingTemplateId ? t("编辑接力模板") : t("新建接力模板")}</div>
           <input id="modal-tpl-name-input" class="modal-input" maxlength="48" placeholder="${tHtml("模板名称（如：内容生产 5 步流水线）")}" value="${escapeHtml(kModal.tplNameDraft)}" ${saving ? "disabled" : ""} />
           <input id="modal-tpl-desc-input" class="modal-input" maxlength="160" placeholder="${tHtml("适用说明（选填）")}" value="${escapeHtml(kModal.tplDescDraft)}" ${saving ? "disabled" : ""} />
+          <p class="modal-desc">按下列顺序执行，首位成员起步，每次交接计 1 跳。本群上限 ${latestGroup.maxRelayHops ?? 2} 跳。</p>
           <div class="tpl-steps-list">${stepsHtml}</div>
           <div class="skill-editor-actions">
-            <button id="modal-tpl-add-step-btn" class="mini-btn" type="button" ${saving || latestGroup.members.length === 0 ? "disabled" : ""}>${tHtml("+ 添加步骤")}</button>
+            <button id="modal-tpl-add-step-btn" class="mini-btn" type="button" ${saving || kModal.tplStepsDraft.length >= 6 || latestGroup.members.length === 0 ? "disabled" : ""}>${tHtml("+ 添加步骤")}</button>
             ${kModal.editingTemplateId ? `<button id="modal-tpl-cancel-edit-btn" class="mini-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消编辑")}</button>` : ""}
             <button id="modal-tpl-save-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${kModal.editingTemplateId ? t("更新模板") : t("保存模板")}</button>
           </div>
@@ -9189,7 +9216,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     } else if (kModal.tab === "automation") {
       const ad = kModal.autoDraft;
       tabBody = `
-        <div class="modal-desc">${tHtml("后台每分钟检测群任务卡停滞状态并按配置提醒；触发每日汇报时将把进度汇总写入群聊。")}</div>
+        <div class="modal-desc">${tHtml("应用运行时按设备本地时间检查。提醒和汇报写入本群，系统通知遵循通知设置。免打扰结束后补发当日汇报。")}</div>
         <div class="appearance-section">
           <label class="modal-check-row">
             <input id="modal-auto-stall-enabled" class="setting-checkbox" type="checkbox" ${ad.stallRemindEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -9197,11 +9224,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </label>
           <div class="cu-grid-row">
             <div class="cu-field">
-              <label class="modal-desc" for="modal-auto-remind-mins">${tHtml("超过未动提醒成员（分钟）")}</label>
+              <label class="modal-desc" for="modal-auto-remind-mins">${tHtml("无进展时在群内提醒（分钟）")}</label>
               <input id="modal-auto-remind-mins" class="modal-input" type="number" min="1" max="1440" value="${ad.stallRemindMins}" ${saving ? "disabled" : ""} />
             </div>
             <div class="cu-field">
-              <label class="modal-desc" for="modal-auto-escalate-mins">${tHtml("提醒后再无动静通知主人（分钟）")}</label>
+              <label class="modal-desc" for="modal-auto-escalate-mins">${tHtml("提醒后仍无进展时升级（分钟）")}</label>
               <input id="modal-auto-escalate-mins" class="modal-input" type="number" min="1" max="1440" value="${ad.stallEscalateMins}" ${saving ? "disabled" : ""} />
             </div>
           </div>
@@ -9234,10 +9261,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <button id="modal-trigger-daily-report-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("立即生成今日汇报")}</button>
             </div>
           </div>
-          <label class="modal-check-row">
-            <input id="modal-auto-report-brain" class="setting-checkbox" type="checkbox" ${ad.dailyReportUseBrain ? "checked" : ""} ${saving ? "disabled" : ""} />
-            <span>${tHtml("调用本机内置大脑润色汇报（未配置时自动直出结构化汇总）")}</span>
-          </label>
+
         </div>
       `;
     } else {
@@ -9278,10 +9302,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button class="knowledge-tab ${kModal.tab === "context" ? "active" : ""}" data-knowledge-tab="context" type="button" ${saving ? "disabled" : ""}>${tHtml("共享上下文")}</button>
             <button class="knowledge-tab ${kModal.tab === "skills" ? "active" : ""}" data-knowledge-tab="skills" type="button" ${saving ? "disabled" : ""}>${tHtml("共享技能 ({0})", enabledCount)}</button>
             <button class="knowledge-tab ${kModal.tab === "roles" ? "active" : ""}" data-knowledge-tab="roles" type="button" ${saving ? "disabled" : ""}>${tHtml("分工 &amp; 笔记")}</button>
-            ${hasProExtensions() ? `
+
               <button class="knowledge-tab ${kModal.tab === "templates" ? "active" : ""}" data-knowledge-tab="templates" type="button" ${saving ? "disabled" : ""}>${tHtml("接力模板 ({0})", (latestGroup.relayTemplates ?? []).length)}</button>
               <button class="knowledge-tab ${kModal.tab === "automation" ? "active" : ""}" data-knowledge-tab="automation" type="button" ${saving ? "disabled" : ""}>${tHtml("自动化")}</button>
-            ` : ""}
+
             <button class="knowledge-tab ${kModal.tab === "adapters" ? "active" : ""}" data-knowledge-tab="adapters" type="button" ${saving ? "disabled" : ""}>${tHtml("站点规则{0}", kModal.adaptersSnap?.hasOverrides ? " *" : "")}</button>
           </div>
           ${tabBody}
@@ -13549,13 +13573,11 @@ async function openGroupKnowledgeModal(
   group: GroupChatRecord,
   tab: "context" | "skills" | "roles" | "templates" | "automation" | "adapters" = "context"
 ): Promise<void> {
-  const safeTab =
-    !hasProExtensions() && (tab === "templates" || tab === "automation") ? "context" : tab;
   const firstMember = group.members[0];
   await setModal({
     kind: "group-knowledge",
     group,
-    tab: safeTab,
+    tab,
     contextDraft: group.sharedContext ?? "",
     skillsDraft: (group.sharedSkills ?? []).map((s) => ({ ...s })),
     rolesDraft: (group.memberRoles ?? []).map((r) => ({
@@ -14219,20 +14241,20 @@ function renderGroupStopButtonHtml(group: GroupChatRecord, inline = false): stri
   return `<button ${inline ? 'data-stop-group-relay="1"' : 'id="group-stop-relay-btn"'} class="wx-toolbar-chip danger" type="button" title="${tHtml("立即中止当前群聊所有进行中与排队接力")}" ${stopping ? "disabled" : ""}>${stopping ? tHtml("停止中...") : tHtml("停止")}</button>`;
 }
 
-function renderGroupTaskSummaryBarHtml(state: ManagerSnapshot, group: GroupChatRecord): string {
-  if (!hasProExtensions()) return "";
+function renderGroupTaskSummaryBarHtml(_state: ManagerSnapshot, group: GroupChatRecord): string {
   const cards = group.taskCards ?? [];
   if (cards.length === 0) return "";
   let runningCount = 0;
   let doneCount = 0;
   let isolatedCount = 0;
+  let todoCount = 0;
   for (const c of cards) {
     if (c.status === "done") doneCount += 1;
     else if (c.status === "blocked") isolatedCount += 1;
+    else if (c.status === "todo") todoCount += 1;
     else runningCount += 1;
   }
   const expanded = Boolean(groupTaskSummaryExpanded[group.id]);
-  const isMobile = isMobilePlatform(state.platform);
   const recentCards = expanded
     ? [...cards].sort((a, b) => b.updatedAtMs - a.updatedAtMs).slice(0, 8)
     : [];
@@ -14263,11 +14285,12 @@ function renderGroupTaskSummaryBarHtml(state: ManagerSnapshot, group: GroupChatR
         <button id="group-task-summary-toggle" class="group-task-summary-toggle" type="button" title="${tHtml("展开或收起群任务汇总")}">
           <span class="group-task-summary-caret">${expanded ? "▼" : "▶"}</span>
           <span class="group-task-summary-label">${tHtml("群任务")}</span>
+          ${todoCount > 0 ? `<span class="group-summary-pill">待办 ${todoCount}</span>` : ""}
           ${runningCount > 0 ? `<span class="group-summary-pill running">${tHtml("进行中")} ${runningCount}</span>` : ""}
           ${doneCount > 0 ? `<span class="group-summary-pill done">${tHtml("已完成")} ${doneCount}</span>` : ""}
-          ${isolatedCount > 0 ? `<span class="group-summary-pill isolated">${tHtml("已隔离")} ${isolatedCount}</span>` : ""}
+          ${isolatedCount > 0 ? `<span class="group-summary-pill isolated">${tHtml("卡住")} ${isolatedCount}</span>` : ""}
         </button>
-        ${!isMobile ? `<button id="group-summary-open-drawer-btn" class="group-task-summary-manage" type="button">${tHtml("管理")}</button>` : ""}
+        <button id="group-summary-open-drawer-btn" class="group-task-summary-manage" type="button">${tHtml("管理")}</button>
       </div>
       ${listHtml}
     </div>
@@ -14480,9 +14503,9 @@ function renderGroupMessagesHtml(
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
                           ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
-                          : "";
+                          : msg.task?.kind === "a2a_relay" ? `<span class="group-status-pill done">已完成</span>` : "";
             const stagePill = msg.stageLabel
-              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}</span>`
+              ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}${msg.task?.relayHopLimit && (msg.hopDepth || 0) > 0 ? ` · ${msg.hopDepth}/${msg.task.relayHopLimit}` : ""}</span>`
               : "";
 
             const mediaItems = msg.media ?? [];
@@ -14516,7 +14539,7 @@ function renderGroupMessagesHtml(
                 !meta?.isExternal &&
                 !isRunning(msg) && msg.status !== "waiting_approval" &&
                 (isDot ? msg.task?.dotReceipt && unconfirmed
-                  : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
+                  : senderKey.providerId === "muse" ? Boolean(msg.task?.museReceipt) : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
             );
             const isSyncing = syncingMsgIds.has(msg.id);
             const syncBtnHtml = canSyncReply
@@ -14646,7 +14669,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   }
 
   const workflowMode: GroupWorkflowMode = activeGroup.workflowMode ?? "parallel";
-  const maxRelayHops = activeGroup.maxRelayHops ?? 2;
+  const maxRelayHops = Math.min(workflowMode === "commander" ? 3 : 5, Math.max(1, activeGroup.maxRelayHops ?? 2));
+  const hopButtons = (workflowMode === "commander" ? [1, 2, 3] : [1, 2, 3, 4, 5]).map((h) =>
+    `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}">${h}${workflowMode === "commander" ? "轮" : "跳"}</button>`
+  ).join("");
   const allowRelayReturn = activeGroup.allowRelayReturn !== false;
   const relayTemplates = activeGroup.relayTemplates ?? [];
   const selectedTplId = groupSelectedTemplateIds[activeGroup.id] ?? "";
@@ -14656,7 +14682,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const activeTplId = groupSelectedTemplateIds[activeGroup.id] ?? "";
   const activeTaskCardsCount = (activeGroup.taskCards ?? []).filter((c) => c.status !== "done").length;
   const relayTemplateSelectHtml =
-    hasProExtensions() && relayTemplates.length > 0
+    relayTemplates.length > 0
       ? `<select id="group-relay-template-select" class="group-relay-tpl-select" title="${tHtml("选择接力模板（发送后自动按序交接）")}">
           <option value="" ${!activeTplId ? "selected" : ""}>${tHtml("不用模板")}</option>
           ${relayTemplates
@@ -14894,6 +14920,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
         <div class="wx-mob-group-right">
+          <button id="group-open-tasks-drawer-btn" class="wx-hdr-btn sharky-task-open" type="button">任务卡${activeTaskCardsCount ? ` · ${activeTaskCardsCount}` : ""}</button>
           <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
           <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
         </div>
@@ -14995,10 +15022,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${
                 workflowMode === "a2a_relay" || workflowMode === "commander"
                   ? `<div class="workflow-hops-group compact">
-                      <button class="workflow-hop-btn ${maxRelayHops === 2 ? "active" : ""}" data-relay-hops="2" type="button">${workflowMode === "commander" ? tHtml("2轮") : tHtml("2跳")}</button>
-                      <button class="workflow-hop-btn ${maxRelayHops === 5 ? "active" : ""}" data-relay-hops="5" type="button">${workflowMode === "commander" ? tHtml("5轮") : tHtml("5跳")}</button>
-                      <button class="workflow-hop-btn ${maxRelayHops === 8 ? "active" : ""}" data-relay-hops="8" type="button">${workflowMode === "commander" ? tHtml("8轮") : tHtml("8跳")}</button>
-                      <input id="group-max-hops-input" class="group-hops-input" type="number" min="1" max="15" value="${maxRelayHops}" title="${tHtml("自定义上限 (1~15)")}" aria-label="${tHtml("接力上限")}" />
+                      ${hopButtons}
                     </div>`
                   : ""
               }
@@ -15020,7 +15044,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                       <button id="group-new-topic-clean-btn" class="btn" type="button">${tHtml("全清空")}</button>
                       <button id="group-new-topic-cancel-btn" class="btn" type="button">${tHtml("取消")}</button>
                     </div>`
-                  : `${hasProExtensions() ? `<button id="group-open-tasks-drawer-btn" class="wx-toolbar-chip ${desktopDrawerOpen ? "active" : ""}" type="button" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount > 0 ? ` (${activeTaskCardsCount})` : ""}</button>` : ""}
+                  : `<button id="group-open-tasks-drawer-btn" class="wx-toolbar-chip ${desktopDrawerOpen ? "active" : ""}" type="button" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount > 0 ? ` (${activeTaskCardsCount})` : ""}</button>
                      <button id="group-new-topic-btn" class="wx-toolbar-chip" type="button" title="${tHtml("清空记录并让网页成员新开对话")}">${tHtml("新话题")}</button>
                      ${canPinRound ? `<button id="group-pin-round-btn" class="wx-toolbar-chip" type="button" title="${tHtml("沉淀最近一轮结论至共享上下文")}">${ICON_PIN}<span>${tHtml("沉淀结论")}</span></button>` : ""}`
               }
@@ -15055,10 +15079,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
             <div class="workflow-hops-group">
               <span class="workflow-label">${workflowMode === "commander" ? tHtml("轮次上限") : tHtml("接力上限")}</span>
-              <button class="workflow-hop-btn ${maxRelayHops === 2 ? "active" : ""}" data-relay-hops="2" type="button">${workflowMode === "commander" ? tHtml("2轮") : tHtml("2跳")}</button>
-              <button class="workflow-hop-btn ${maxRelayHops === 5 ? "active" : ""}" data-relay-hops="5" type="button">${workflowMode === "commander" ? tHtml("5轮") : tHtml("5跳")}</button>
-              <button class="workflow-hop-btn ${maxRelayHops === 8 ? "active" : ""}" data-relay-hops="8" type="button">${workflowMode === "commander" ? tHtml("8轮") : tHtml("8跳")}</button>
-              <input id="group-max-hops-input" class="group-hops-input" type="number" min="1" max="15" value="${maxRelayHops}" aria-label="${tHtml("接力上限")}" />
+              ${hopButtons}
             </div>
           ` : ""}
           ${
@@ -15302,6 +15323,7 @@ function render(): void {
             <div class="lg-blob lg-blob-3"></div>
           </div>
           ${renderGroupRightStage(snapshot)}
+          ${renderBoardOverlay(snapshot, provider)}
           ${renderDesktopNoticeToast(snapshot)}
           ${renderDownloadToast()}
           ${renderModal(snapshot, provider)}
@@ -15580,7 +15602,7 @@ function bindGroupLiveStatusEvents(): void {
       const cid = btn.dataset.summaryCardToggleId;
       const nextStatus = btn.dataset.summaryCardNextStatus as GroupTaskCardStatus | undefined;
       if (!cid || !nextStatus) return;
-      await callCommand("plugin:pro|update_group_task_card_status", {
+      await callCommand("update_group_task_card_status", {
         groupId: gid,
         cardId: cid,
         status: nextStatus,
@@ -17049,13 +17071,28 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     void setDesktopDrawerOpen(!desktopDrawerOpen);
   });
 
-  document.querySelector("#desktop-drawer-close-btn")?.addEventListener("click", () => {
-    void setDesktopDrawerOpen(false);
+  document.querySelectorAll("#desktop-drawer-close-btn, [data-board-dismiss]").forEach((el) => {
+    el.addEventListener("click", () => void setDesktopDrawerOpen(false));
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-board-tab]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const group = state.groupChats.find((g) => g.id === state.activeGroupId);
+      if (group) await openGroupKnowledgeModal(group, btn.dataset.boardTab === "templates" ? "templates" : "automation");
+    });
+  });
+  document.querySelectorAll<HTMLSelectElement>("[data-task-owner]").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const group = state.groupChats.find((g) => g.id === state.activeGroupId);
+      const owner = group?.members.find((m) => `${m.providerId}::${m.uuid}` === el.value);
+      if (group && owner) await callCommand("update_group_task_card_status", {
+        groupId: group.id, cardId: el.dataset.taskOwner, owner, status: el.dataset.currentStatus,
+      });
+    });
   });
 
   const syncDrawerIfNeeded = () => {
-    if (!desktopDrawerOpen) return;
-    const hasDrawerEl = Boolean(document.querySelector(".wx-detail-drawer"));
+    if (isMobilePlatform(state.platform) || !desktopDrawerOpen) return;
+    const hasDrawerEl = Boolean(document.querySelector(".wx-stage-split > .wx-detail-drawer"));
     if (canShowDesktopDrawer() !== hasDrawerEl) {
       rerenderPreservingScroll();
     }
@@ -17232,7 +17269,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         uuid: drawerTaskOwnerDraft.slice(sep + 2),
       };
     }
-    const ok = await callCommand("plugin:pro|upsert_group_task_card", {
+    const ok = await callCommand("upsert_group_task_card", {
       groupId: gid,
       cardId: null,
       title: drawerTaskTitleDraft.trim(),
@@ -17264,7 +17301,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const cid = sel.dataset.taskCardStatusId;
       if (!gid || !cid) return;
-      await callCommand("plugin:pro|update_group_task_card_status", {
+      await callCommand("update_group_task_card_status", {
         groupId: gid,
         cardId: cid,
         status: sel.value as GroupTaskCardStatus,
@@ -17287,7 +17324,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const cid = btn.dataset.saveTaskTemplateId;
       if (!gid || !cid) return;
-      const ok = await callCommand("plugin:pro|save_task_as_relay_template", {
+      const ok = await callCommand("save_task_as_relay_template", {
         groupId: gid,
         cardId: cid,
         templateName: null,
@@ -17304,7 +17341,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const cid = btn.dataset.deleteTaskCardId;
       if (!gid || !cid) return;
-      await callCommand("plugin:pro|delete_group_task_card", { groupId: gid, cardId: cid });
+      await callCommand("delete_group_task_card", { groupId: gid, cardId: cid });
     });
   });
 
@@ -17456,6 +17493,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelector("#mobile-group-back-btn")?.addEventListener("click", () => {
+    desktopDrawerOpen = false;
     mobileGroupToolsOpen = false;
     mobileGroupListOpen = true;
     render();
@@ -18043,20 +18081,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         maxRelayHops: hops,
         commander: activeGroup.commander ?? null,
       });
-    });
-  });
-
-  document.querySelector<HTMLInputElement>("#group-max-hops-input")?.addEventListener("change", async (ev) => {
-    if (modal.kind !== "none" || !state.activeGroupId) return;
-    const activeGroup = state.groupChats.find((g) => g.id === state.activeGroupId);
-    if (!activeGroup) return;
-    const raw = Number((ev.currentTarget as HTMLInputElement).value);
-    const hops = Math.max(1, Math.min(15, Number.isFinite(raw) ? Math.round(raw) : (activeGroup.maxRelayHops ?? 2)));
-    await callCommand("update_group_workflow", {
-      groupId: activeGroup.id,
-      workflowMode: activeGroup.workflowMode ?? "a2a_relay",
-      maxRelayHops: hops,
-      commander: activeGroup.commander ?? null,
     });
   });
 
@@ -23487,6 +23511,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const cur = modal;
     if (cur.kind !== "group-knowledge" || cur.saving) return;
     const g = state.groupChats.find((x) => x.id === cur.group.id) ?? cur.group;
+    if (cur.tplStepsDraft.length >= 6) return;
     const defMember = g.members[cur.tplStepsDraft.length % Math.max(1, g.members.length)];
     if (!defMember) return;
     cur.tplStepsDraft.push({ member: { ...defMember }, stagePrompt: "", expectedDeliverable: "" });
@@ -23514,7 +23539,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cur.error = undefined;
     render();
     try {
-      const ok = await callCommand("plugin:pro|save_group_relay_template", {
+      const ok = await callCommand("save_group_relay_template", {
         groupId: cur.group.id,
         template: {
           id: cur.editingTemplateId ?? "",
@@ -23561,7 +23586,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.saving = true;
       render();
       try {
-        await callCommand("plugin:pro|delete_group_relay_template", { groupId: cur.group.id, templateId: tid });
+        await callCommand("delete_group_relay_template", { groupId: cur.group.id, templateId: tid });
       } finally {
         cur.saving = false;
         if (modal === cur) render();
@@ -23593,16 +23618,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#modal-auto-report-time")?.addEventListener("input", (ev) => {
     if (modal.kind === "group-knowledge") modal.autoDraft.dailyReportTime = (ev.currentTarget as HTMLInputElement).value;
   });
-  document.querySelector<HTMLInputElement>("#modal-auto-report-brain")?.addEventListener("change", (ev) => {
-    if (modal.kind === "group-knowledge") modal.autoDraft.dailyReportUseBrain = (ev.currentTarget as HTMLInputElement).checked;
-  });
   document.querySelector("#modal-trigger-daily-report-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "group-knowledge" || cur.saving) return;
     cur.saving = true;
     render();
     try {
-      const ok = await callCommand("plugin:pro|trigger_group_daily_report", { groupId: cur.group.id });
+      const ok = await callCommand("trigger_group_daily_report", { groupId: cur.group.id });
       if (ok && snapshot) {
         snapshot = { ...snapshot, notice: t("已生成今日汇报并写入群聊") };
       }
@@ -25007,8 +25029,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       render();
       let saved = false;
       try {
-        if (hasProExtensions() && hasTemplateDraft) {
-          const tplOk = await callCommand("plugin:pro|save_group_relay_template", {
+        if (hasTemplateDraft) {
+          const tplOk = await callCommand("save_group_relay_template", {
             groupId: currentModal.group.id,
             template: {
               id: currentModal.editingTemplateId ?? "",
@@ -25047,7 +25069,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         if (!knowledgeOk) {
           return;
         }
-        if (hasProExtensions()) {
+        {
           const latestGroup =
             state.groupChats.find((x) => x.id === currentModal.group.id) ?? currentModal.group;
           const origAuto = latestGroup.automation;
@@ -25064,15 +25086,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             nextAuto.dailyReportUseBrain !== Boolean(origAuto?.dailyReportUseBrain) ||
             nextAuto.dailyReportPushIm !== Boolean(origAuto?.dailyReportPushIm);
           if (currentModal.tab === "automation" || autoChanged) {
-            saved = await callCommand("plugin:pro|update_group_automation", {
+            saved = await callCommand("update_group_automation", {
               groupId: currentModal.group.id,
               automation: currentModal.autoDraft,
             });
           } else {
             saved = true;
           }
-        } else {
-          saved = true;
         }
       } finally {
         currentModal.saving = false;

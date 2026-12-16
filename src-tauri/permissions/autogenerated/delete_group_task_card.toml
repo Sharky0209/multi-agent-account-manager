@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-group-task-card"
+description = "Enables the delete_group_task_card command without any pre-configured scope."
+commands.allow = ["delete_group_task_card"]
+
+[[permission]]
+identifier = "deny-delete-group-task-card"
+description = "Denies the delete_group_task_card command without any pre-configured scope."
+commands.deny = ["delete_group_task_card"]

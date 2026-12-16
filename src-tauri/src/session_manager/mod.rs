@@ -72,6 +72,7 @@ mod direct_chat;
 pub(crate) use direct_chat::ResolvedBrainTarget;
 mod group_chat;
 mod group_execution;
+pub(crate) mod group_tasks;
 mod media_cache;
 mod notes_desktop_tools;
 mod webview_lifecycle;
@@ -2694,6 +2695,7 @@ impl SessionManager {
       let _ = crate::platform::mobile::subscribe_events(app, channel).await;
     }
 
+    self.start_board_timer(app.clone());
     self.resume_pending_dot_watchers(app).await;
     self.start_webview_auto_approve_watcher(app.clone());
     crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;

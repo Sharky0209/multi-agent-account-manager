@@ -57,18 +57,6 @@ pub fn spawn_inbound_remote_tool_call(
   }
 }
 
-pub async fn is_group_automation_available(app: &tauri::AppHandle) -> bool {
-  #[cfg(has_local_extensions)]
-  {
-    local::group_tasks::is_group_automation_allowed(app).await
-  }
-  #[cfg(not(has_local_extensions))]
-  {
-    let _ = app;
-    false
-  }
-}
-
 pub async fn start_pro_background_services(
   app: tauri::AppHandle,
   mgr: std::sync::Arc<crate::session_manager::SessionManager>,
@@ -80,36 +68,6 @@ pub async fn start_pro_background_services(
   #[cfg(not(has_local_extensions))]
   {
     let _ = (app, mgr);
-  }
-}
-
-pub fn clean_task_card_title(raw: &str) -> String {
-  #[cfg(has_local_extensions)]
-  {
-    local::group_tasks::clean_task_card_title(raw)
-  }
-  #[cfg(not(has_local_extensions))]
-  {
-    let _ = raw;
-    String::new()
-  }
-}
-
-pub fn extract_deliverables_from_reply(
-  content: &str,
-  media: &[crate::storage::GroupMediaAttachment],
-  owner: Option<&crate::storage::AccountKey>,
-  owner_name: &str,
-  now_ms: u64,
-) -> Vec<crate::storage::TaskDeliverable> {
-  #[cfg(has_local_extensions)]
-  {
-    local::group_tasks::extract_deliverables_from_reply(content, media, owner, owner_name, now_ms)
-  }
-  #[cfg(not(has_local_extensions))]
-  {
-    let _ = (content, media, owner, owner_name, now_ms);
-    Vec::new()
   }
 }
 

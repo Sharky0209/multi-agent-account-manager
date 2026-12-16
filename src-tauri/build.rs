@@ -156,6 +156,14 @@ const APP_COMMANDS: &[&str] = &[
   "delete_mcp_server",
   "test_mcp_server",
   "pick_local_attachment_files",
+  "upsert_group_task_card",
+  "update_group_task_card_status",
+  "delete_group_task_card",
+  "save_task_as_relay_template",
+  "save_group_relay_template",
+  "delete_group_relay_template",
+  "update_group_automation",
+  "trigger_group_daily_report",
   "stop_group_relay",
 ];
 

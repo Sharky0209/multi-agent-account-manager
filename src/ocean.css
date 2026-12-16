@@ -1,0 +1,27 @@
+/* Sharky • group progress drawer */
+.sharky-board-overlay {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  justify-content: flex-end;
+  z-index: 180;
+}
+.sharky-board-dismiss { position: absolute; inset: 0; border: 0; background: #02050990; }
+.sharky-board-overlay .wx-detail-drawer {
+  position: relative;
+  max-width: min(380px, 92vw);
+  width: 92vw;
+  flex-basis: 92vw;
+  padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom);
+  overflow: hidden;
+  background: #081423;
+}
+.sharky-board-overlay .wx-drawer-body { overflow-y: auto; overscroll-behavior: contain; }
+.sharky-board-actions { display: flex; gap: 8px; align-items: center; }
+.sharky-board-progress { width: 100%; height: 6px; accent-color: #6fe7ee; }
+.wx-task-owner-select { max-width: 100%; color: inherit; background: var(--wx-drawer-bg); border: 1px solid #396988; padding: 4px; font: inherit; }
+.wx-task-filter-row { flex-wrap: wrap; }
+.group-status-pill.done { color: #6fe7ee; }
+.sharky-task-open { font-weight: 650; white-space: nowrap; }
+.sharky-account-refresh { display: flex; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; color: #ffb95d; font-size: 12px; line-height: 1.55; }
+.sharky-account-refresh button { flex-shrink: 0; cursor: pointer; color: #6fe7ee; background: transparent; border: 1px solid currentColor; padding: 2px 8px; }

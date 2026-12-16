@@ -751,6 +751,29 @@ mod tests {
   }
 
   #[test]
+  fn relay_limits_are_per_group_and_survive_database_reopen() {
+    let dir = TempDir::new("relay");
+    let path = dir.0.join("accounts.json");
+    let (mut db, mut store, _) = AccountStorage::open(&path);
+    store.group_chats = vec![make_group("a", vec![]), make_group("b", vec![])];
+    for (idx, hops) in [(0,3), (1,1), (1,5)] {
+      let group = &mut store.group_chats[idx];
+      group.workflow_mode = GroupWorkflowMode::A2aRelay;
+      group.max_relay_hops = hops;
+      db.save(&mut store, MessageWrites::Unchanged).unwrap();
+    }
+    drop(db);
+    let (db, recovered, _) = AccountStorage::open(&path);
+    assert!(db.error().is_none());
+    assert_eq!(recovered.group_chats[0].max_relay_hops, 3);
+    assert_eq!(recovered.group_chats[1].max_relay_hops, 5);
+    assert!(recovered.group_chats.iter().all(|g| g.workflow_mode == GroupWorkflowMode::A2aRelay));
+    let msg = serde_json::to_value(&recovered.group_chats[0]).unwrap();
+    assert_eq!(msg["maxRelayHops"], 3);
+    assert_eq!(msg["workflowMode"], "a2a_relay");
+  }
+
+  #[test]
   fn legacy_json_migrates_to_sqlite_and_creates_backup() {
     let dir = TempDir::new("migrate");
     let legacy = dir.0.join("accounts.json");

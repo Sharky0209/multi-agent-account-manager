@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-upsert-group-task-card"
+description = "Enables the upsert_group_task_card command without any pre-configured scope."
+commands.allow = ["upsert_group_task_card"]
+
+[[permission]]
+identifier = "deny-upsert-group-task-card"
+description = "Denies the upsert_group_task_card command without any pre-configured scope."
+commands.deny = ["upsert_group_task_card"]

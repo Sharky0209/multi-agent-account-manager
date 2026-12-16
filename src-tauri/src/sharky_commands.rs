@@ -1,0 +1,158 @@
+use session_manager::group_tasks::BoardChange;
+
+#[tauri::command]
+async fn upsert_group_task_card(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  card_id: Option<String>,
+  title: String,
+  owner: Option<AccountKey>,
+  step_label: Option<String>,
+  deliverable_path: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(
+      &app,
+      group_id,
+      BoardChange::Upsert {
+        id: card_id,
+        title,
+        owner,
+        step: step_label,
+        path: deliverable_path,
+      },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn update_group_task_card_status(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  card_id: String,
+  status: storage::GroupTaskCardStatus,
+  owner: Option<AccountKey>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(
+      &app,
+      group_id,
+      BoardChange::Status {
+        id: card_id,
+        status,
+        owner,
+      },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn delete_group_task_card(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  card_id: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(&app, group_id, BoardChange::Delete(card_id))
+    .await
+}
+
+#[tauri::command]
+async fn save_task_as_relay_template(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  card_id: String,
+  template_name: Option<String>,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(
+      &app,
+      group_id,
+      BoardChange::FromChain {
+        id: card_id,
+        name: template_name,
+      },
+    )
+    .await
+}
+
+#[tauri::command]
+async fn save_group_relay_template(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  template: storage::GroupRelayTemplate,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(&app, group_id, BoardChange::Template(template))
+    .await
+}
+
+#[tauri::command]
+async fn delete_group_relay_template(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  template_id: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(&app, group_id, BoardChange::DeleteTemplate(template_id))
+    .await
+}
+
+#[tauri::command]
+async fn update_group_automation(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  automation: storage::GroupAutomationConfig,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr
+    .change_board(&app, group_id, BoardChange::Configure(automation))
+    .await
+}
+
+#[tauri::command]
+async fn trigger_group_daily_report(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作群任务".into());
+  }
+  mgr.change_board(&app, group_id, BoardChange::Report).await
+}
