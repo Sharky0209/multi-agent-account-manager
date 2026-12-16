@@ -1271,7 +1271,10 @@ impl SessionManager {
         .await
         {
           crate::protocol_client::ProtocolOutcome::Ok(s) => s,
-          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => break,
+          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
+            mgr.apply_logged_out_state(&app_h, key.clone(), 0).await;
+            break;
+          }
           _ => continue,
         };
 
@@ -1587,7 +1590,12 @@ impl SessionManager {
         .await
         {
           crate::protocol_client::ProtocolOutcome::Ok(s) => s,
-          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => break,
+          crate::protocol_client::ProtocolOutcome::NeedsAuth(_) => {
+            mgr.apply_logged_out_state(&app_h, AccountKey {
+              provider_id: ProviderId::dot(), uuid: account_uuid.clone(),
+            }, 0).await;
+            break;
+          }
           _ => continue,
         };
         if *cancel_rx.borrow() {
@@ -1669,7 +1677,8 @@ impl SessionManager {
                   continue;
                 }
                 let msg_id = format!("dot-grp-{initial_msg_id}-{rid}");
-                if g.messages.iter().any(|gm| gm.id == msg_id) {
+                if g.messages.iter().any(|gm| gm.id == msg_id ||
+                  (gm.sender.as_ref() == Some(&member_key) && gm.remote_id.as_deref() == Some(&rid))) {
                   continue;
                 }
                 let created_at_ms = if created_ms > 0 { created_ms } else { now_ms() };

@@ -2683,6 +2683,7 @@ impl SessionManager {
       let _ = crate::platform::mobile::subscribe_events(app, channel).await;
     }
 
+    self.resume_pending_dot_watchers(app).await;
     self.start_webview_auto_approve_watcher(app.clone());
     crate::extensions::start_pro_background_services(app.clone(), Arc::clone(self)).await;
     self.retry_pending_cleanups(app).await;

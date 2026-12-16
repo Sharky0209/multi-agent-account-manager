@@ -260,6 +260,7 @@ impl SessionManager {
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
     };
     if missing_member_auth {
+      if member_key.provider_id.is_dot() { self.apply_logged_out_state(app, base_key.clone(), 0).await; }
       if cfg!(not(desktop))
         || member_key.provider_id.is_cue()
         || member_key.provider_id.is_xiaodou()
@@ -487,7 +488,7 @@ impl SessionManager {
             .await;
         }
         if member_key.provider_id.is_dot()
-          && (reply.text.trim().is_empty()
+          && (reply.text.trim().is_empty() || !dot_complete
             || (await_dispatch
               && (!dot_complete || !crate::group_orchestrator::has_complete_dispatch(&reply.text))))
         {
@@ -496,9 +497,12 @@ impl SessionManager {
             Some(Some(if await_dispatch {
               "派单超时，重试时会先同步原请求"
             } else {
-              "原请求尚未返回回复，重试时会先同步原请求"
+              "提交待确认，正在后台同步本轮回复"
             }.to_string())), true,
           ).await;
+          if dot_followup_meta.is_some() {
+            self.watch_pending_dot(app, group_id, msg_id, &base_key.uuid);
+          }
           return Some(None);
         }
         self
@@ -574,7 +578,7 @@ impl SessionManager {
             let _ = mgr_q.refresh_cue_account_status(&app_q, &uuid_q).await;
           });
         } else if member_key.provider_id.is_dot() && !await_dispatch {
-          if let Some(dmeta) = dot_followup_meta {
+          if let Some(dmeta) = dot_followup_meta.filter(|meta| meta.asb_thread_id.is_none()) {
             if crate::desktop_tools::parse_desktop_action_blocks(&clean_text).is_empty() {
               self.spawn_group_dot_followup_watcher(
                 app,
@@ -604,7 +608,11 @@ impl SessionManager {
       }
       crate::protocol_client::ProtocolOutcome::NeedsAuth(reason) => {
         if member_key.provider_id.is_dot() {
-          let _ = self.store_group_submission(group_id, msg_id, None, false, None).await;
+          let accepted = self.inner.lock().await.store.group_chats.iter().find(|g| g.id == group_id)
+            .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
+            .and_then(|m| m.task.as_ref()?.dot_receipt.as_ref()?.sent_msg_id.as_ref()).is_some();
+          if !accepted { let _ = self.store_group_submission(group_id, msg_id, None, false, None).await; }
+          self.apply_logged_out_state(app, base_key.clone(), 0).await;
         }
         self.invalidate_windows_protocol_cookie_cache(&base_key);
         eprintln!(
@@ -698,6 +706,9 @@ impl SessionManager {
               true,
             )
             .await;
+          if submission_unconfirmed && member_key.provider_id.is_dot() {
+            self.watch_pending_dot(app, group_id, msg_id, &base_key.uuid);
+          }
           return Some(None);
         }
         self

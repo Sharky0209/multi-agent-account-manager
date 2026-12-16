@@ -2677,12 +2677,63 @@ impl SessionManager {
     }
   }
 
+  /// Retry reads only. The receipt lives in SQLite, so app restarts do not
+  /// require the user to send the message again.
+  pub(super) fn watch_pending_dot(
+    self: &Arc<Self>, app: &AppHandle, group: &str, msg: &str, uuid: &str,
+  ) {
+    let key = format!("group:{group}:{msg}:{uuid}");
+    let (tx, mut rx) = tokio::sync::watch::channel(false);
+    if let Ok(mut map) = self.dot_followup_watchers.lock() {
+      if let Some((_, previous)) = map.insert(key.clone(), (group.to_owned(), tx.clone())) {
+        let _ = previous.send(true);
+      }
+    }
+    let (mgr, app, gid, mid) = (Arc::clone(self), app.clone(), group.to_owned(), msg.to_owned());
+    tauri::async_runtime::spawn(async move {
+      let end = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
+      let mut attempts = 0;
+      while !*rx.borrow() && tokio::time::Instant::now() < end {
+        attempts += 1;
+        tokio::select! {
+          _ = rx.changed() => break,
+          _ = tokio::time::sleep(std::time::Duration::from_secs(if attempts <= 12 { 3 } else { 10 })) => {}
+        }
+        if *rx.borrow() { break; }
+        // Recovery atomically claims the original task and resumes its workflow.
+        // It replaces our registry entry with the incremental follow-up watcher.
+        if mgr.recover_unconfirmed_group_reply(&app, &gid, &mid).await.is_ok() { break; }
+      }
+      if let Ok(mut map) = mgr.dot_followup_watchers.lock() {
+        if map.get(&key).is_some_and(|(_, current)| current.same_channel(&tx)) {
+          map.remove(&key);
+        }
+      }
+    });
+  }
+
+  pub(super) async fn resume_pending_dot_watchers(self: &Arc<Self>, app: &AppHandle) {
+    let locked = self.inner.lock().await;
+    for group in &locked.store.group_chats {
+      for msg in &group.messages {
+        if msg.status != GroupReplyStatus::Error || msg.error.as_deref() == Some("已手动停止接力")
+          || now_ms().saturating_sub(msg.created_at_ms) > 24 * 60 * 60 * 1000
+          || !msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed && task.dot_receipt.is_some())
+        { continue; }
+        if let Some(sender) = msg.sender.as_ref().filter(|sender| sender.provider_id.is_dot()) {
+          self.watch_pending_dot(app, &group.id, &msg.id, &sender.uuid);
+        }
+      }
+    }
+  }
+
   async fn recover_unconfirmed_group_reply(
     self: &Arc<Self>,
     app: &AppHandle,
     group_id: &str,
     msg_id: &str,
   ) -> Result<Option<ManagerSnapshot>, String> {
+    let stop_version = self.group_stop_version(group_id);
     let recovery = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
@@ -2690,7 +2741,8 @@ impl SessionManager {
       }
       locked.store.group_chats.iter().find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter().find(|message| message.id == msg_id))
-        .filter(|message| matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth))
+        .filter(|message| matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+          && message.error.as_deref() != Some("已手动停止接力"))
         .and_then(|message| {
           let task = message.task.as_deref().filter(|task| task.submission_unconfirmed)?;
           let member = message.sender.as_ref()?;
@@ -2738,8 +2790,17 @@ impl SessionManager {
     let response = crate::protocol_dot::poll_room_dot_messages(
       &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt, true,
     ).await;
-    let crate::protocol_client::ProtocolOutcome::Ok(response) = response else {
-      return Err("暂时无法核对原请求，请稍后重试".to_string());
+    if self.group_stop_version(group_id) != stop_version { return Ok(None); }
+    let response = match response {
+      crate::protocol_client::ProtocolOutcome::Ok(reply) => reply,
+      crate::protocol_client::ProtocolOutcome::NeedsAuth(err) => {
+        self.apply_logged_out_state(app, base_key, 0).await;
+        self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::NeedsAuth,
+          None, Some(Some(err.clone())), true).await;
+        return Err(err);
+      }
+      crate::protocol_client::ProtocolOutcome::FallbackWebView(err) => return Err(err),
+      crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
     };
     if response.in_progress || response.text.trim().is_empty()
       || (task.await_dispatch && !crate::group_orchestrator::has_complete_dispatch(&response.text))
@@ -2752,6 +2813,12 @@ impl SessionManager {
     }
     let hop_depth = {
       let mut locked = self.inner.lock().await;
+      if locked.store.group_chats.iter().any(|group| group.messages.iter().any(|m|
+        m.id != msg_id && m.sender.as_ref() == Some(&member) && m.remote_id.as_ref()
+          .is_some_and(|rid| response.messages.iter().any(|remote| &remote.id == rid))))
+      {
+        return Err("此回复已由其他请求认领，继续等待本轮结果".to_string());
+      }
       let message = locked.store.group_chats.iter_mut().find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter_mut().find(|message| message.id == msg_id))
         .ok_or_else(|| "未找到原任务".to_string())?;
@@ -2766,10 +2833,12 @@ impl SessionManager {
       message.status = GroupReplyStatus::Streaming;
       message.hop_depth
     };
-    self.update_group_message_state(
+    if !self.update_group_message_state(
       app, group_id, msg_id, GroupReplyStatus::Done, Some(text), Some(None), true,
-    ).await;
-    if !task.await_dispatch {
+    ).await {
+      return Err("未能保存本轮回复".into());
+    }
+    if !task.await_dispatch && receipt.asb_thread_id.is_none() {
       let mut receipt = receipt.clone();
       receipt.initial_remote_ids = response.messages.into_iter().map(|message| message.id).collect();
       let profile_dir = app_data_dir.join("profiles").join(&base_key.uuid);

@@ -291,6 +291,9 @@ impl SessionManager {
     .await;
     if matches!(outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(_)) {
       self.invalidate_windows_protocol_cookie_cache(&base_account_key(target_key));
+      if target_key.provider_id.is_dot() {
+        self.apply_logged_out_state(app, base_account_key(target_key), 0).await;
+      }
     }
     outcome
   }
@@ -731,6 +734,13 @@ impl SessionManager {
             ),
             crate::protocol_dot::fetch_dot_quota(proxy_url.as_ref(), &st),
           );
+          let (dot_avatar, dot_quota) = match (dot_avatar, dot_quota) {
+            (Ok(url), Ok(quota)) => (url, quota),
+            (Err(reason), _) | (_, Err(reason)) => {
+              self.apply_logged_out_state(app, key, 0).await;
+              return Err(reason);
+            }
+          };
           let resolved_id = st.email.or(st.display_name);
           let _ = self
             .apply_detected_metadata(
@@ -2358,6 +2368,9 @@ impl SessionManager {
             }
             crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
               mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&target_key));
+              if target_key.provider_id.is_dot() {
+                mgr.apply_logged_out_state(&app_handle, base_account_key(&target_key), 0).await;
+              }
               mgr
                 .update_direct_reply(
                   &app_handle,
@@ -2935,6 +2948,9 @@ impl SessionManager {
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
           mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+              if key.provider_id.is_dot() {
+                mgr.apply_logged_out_state(&app_handle, base_account_key(&key), 0).await;
+              }
           if key.provider_id.is_cue() {
             mgr.stop_cue_realtime_listener(&key.uuid);
           }
@@ -3843,6 +3859,9 @@ impl SessionManager {
         }
         crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
           mgr.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+              if key.provider_id.is_dot() {
+                mgr.apply_logged_out_state(&app_handle, base_account_key(&key), 0).await;
+              }
           mgr
             .update_direct_reply(
               &app_handle,

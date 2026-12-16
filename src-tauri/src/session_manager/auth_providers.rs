@@ -2459,6 +2459,13 @@ impl SessionManager {
       ),
       crate::protocol_dot::fetch_dot_quota(proxy_url.as_ref(), &sess),
     );
+    let (dot_avatar, dot_quota) = match (dot_avatar, dot_quota) {
+      (Ok(url), Ok(quota)) => (url, quota),
+      (Err(reason), _) | (_, Err(reason)) => {
+        self.apply_logged_out_state(app, key, 0).await;
+        return Err(reason);
+      }
+    };
     let resolved_id = sess.email.or(sess.display_name);
 
     {

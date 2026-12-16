@@ -309,7 +309,11 @@ async fn backend_api_json(
     .and_then(|v| v.to_str().ok())
     .unwrap_or("")
     .to_string();
-  let raw = resp.text().await.unwrap_or_default();
+  let raw = match resp.text().await {
+    Ok(text) => text,
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("读取 Dot 响应失败 (HTTP {})：{}",
+      status.as_u16(), crate::protocol_client::format_reqwest_error(&e))),
+  };
   if is_cloudflare_html(status, &ctype, &raw) {
     return ProtocolOutcome::FallbackWebView("Dot 接口触发风控验证，请稍后重试".to_string());
   }
@@ -332,7 +336,13 @@ async fn backend_api_json(
         .or_else(|| parsed.get("message")),
     )
     .unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string());
-    return ProtocolOutcome::FallbackWebView(msg);
+    let lowered = msg.to_ascii_lowercase();
+    if ["token expired", "token_expired", "invalid token", "invalid_token", "unauthenticated", "鉴权已过期"]
+      .iter().any(|needle| lowered.contains(needle))
+    {
+      return ProtocolOutcome::NeedsAuth(msg);
+    }
+    return ProtocolOutcome::FallbackWebView(format!("Dot 接口返回 HTTP 403：{msg}"));
   }
   if !status.is_success() {
     let snip: String = raw.trim().chars().take(180).collect();
@@ -645,12 +655,14 @@ pub async fn fetch_dot_avatar_data_url(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   bound_thread_url: Option<&str>,
-) -> Option<String> {
-  let client = build_protocol_http_client(proxy_url, 20).ok()?;
-  let ProtocolOutcome::Ok(profiles) = fetch_dot_profiles(&client, proxy_url, session).await else {
-    return None;
+) -> Result<Option<String>, String> {
+  let Ok(client) = build_protocol_http_client(proxy_url, 20) else { return Ok(None) };
+  let profiles = match fetch_dot_profiles(&client, proxy_url, session).await {
+    ProtocolOutcome::Ok(list) => list,
+    ProtocolOutcome::NeedsAuth(reason) => return Err(reason),
+    _ => return Ok(None),
   };
-  let profile = select_dot_profile(&profiles, bound_thread_url)?;
+  let Some(profile) = select_dot_profile(&profiles, bound_thread_url) else { return Ok(None) };
 
   let mut tried = HashSet::new();
   for cand in extract_dot_avatar_candidates(&profile, None) {
@@ -658,12 +670,12 @@ pub async fn fetch_dot_avatar_data_url(
       continue;
     }
     if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
-      return Some(data_url);
+      return Ok(Some(data_url));
     }
   }
 
-  let room_id = profile.messaging_room_id.as_deref()?;
-  let ProtocolOutcome::Ok(room_val) = backend_api_json(
+  let Some(room_id) = profile.messaging_room_id.as_deref() else { return Ok(None) };
+  let room_val = match backend_api_json(
     &client,
     proxy_url,
     session,
@@ -671,9 +683,10 @@ pub async fn fetch_dot_avatar_data_url(
     &format!("/messaging/rooms/{room_id}"),
     None,
   )
-  .await
-  else {
-    return None;
+  .await {
+    ProtocolOutcome::Ok(value) => value,
+    ProtocolOutcome::NeedsAuth(reason) => return Err(reason),
+    _ => return Ok(None),
   };
 
   for cand in extract_dot_avatar_candidates(&profile, Some(&room_val)) {
@@ -681,11 +694,11 @@ pub async fn fetch_dot_avatar_data_url(
       continue;
     }
     if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
-      return Some(data_url);
+      return Ok(Some(data_url));
     }
   }
 
-  None
+  Ok(None)
 }
 
 #[derive(Debug, Default)]
@@ -795,8 +808,17 @@ pub struct DotRoomMessage {
   pub created_at_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+mod followup;
+use followup::confirmed_reply as extract_confirmed_room_reply;
+
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DotFollowupMeta {
+  #[serde(default)]
+  pub submitted_at_ms: u64,
+  #[serde(default)]
+  pub prompt_digest: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub asb_thread_id: Option<String>,
   pub room_id: String,
   pub sent_msg_id: Option<String>,
   pub sent_req_id: String,
@@ -957,7 +979,7 @@ fn extract_room_dot_reply_inner(
       if sent_msg_id == Some(msg_id.as_str()) {
         continue;
       }
-      if !contains_sent && baseline_msg_ids.contains(msg_id) {
+      if baseline_msg_ids.contains(msg_id) {
         continue;
       }
       if !seen_ids.insert(msg_id.clone()) {
@@ -1070,6 +1092,9 @@ async fn send_and_receive_via_messaging_room(
 
   let req_id = Uuid::new_v4().to_string();
   let mut receipt = DotFollowupMeta {
+    submitted_at_ms: now_ms(),
+    prompt_digest: followup::fingerprint(prompt),
+    asb_thread_id: None,
     room_id: room_id.to_string(),
     sent_msg_id: None,
     sent_req_id: req_id.clone(),
@@ -1082,9 +1107,8 @@ async fn send_and_receive_via_messaging_room(
       return ProtocolOutcome::FallbackWebView(error);
     }
   }
-  let mut sent_msg_id: Option<String> = None;
-  let mut total_limit = Duration::from_secs(180);
-  let mut send_fallback_err: Option<String> = None;
+  let sent_msg_id: Option<String>;
+  let total_limit = Duration::from_secs(if group_checkpoint.is_some() { 45 } else { 180 });
   match backend_api_json(
     client,
     proxy_url,
@@ -1107,25 +1131,16 @@ async fn send_and_receive_via_messaging_room(
         .or_else(|| non_empty_str(v.pointer("/data/id")));
       receipt.sent_msg_id = sent_msg_id.clone();
       if let Some(checkpoint) = group_checkpoint {
-        let _ = checkpoint(Some(receipt.clone())).await;
+        if let Err(error) = checkpoint(Some(receipt.clone())).await {
+          return ProtocolOutcome::FallbackWebView(error);
+        }
       }
     }
     ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(err) => {
-      let low = err.to_ascii_lowercase();
-      let definite_unsubmitted = err.contains("HTTP 4")
-        || err.contains("HTTP 5")
-        || err.contains("风控")
-        || err.contains("代理")
-        || low.contains("connect")
-        || low.contains("dns")
-        || low.contains("tls")
-        || low.contains("timeout");
-      if definite_unsubmitted || group_checkpoint.is_none() {
-        return ProtocolOutcome::FallbackWebView(err);
-      }
-      send_fallback_err = Some(err);
-      total_limit = Duration::from_secs(15);
+      // A transport failure can occur after acceptance. Preserve the reason
+      // and the pre-send receipt. Do not submit the same text via ASB.
+      return ProtocolOutcome::FallbackWebView(format!("Dot 消息 POST 失败：{err}"));
     }
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   }
@@ -1238,51 +1253,14 @@ async fn send_and_receive_via_messaging_room(
     }
   }
 
-  if !last_pushed.trim().is_empty() {
-    let complete = !await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed);
-    return ProtocolOutcome::Ok(build_result(last_pushed, last_remote_ids, complete));
-  }
   if group_checkpoint.is_some() {
-    if sent_msg_id.is_none() {
-      if let Some(err) = send_fallback_err {
-        return ProtocolOutcome::FallbackWebView(err);
-      }
-    }
     return ProtocolOutcome::Ok(build_result(last_pushed, last_remote_ids, false));
+  }
+  if !last_pushed.trim().is_empty() {
+    return ProtocolOutcome::Ok(build_result(last_pushed, last_remote_ids, true));
   }
 
   ProtocolOutcome::FallbackWebView("Dot 聊天房间暂未返回回复，请稍后重试".to_string())
-}
-
-fn extract_confirmed_room_reply(
-  items: &[Value],
-  meta: &DotFollowupMeta,
-  after_query: bool,
-) -> RoomReplySnapshot {
-  let sent = meta.sent_msg_id.clone().or_else(|| {
-    items.iter()
-      .find(|item| {
-        item.get("request_id").and_then(Value::as_str) == Some(meta.sent_req_id.as_str())
-          && is_dot_room_user(item, &meta.dot_member_user_ids)
-      })
-      .and_then(|item| non_empty_str(item.get("id")))
-  });
-  let Some(sent) = sent else {
-    if !meta.baseline_msg_ids.is_empty() {
-      return extract_room_dot_reply(
-        items,
-        None,
-        &meta.sent_req_id,
-        &meta.dot_member_user_ids,
-        &meta.baseline_msg_ids,
-      );
-    }
-    return RoomReplySnapshot::default();
-  };
-  extract_room_dot_reply_inner(
-    items, Some(&sent), &meta.sent_req_id, &meta.dot_member_user_ids, &meta.baseline_msg_ids,
-    Some(after_query),
-  )
 }
 
 pub async fn poll_room_dot_messages(
@@ -1302,6 +1280,16 @@ pub async fn poll_room_dot_messages(
     Ok(c) => c,
     Err(e) => return ProtocolOutcome::FallbackWebView(e),
   };
+
+  if let Some(thread_id) = &meta.asb_thread_id {
+    return match asb_unary_rpc(&client, &session, "ReadThread",
+      serde_json::json!({ "threadId": thread_id, "includeTurns": true })).await {
+      ProtocolOutcome::Ok(value) => ProtocolOutcome::Ok(followup::asb_reply(&value, meta)),
+      ProtocolOutcome::NeedsAuth(reason) => ProtocolOutcome::NeedsAuth(reason),
+      ProtocolOutcome::FallbackWebView(reason) => ProtocolOutcome::FallbackWebView(reason),
+      ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+    };
+  }
 
   let query_path = if let Some(ref mid) = meta.sent_msg_id {
     format!("/messaging/rooms/{}/messages?after={mid}&limit=30", meta.room_id)
@@ -1773,6 +1761,9 @@ pub async fn resolve_session_info(
         }
       }
     }
+    if creds.expires_at_ms.is_some_and(|expires| expires <= now_ms()) {
+      return ProtocolOutcome::NeedsAuth("OpenAI 授权已到期，请重新登录".to_string());
+    }
     return ProtocolOutcome::Ok(creds.to_session_info());
   }
   if has_dot_auth_cookie(cookie_header) {
@@ -2190,7 +2181,7 @@ pub fn parse_dot_wham_usage(val: &Value, fallback_plan_type: Option<&str>) -> Op
   None
 }
 
-pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) -> DotQuotaSnapshot {
+pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) -> Result<DotQuotaSnapshot, String> {
   let fallback = || {
     let (summary, detail) = format_dot_quota(session.plan_type.as_deref());
     DotQuotaSnapshot {
@@ -2200,7 +2191,7 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
     }
   };
   let Ok(client) = build_protocol_http_client(proxy_url, 20) else {
-    return fallback();
+    return Ok(fallback());
   };
   let build_headers = || {
     let mut headers = build_backend_api_headers(session);
@@ -2225,7 +2216,7 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
       crate::protocol_client::evict_protocol_http_client(proxy_url);
       let Ok(fresh_cli) = crate::protocol_client::build_fresh_protocol_http_client(proxy_url, 20)
       else {
-        return fallback();
+        return Ok(fallback());
       };
       match fresh_cli
         .get(DOT_WHAM_USAGE_URL)
@@ -2234,19 +2225,22 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
         .await
       {
         Ok(r) => r,
-        Err(_) => return fallback(),
+        Err(_) => return Ok(fallback()),
       }
     }
-    Err(_) => return fallback(),
+    Err(_) => return Ok(fallback()),
   };
+  if resp.status().as_u16() == 401 {
+    return Err("Dot 登录已过期，请重新授权".into());
+  }
   if !resp.status().is_success() {
-    return fallback();
+    return Ok(fallback());
   }
   let val: Value = match resp.json().await {
     Ok(v) => v,
-    Err(_) => return fallback(),
+    Err(_) => return Ok(fallback()),
   };
-  parse_dot_wham_usage(&val, session.plan_type.as_deref()).unwrap_or_else(fallback)
+  Ok(parse_dot_wham_usage(&val, session.plan_type.as_deref()).unwrap_or_else(fallback))
 }
 
 fn is_cloudflare_html(status: reqwest::StatusCode, content_type: &str, body: &str) -> bool {
@@ -2825,8 +2819,15 @@ async fn send_and_stream_via_asb(
     return map_asb_error(st, &val, &raw);
   }
 
+  let mut meta = DotFollowupMeta {
+    asb_thread_id: Some(thread_id.to_string()),
+    submitted_at_ms: now_ms(),
+    sent_req_id: Uuid::new_v4().to_string(),
+    prompt_digest: followup::fingerprint(prompt),
+    ..Default::default()
+  };
   if let Some(checkpoint) = group_checkpoint {
-    if let Err(error) = checkpoint(None).await {
+    if let Err(error) = checkpoint(Some(meta.clone())).await {
       return ProtocolOutcome::FallbackWebView(error);
     }
   }
@@ -2836,7 +2837,7 @@ async fn send_and_stream_via_asb(
     "AddUserMessage",
     serde_json::json!({
       "threadId": thread_id,
-      "clientUserMessageId": Uuid::new_v4().to_string(),
+      "clientUserMessageId": meta.sent_req_id,
       "input": {
         "values": [
           {
@@ -2861,6 +2862,12 @@ async fn send_and_stream_via_asb(
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
 
+  meta.sent_msg_id = target_turn_id.clone();
+  if let Some(checkpoint) = group_checkpoint {
+    if let Err(e) = checkpoint(Some(meta.clone())).await {
+      return ProtocolOutcome::FallbackWebView(e);
+    }
+  }
   let mut buf = String::new();
   let mut completed_items: Vec<String> = Vec::new();
   let mut current_delta = String::new();
@@ -2874,11 +2881,15 @@ async fn send_and_stream_via_asb(
       media: Vec::new(),
       thread_url: Some(canonical_url.to_string()),
     },
-    followup_meta: None,
+    followup_meta: group_checkpoint.map(|_| meta.clone()),
     complete,
   };
   let belongs_to_turn = |turn_id: Option<&str>| {
-    target_turn_id.is_none() || turn_id.is_none() || turn_id == target_turn_id.as_deref()
+    if group_checkpoint.is_some() {
+      target_turn_id.is_some() && turn_id == target_turn_id.as_deref()
+    } else {
+      target_turn_id.is_none() || turn_id.is_none() || turn_id == target_turn_id.as_deref()
+    }
   };
 
   loop {
@@ -2937,9 +2948,6 @@ async fn send_and_stream_via_asb(
               return ProtocolOutcome::Ok(ok_result(joined, true));
             }
           }
-          DotAttachEvent::AuthError(m) if group_checkpoint.is_some() => {
-            return ProtocolOutcome::FallbackWebView(m);
-          }
           DotAttachEvent::AuthError(m) => return ProtocolOutcome::NeedsAuth(m),
           DotAttachEvent::Error(m) => {
             let joined = assemble_asb_turn_text(&completed_items, &current_delta);
@@ -2954,6 +2962,9 @@ async fn send_and_stream_via_asb(
   }
 
   let mut accumulated = assemble_asb_turn_text(&completed_items, &current_delta);
+  if group_checkpoint.is_some() {
+    return ProtocolOutcome::Ok(ok_result(accumulated, false));
+  }
   if accumulated.trim().is_empty() {
     if let ProtocolOutcome::Ok(read_val) = asb_unary_rpc(
       &client,
@@ -3040,21 +3051,7 @@ async fn send_and_stream_with_session(
           ProtocolOutcome::Ok(res) => return ProtocolOutcome::Ok(res),
           ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
           ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-          ProtocolOutcome::FallbackWebView(err) => {
-            if let Some(ref root_tid) = selected.active_root_thread_id {
-              return send_and_stream_via_asb(
-                &client,
-                session,
-                root_tid,
-                &canonical_url,
-                prompt,
-                progress_tx,
-                group_checkpoint,
-              )
-              .await;
-            }
-            return ProtocolOutcome::FallbackWebView(err);
-          }
+          ProtocolOutcome::FallbackWebView(err) => return ProtocolOutcome::FallbackWebView(err),
         }
       }
 
@@ -3120,7 +3117,8 @@ pub async fn send_and_stream_reply_with_meta(
     await_dispatch,
   )
   .await;
-  if let ProtocolOutcome::NeedsAuth(_) = &first {
+  // Re-authentication must not resend a group request that may already be in flight.
+  if group_checkpoint.is_none() && matches!(&first, ProtocolOutcome::NeedsAuth(_)) {
     if let Some(creds) = load_oauth_credentials(profile_dir) {
       if let Some(ref rt) = creds.refresh_token {
         if let Ok(refreshed) = refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
@@ -3777,6 +3775,7 @@ mod tests {
       dot_member_user_ids: empty_uids.clone(),
       baseline_msg_ids: baseline.clone(),
       initial_remote_ids: Vec::new(),
+      ..Default::default()
     };
     let snap = extract_confirmed_room_reply(&items_no_role, &meta_no_sent, true);
     assert_eq!(snap.text, "Dot 已完成检查");
@@ -3791,6 +3790,7 @@ mod tests {
       dot_member_user_ids: empty_uids,
       baseline_msg_ids: baseline,
       initial_remote_ids: Vec::new(),
+      ..Default::default()
     };
     let snap_fallback = extract_confirmed_room_reply(&items_no_role, &meta_with_sent, false);
     assert_eq!(snap_fallback.text, "Dot 已完成检查");
