@@ -12,7 +12,7 @@ on:
         description: macOS runner (always builds iOS arm64)
         type: choice
         options: [macos-latest, macos-26, macos-15, macos-15-intel]
-        default: macos-26
+        default: macos-15-intel
 
 permissions:
   contents: read
@@ -75,7 +75,6 @@ jobs:
     runs-on: ${{ inputs.mac }}
     timeout-minutes: 90
     env:
-      HOMEBREW_NO_AUTO_UPDATE: 1
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
     steps:
       - uses: actions/checkout@v7
@@ -95,11 +94,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: ./src-tauri -> target
-      - name: Install iOS build tools
+      - name: Install verified XcodeGen 2.49.1 (Intel and Apple silicon)
         run: |
-          for pkg in xcodegen libimobiledevice cocoapods; do
-            brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
-          done
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 --retry-all-errors --max-time 120 -o xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d ios-tools
+          test -x "$RUNNER_TEMP/ios-tools/xcodegen/bin/xcodegen"
+          echo "$RUNNER_TEMP/ios-tools/xcodegen/bin" >> "$GITHUB_PATH"
       - run: npm ci
       - run: npm run test:assets
       - run: bash scripts/build-ios-ipa.sh
@@ -118,6 +122,8 @@ jobs:
           cmp "$app/AppIcon76x76@2x~ipad.png" ../../icons/ios/AppIcon-76x76@2x.png
           cmp "$app/AppIcon83.5x83.5@2x~ipad.png" ../../icons/ios/AppIcon-83.5x83.5@2x.png
           test "$(plutil -extract CFBundleDisplayName raw "$app/Info.plist")" = Sharky
+          test "$(plutil -extract CFBundleIdentifier raw "$app/Info.plist")" = "$(node -p "require('../../tauri.conf.json').identifier")"
+          test "$(plutil -extract CFBundleShortVersionString raw "$app/Info.plist")" = "$(node -p "require('../../tauri.conf.json').version")"
           test ! -e "$app/embedded.mobileprovision"
           test ! -e "$app/_CodeSignature"
           exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"

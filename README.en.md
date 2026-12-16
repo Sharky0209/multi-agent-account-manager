@@ -225,7 +225,7 @@ Download installers from [GitHub Releases](https://github.com/ldjx7/multi-agent-
 
 ## Local Development
 
-Requirements: Node.js 22+, Rust 1.85+, Go 1.25+ (for mobile embedded sing-box), Android SDK + NDK 26+ for Android, macOS + Xcode for iOS.
+Requirements: Node.js 22+, Rust 1.85+, Go 1.25+ (for mobile embedded sing-box), Android SDK + NDK 26+ for Android, macOS with Xcode, XcodeGen and the Rust `aarch64-apple-ios` target for the unsigned IPA. The [Sharky workflow](.github/workflows/sharky.yml) sets these up on GitHub Actions.
 
 ```bash
 npm ci

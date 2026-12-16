@@ -2,7 +2,7 @@
 
 [功能和截图](README.md) · [验证结果](verification.md) · [GitHub 对比](https://github.com/Sharky0209/multi-agent-account-manager/compare/d3a228e...main)
 
-依据 `git diff --name-status --no-renames d3a228e` 统计，共 206 个路径，新增 68、修改 126、移除 12。移除文件链接指向上游版本。
+依据 `git diff --name-status --no-renames d3a228e` 统计，共 207 个路径，新增 69、修改 126、移除 12。移除文件链接指向上游版本。
 
 | 变更 | 仓库路径 |
 | --- | --- |
@@ -61,6 +61,7 @@
 | 修改 | [`scripts/build-ios-ipa.sh`](../../scripts/build-ios-ipa.sh) |
 | 新增 | [`scripts/check-sharky-assets.mjs`](../../scripts/check-sharky-assets.mjs) |
 | 新增 | [`scripts/fetch-zpix.mjs`](../../scripts/fetch-zpix.mjs) |
+| 新增 | [`scripts/ios-unsigned.yml`](../../scripts/ios-unsigned.yml) |
 | 新增 | [`scripts/sharky-desktop-e2e.py`](../../scripts/sharky-desktop-e2e.py) |
 | 新增 | [`scripts/sharky-smoke.mjs`](../../scripts/sharky-smoke.mjs) |
 | 新增 | [`scripts/sharky_import_checks.py`](../../scripts/sharky_import_checks.py) |

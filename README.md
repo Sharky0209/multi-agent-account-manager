@@ -414,7 +414,7 @@ Sharky 是基于 [ldjx7 / Multi-Agent Account Manager v0.9.0](https://github.com
 
 ## 本地开发
 
-环境要求：Node.js 22+、Rust 1.85+；移动端内置 sing-box 编译需 Go 1.25+；Android 构建需配置 Android SDK 与 NDK 26+；iOS 构建需在 macOS 上安装 Xcode。
+环境要求：Node.js 22+、Rust 1.85+；移动端内置 sing-box 编译需 Go 1.25+；Android 构建需配置 Android SDK 与 NDK 26+；未签名 iOS 构建需在 macOS 上安装 Xcode、XcodeGen 和 Rust 的 `aarch64-apple-ios` 目标。也可直接使用 [Sharky 手动构建](.github/workflows/sharky.yml)。
 
 ```bash
 npm ci

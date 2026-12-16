@@ -59,9 +59,10 @@
 在 [Sharky 工作流](../../.github/workflows/sharky.yml) 选 `main`、`both` 即可手动构建。也可在已登录的 GitHub CLI 中执行以下命令。
 
 ```sh
-gh workflow run sharky.yml --ref main -f target=both -f mac=macos-26
+gh workflow run sharky.yml --ref main -f target=both -f mac=macos-15-intel
 ```
 
+- iOS 构建机可选 Intel 或 Apple 芯片。遇到队列超时，可单独用 `target=ios` 选择其他构建机。两种构建机都校验同一份 XcodeGen 2.49.1 压缩包。打包时用[独立工程](../../scripts/ios-unsigned.yml)链接 Cargo 生成的静态库，保留原应用标识，不改动本地调试工程。
 - iOS 包含 arm64 可执行文件，任务拆包核对名称、字体、图标、架构和未签名状态。安装前需要自行签名。
 - Windows x64 任务验证 MZ 头、NSIS 格式、内置程序和压缩包完整性。两项任务都将**包内安装文件**的 SHA-256 写入任务摘要及上传步骤名称。GitHub 的 artifact digest 对应外层 ZIP。
 - 新功能不依赖私有叠加层、官方中继或官方账号云服务。第三方服务本身仍需可用的登录状态和网络。定时任务只在应用能运行时执行。移动系统后台挂起和内存回收仍由系统控制。
