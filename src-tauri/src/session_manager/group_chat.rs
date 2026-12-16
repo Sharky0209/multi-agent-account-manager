@@ -2704,6 +2704,24 @@ impl SessionManager {
     }
   }
 
+  pub(super) fn expire_dot_watch(message: &mut GroupChatMessage) -> bool {
+    if message.status != GroupReplyStatus::Error || message.error.as_deref() == Some("已手动停止接力") {
+      return false;
+    }
+    let Some(task) = message.task.as_mut().filter(|task|
+      task.submission_unconfirmed && task.dot_receipt.is_some() && !task.dot_watch_expired)
+    else { return false };
+    task.dot_watch_expired = true;
+    let reason = message.error.as_deref().unwrap_or_default();
+    let prefix = if reason.contains("正在后台同步") || reason.is_empty() {
+      String::new()
+    } else {
+      format!("{reason}。")
+    };
+    message.error = Some(format!("{prefix}后台同步超时，可点「同步回复」继续查询原请求，不会重发"));
+    true
+  }
+
   /// Retry reads only. The receipt lives in SQLite, so app restarts do not
   /// require the user to send the message again.
   pub(super) fn watch_pending_dot(
@@ -2720,6 +2738,7 @@ impl SessionManager {
     tauri::async_runtime::spawn(async move {
       let end = tokio::time::Instant::now() + std::time::Duration::from_secs(600);
       let mut attempts = 0;
+      let mut pending = true;
       while !*rx.borrow() && tokio::time::Instant::now() < end {
         attempts += 1;
         tokio::select! {
@@ -2729,7 +2748,29 @@ impl SessionManager {
         if *rx.borrow() { break; }
         // Recovery atomically claims the original task and resumes its workflow.
         // It replaces our registry entry with the incremental follow-up watcher.
-        if mgr.recover_unconfirmed_group_reply(&app, &gid, &mid).await.is_ok() { break; }
+        if mgr.recover_unconfirmed_group_reply(&app, &gid, &mid).await.is_ok() {
+          pending = false;
+          break;
+        }
+        let locked = mgr.inner.lock().await;
+        let active = locked.store.group_chats.iter().find(|g| g.id == gid)
+          .and_then(|g| g.messages.iter().find(|m| m.id == mid))
+          .is_some_and(|m| m.status == GroupReplyStatus::Error
+            && m.error.as_deref() != Some("已手动停止接力")
+            && m.task.as_ref().is_some_and(|t| t.submission_unconfirmed && t.dot_receipt.is_some()));
+        if !active { pending = false; break; }
+      }
+      if pending && tokio::time::Instant::now() >= end {
+        let mut locked = mgr.inner.lock().await;
+        if !*rx.borrow() && locked.store.group_chats.iter_mut().find(|g| g.id == gid)
+          .and_then(|g| g.messages.iter_mut().find(|m| m.id == mid))
+          .is_some_and(Self::expire_dot_watch)
+        {
+          if let Err(err) = locked.persist_message(&mid) { locked.notice = Some(err); }
+          let snap = Self::snapshot_from_locked(&locked);
+          drop(locked);
+          mgr.emit_snapshot(&app, &snap);
+        }
       }
       if let Ok(mut map) = mgr.dot_followup_watchers.lock() {
         if map.get(&key).is_some_and(|(_, current)| current.same_channel(&tx)) {
@@ -2745,7 +2786,7 @@ impl SessionManager {
       for msg in &group.messages {
         if msg.status != GroupReplyStatus::Error || msg.error.as_deref() == Some("已手动停止接力")
           || now_ms().saturating_sub(msg.created_at_ms) > 24 * 60 * 60 * 1000
-          || !msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed && task.dot_receipt.is_some())
+          || !msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed && task.dot_receipt.is_some() && !task.dot_watch_expired)
         { continue; }
         if let Some(sender) = msg.sender.as_ref().filter(|sender| sender.provider_id.is_dot()) {
           self.watch_pending_dot(app, &group.id, &msg.id, &sender.uuid);
@@ -3351,6 +3392,7 @@ impl SessionManager {
         if let Some(task) = m.task.as_mut() {
           task.submission_unconfirmed = false;
           task.dot_receipt = None;
+          task.dot_watch_expired = false;
           task.muse_receipt = None;
           task.submitted_prompt = None;
           task.has_dispatch = has_dispatch;

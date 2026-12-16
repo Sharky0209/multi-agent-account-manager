@@ -14140,7 +14140,7 @@ function hasActiveGroupRelay(group: GroupChatRecord): boolean {
         m.status === "sending" ||
         m.status === "streaming" ||
         m.status === "waiting_approval" ||
-        (m.status === "error" && m.task?.submissionUnconfirmed && m.task.dotReceipt && m.error !== "已手动停止接力"))
+        (m.status === "error" && m.task?.submissionUnconfirmed && m.task.dotReceipt && !m.task.dotWatchExpired && m.error !== "已手动停止接力"))
   );
 }
 
@@ -14379,6 +14379,7 @@ function renderGroupMessagesHtml(
             const senderDisplayName = resolveGroupMessageSenderName(state, msg);
             const isRunning = (message: GroupChatMessage) =>
               message.status === "queued" || message.status === "sending" || message.status === "streaming";
+            const stopped = msg.error === "已手动停止接力";
             const unconfirmed = Boolean(msg.task?.submissionUnconfirmed);
             const isDot = senderKey?.providerId === "dot";
             const waitingDispatch = msg.task?.awaitDispatch && isRunning(msg);
@@ -14411,7 +14412,7 @@ function renderGroupMessagesHtml(
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
-                          ? `<span class="group-status-pill err">${unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
+                          ? `<span class="group-status-pill err">${stopped ? tHtml("已停止") : unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
                           : msg.task?.kind === "a2a_relay" ? `<span class="group-status-pill done">已完成</span>` : "";
             const stagePill = msg.stageLabel
               ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}${msg.task?.relayHopLimit != null && (msg.hopDepth || 0) > 0 ? ` · ${msg.hopDepth}/${msg.task.relayHopLimit === 0 ? "无限" : msg.task.relayHopLimit}` : ""}</span>`
@@ -14446,7 +14447,7 @@ function renderGroupMessagesHtml(
             const canSyncReply = Boolean(
               senderKey &&
                 !meta?.isExternal &&
-                !isRunning(msg) && msg.status !== "waiting_approval" &&
+                !isRunning(msg) && !stopped && msg.status !== "waiting_approval" &&
                 (isDot ? msg.task?.dotReceipt && unconfirmed
                   : senderKey.providerId === "muse" ? Boolean(msg.task?.museReceipt) : !isMobilePlatform(state.platform) && senderKey.providerId !== "cue")
             );

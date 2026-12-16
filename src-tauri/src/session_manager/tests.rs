@@ -2418,6 +2418,25 @@
   }
 
   #[test]
+  fn dot_watch_timeout_preserves_request_and_original_transport_error() {
+    let mut msg: GroupChatMessage = serde_json::from_value(serde_json::json!({
+      "id":"a","role":"assistant","error":"连接超时","task":{
+        "userMsgId":"u","prompt":"Hi","submissionUnconfirmed":true,
+        "dotReceipt":crate::protocol_dot::DotFollowupMeta::default()
+      }
+    })).unwrap();
+    msg.status = GroupReplyStatus::NeedsAuth;
+    assert!(!SessionManager::expire_dot_watch(&mut msg));
+    msg.status = GroupReplyStatus::Error;
+    assert!(SessionManager::expire_dot_watch(&mut msg));
+    assert!(!SessionManager::expire_dot_watch(&mut msg));
+    let reason = msg.error.unwrap();
+    assert!(reason.contains("连接超时") && reason.contains("不会重发"));
+    let task = msg.task.unwrap();
+    assert!(task.submission_unconfirmed && task.dot_receipt.is_some() && task.dot_watch_expired);
+  }
+
+  #[test]
   fn dot_group_claims_all_parts_across_groups_but_not_other_accounts() {
     let key = AccountKey { provider_id: ProviderId::dot(), uuid: "mine".into() };
     let other = AccountKey { provider_id: ProviderId::dot(), uuid: "other".into() };

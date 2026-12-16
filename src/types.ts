@@ -693,6 +693,7 @@ export interface GroupChatMessage {
     museReceipt?: { sessionId: string; nodeId: string };
     relayHopLimit?: number;
     dotReceipt?: object;
+    dotWatchExpired?: boolean;
     awaitDispatch?: boolean;
     hasDispatch?: boolean;
   };

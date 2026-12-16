@@ -1482,6 +1482,8 @@ pub struct GroupReplyTask {
   pub attachment: Option<GroupAttachment>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub dot_receipt: Option<crate::protocol_dot::DotFollowupMeta>,
+  #[serde(default)]
+  pub dot_watch_expired: bool,
   // A room can emit several remote messages for one answer. Retain their
   // IDs after the pending receipt is cleared so recovery cannot reclaim one.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1516,6 +1518,7 @@ impl GroupReplyTask {
       fallback_instruction: None,
       attachment: None,
       dot_receipt: None,
+      dot_watch_expired: false,
       claimed_dot_ids: Vec::new(),
       muse_receipt: None,
       submitted_prompt: None,

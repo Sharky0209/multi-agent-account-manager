@@ -2549,7 +2549,8 @@ impl SessionManager {
               | GroupReplyStatus::Streaming
               | GroupReplyStatus::WaitingApproval
           ) || (msg.status == GroupReplyStatus::Error && msg.task.as_ref().is_some_and(|task|
-            task.submission_unconfirmed && task.dot_receipt.is_some())))
+            task.submission_unconfirmed && !task.dot_watch_expired && task.dot_receipt.is_some()
+              && msg.error.as_deref() != Some("已手动停止接力"))))
         {
           stopped_msg_ids.push(msg.id.clone());
           if let Some(task) = &msg.task {
