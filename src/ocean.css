@@ -31,3 +31,10 @@
 .sharky-batch-row { border-top: 1px solid #29435c; padding-block: 6px; overflow-wrap: anywhere; }
 .sharky-batch-row.ok { color: #6fe7ee; }
 .sharky-batch-row.error { color: #ffb95d; }
+
+.sharky-tools-list { padding: 12px; flex: 1; overflow: auto; }
+.sharky-tools-list button { display: grid; gap: 6px; text-align: left; width: 100%; padding: 16px; background: #102944; color: #e3f6fc; border: 1px solid #448495; box-shadow: 3px 3px #050609; cursor: pointer; }
+.sharky-tools-list span { color: #86bdcb; font-size: 12px; }
+.sharky-tools-stage { display: grid; gap: 16px; align-content: center; justify-items: center; text-align: center; height: 100%; padding: 24px; background: #081423; color: #e3f6fc; overflow: auto; }
+.sharky-tools-stage :is(h2, p) { margin: 0; }
+.sharky-tools-stage code { padding: 8px 12px; background: #050609; color: #6fe7ee; }

@@ -30,6 +30,7 @@ export interface DesktopExtensionContext {
   rerender(): void;
   syncOverlay(): void;
   closeHostModal(): Promise<void>;
+  openGateway(): Promise<void>;
   clearUnread?(target: ExtensionUnreadTarget): boolean;
   getUnreadCount?(target: ExtensionUnreadTarget): number;
   t(text: string, ...args: Array<string | number>): string;
@@ -100,28 +101,27 @@ interface LocalExtensionModule {
   extensions?: DesktopExtension[];
 }
 
-const localModules = import.meta.glob<LocalExtensionModule>("./local/index.ts", {
+const localModules = import.meta.glob<LocalExtensionModule>(["./builtin/*/index.ts", "./local/index.ts"], {
   eager: true,
 });
 
 const loadedExtensions: DesktopExtension[] = [];
 for (const mod of Object.values(localModules)) {
-  if (Array.isArray(mod.extensions)) {
-    loadedExtensions.push(...mod.extensions);
-  }
-  if (Array.isArray(mod.default)) {
-    loadedExtensions.push(...mod.default);
-  } else if (mod.default) {
-    loadedExtensions.push(mod.default);
+  const entries = [...(mod.extensions ?? []), ...(Array.isArray(mod.default) ? mod.default : mod.default ? [mod.default] : [])];
+  for (const entry of entries) {
+    const ids = new Set(["chats", "contacts", "pools", "notes", ...getDesktopExtensionTabs().map((t) => t.id)]);
+    if (!entry.id || loadedExtensions.some((ext) => ext.id === entry.id)) continue;
+    const desktopTabs = entry.desktopTabs?.filter((tab) => {
+      if (!tab.id || ids.has(tab.id)) return false;
+      ids.add(tab.id);
+      return true;
+    });
+    loadedExtensions.push({ ...entry, desktopTabs });
   }
 }
 
 export function getDesktopExtensions(): readonly DesktopExtension[] {
   return loadedExtensions;
-}
-
-export function hasProExtensions(): boolean {
-  return loadedExtensions.length > 0;
 }
 
 export function getDesktopExtensionTabs(): DesktopExtensionTab[] {

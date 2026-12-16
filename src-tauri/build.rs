@@ -165,6 +165,9 @@ const APP_COMMANDS: &[&str] = &[
   "update_group_automation",
   "trigger_group_daily_report",
   "batch_import_accounts",
+  "get_local_gateway_status",
+  "update_local_gateway_config",
+  "test_local_gateway_pool",
   "stop_group_relay",
 ];
 

@@ -114,6 +114,15 @@ impl SessionManager {
     Ok(snap)
   }
 
+  #[cfg(desktop)]
+  pub(super) async fn gateway_probe_status(&self, app: &AppHandle, key: &AccountKey, proxy: Option<&Url>) -> bool {
+    if key.provider_id.is_cue() {
+      let Ok(cookie) = self.read_cue_cookie_header_for_key(app, key).await else { return false; };
+      return matches!(crate::protocol_cue::check_session(proxy, &cookie).await, ProtocolOutcome::Ok(_));
+    }
+    self.fetch_protocol_status(app, key).await.is_ok()
+  }
+
   async fn fetch_protocol_status(&self, app: &AppHandle, key: &AccountKey) -> Result<Status, RefreshError> {
     let (proxy, profile, thread) = {
       let locked = self.inner.lock().await;

@@ -173,6 +173,9 @@
     "allow-update-group-automation",
     "allow-trigger-group-daily-report",
     "allow-batch-import-accounts",
+    "allow-get-local-gateway-status",
+    "allow-update-local-gateway-config",
+    "allow-test-local-gateway-pool",
     "allow-stop-group-relay"
   ]
 }

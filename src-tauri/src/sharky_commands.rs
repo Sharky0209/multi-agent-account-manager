@@ -187,3 +187,65 @@ async fn batch_import_accounts(
     )
     .await
 }
+
+#[tauri::command]
+#[cfg_attr(mobile, allow(unused_variables))]
+async fn get_local_gateway_status(
+  webview: tauri::Webview,
+  mgr: State<'_, Arc<SessionManager>>,
+) -> Result<storage::LocalGatewayStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作本机网关".into());
+  }
+  #[cfg(desktop)]
+  {
+    Ok(mgr.gateway_status().await)
+  }
+  #[cfg(mobile)]
+  {
+    Err("本机 API 网关仅适用于桌面端".into())
+  }
+}
+
+#[tauri::command]
+#[cfg_attr(mobile, allow(unused_variables))]
+async fn update_local_gateway_config(
+  webview: tauri::Webview,
+  mgr: State<'_, Arc<SessionManager>>,
+  app: AppHandle,
+  config: storage::LocalGatewayConfig,
+  regenerate_key: bool,
+) -> Result<storage::LocalGatewayStatus, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作本机网关".into());
+  }
+  #[cfg(desktop)]
+  {
+    mgr.configure_gateway(&app, config, regenerate_key).await
+  }
+  #[cfg(mobile)]
+  {
+    Err("本机 API 网关仅适用于桌面端".into())
+  }
+}
+
+#[tauri::command]
+#[cfg_attr(mobile, allow(unused_variables))]
+async fn test_local_gateway_pool(
+  webview: tauri::Webview,
+  mgr: State<'_, Arc<SessionManager>>,
+  app: AppHandle,
+  pool_id: String,
+) -> Result<storage::LocalGatewayPoolTestResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可操作本机网关".into());
+  }
+  #[cfg(desktop)]
+  {
+    mgr.probe_pool(&app, &pool_id).await
+  }
+  #[cfg(mobile)]
+  {
+    Err("本机 API 网关仅适用于桌面端".into())
+  }
+}

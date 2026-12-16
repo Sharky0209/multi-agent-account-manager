@@ -71,6 +71,8 @@ mod cloud_sync;
 mod direct_chat;
 #[cfg(has_local_extensions)]
 pub(crate) use direct_chat::ResolvedBrainTarget;
+#[cfg(desktop)]
+mod gateway;
 mod group_chat;
 mod group_execution;
 pub(crate) mod group_tasks;
@@ -1031,6 +1033,8 @@ pub struct SessionManager {
   #[cfg(desktop)]
   local_mcp: Arc<crate::mcp_bridge::LocalMcpServerRuntime>,
   #[cfg(desktop)]
+  gateway: gateway::Runtime,
+  #[cfg(desktop)]
   #[cfg_attr(not(has_local_extensions), allow(dead_code))]
   pub(crate) im_channels: Arc<crate::im_channel::ImChannelRuntime>,
   self_hosted_rt: Arc<crate::self_hosted_sync::SelfHostedRealtimeRuntime>,
@@ -1161,6 +1165,8 @@ impl SessionManager {
       browser_bridge,
       #[cfg(desktop)]
       local_mcp,
+      #[cfg(desktop)]
+      gateway: gateway::Runtime::default(),
       #[cfg(desktop)]
       im_channels,
       self_hosted_rt,
@@ -2633,6 +2639,7 @@ impl SessionManager {
             .await;
         }
       }
+      self.restore_gateway(app).await;
       {
         let local_mcp_cfg = {
           let locked = self.inner.lock().await;

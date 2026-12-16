@@ -33,7 +33,6 @@ import {
   getDesktopExtensions,
   getDesktopExtensionTabs,
   hasActiveExtensionModal,
-  hasProExtensions,
   type DesktopExtensionContext,
   type DesktopExtensionTab,
   type ExtensionUnreadTarget,
@@ -465,7 +464,6 @@ type ModalMode =
       mcpTestResults: Record<string, McpToolTestResult>;
       gwEnabledDraft: boolean;
       gwPortDraft: number;
-      gwAllowLanDraft: boolean;
       gwShowKey?: boolean;
       gwStatus?: LocalGatewayStatus | null;
       gwEditingPoolId?: string | null;
@@ -3196,6 +3194,7 @@ function buildDesktopExtensionContext(state: ManagerSnapshot): DesktopExtensionC
   return {
     snapshot: state,
     activeTab: desktopTab,
+    openGateway: () => openBrainModal("gateway"),
     searchQuery: desktopSearchQuery,
     splitLeftVisible: isDesktopSplitLeftVisible(),
     splitRightVisible: isDesktopSplitRightVisible(),
@@ -9320,7 +9319,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const saving = Boolean(bModal.saving);
     const fetchingModels = Boolean(bModal.fetchingModels);
     const isDesktop = !isMobilePlatform(state.platform);
-    const activeTab = isDesktop ? (!hasProExtensions() && bModal.tab === "gateway" ? "model" : bModal.tab) : "model";
+    const activeTab = isDesktop ? bModal.tab : "model";
     const localBrainCandidates = getLocalBrainCandidates(state);
     const configuredBrainKeys = getConfiguredLocalBrainKeys(state);
     const hasSavedBrain =
@@ -9642,7 +9641,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         : `${gwApiKey.slice(0, 10)}••••••${gwApiKey.slice(-4)}`
       : t("保存后自动生成");
     const gwEligibleAccounts = state.accounts
-      .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState !== "logged_out")
+      .filter((a) => BRAIN_PROTOCOL_PROVIDERS.has(a.providerId) && a.authState === "authenticated")
       .sort((a, b) => a.alias.localeCompare(b.alias));
     const gwAccountMap = new Map(
       state.accounts.map((a) => [makeBrainKeyForAccount(a.providerId, a.uuid), a])
@@ -9690,7 +9689,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       <input type="checkbox" class="setting-checkbox" data-gw-pool-toggle-id="${escapeHtml(pool.id)}" ${pool.enabled ? "checked" : ""} ${saving ? "disabled" : ""} />
                       <span>${tHtml("启用")}</span>
                     </label>
-                    <button class="mini-btn" data-gw-pool-test-id="${escapeHtml(pool.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测试中...") : t("测试")}</button>
+                    <button class="mini-btn" data-gw-pool-test-id="${escapeHtml(pool.id)}" type="button" ${saving || testing ? "disabled" : ""}>${testing ? t("测速中…") : t("测速")}</button>
                     <button class="mini-btn" data-gw-pool-edit-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("编辑")}</button>
                     <button class="mini-link-btn danger" data-gw-pool-del-id="${escapeHtml(pool.id)}" type="button" ${saving ? "disabled" : ""}>${tHtml("删除")}</button>
                   </div>
@@ -9723,15 +9722,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <input class="modal-input" readonly value="${escapeHtml(gwEndpoint)}" />
           </div>
         </div>
-        <label class="modal-check-row">
-          <input id="gw-allow-lan-checkbox" class="setting-checkbox" type="checkbox" ${bModal.gwAllowLanDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-          <span>${tHtml("允许局域网设备访问（绑定 0.0.0.0，配合下方 API Key 鉴权）")}</span>
-        </label>
-        ${
-          gwSt?.lanUrls && gwSt.lanUrls.length > 0
-            ? `<div class="modal-hint">${tHtml("局域网访问地址：")}${escapeHtml(gwSt.lanUrls.join(" · "))}</div>`
-            : ""
-        }
+        <div class="modal-hint">仅监听 127.0.0.1。支持文本对话和 SSE，测速只检查池内账号状态，不发送聊天消息。</div>
         <div class="setting-field">
           <label class="modal-desc">${tHtml("API Key（Bearer / X-API-Key 鉴权）")}</label>
           <input class="modal-input" readonly value="${escapeHtml(gwMaskedKey)}" />
@@ -9814,7 +9805,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   <button class="settings-tab-btn${activeTab === "model" ? " active" : ""}" data-brain-tab="model" type="button" role="tab" aria-selected="${activeTab === "model" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("模型配置")}</button>
                   <button class="settings-tab-btn${activeTab === "computer" ? " active" : ""}" data-brain-tab="computer" type="button" role="tab" aria-selected="${activeTab === "computer" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("电脑控制")}</button>
                   <button class="settings-tab-btn${activeTab === "mcp" ? " active" : ""}" data-brain-tab="mcp" type="button" role="tab" aria-selected="${activeTab === "mcp" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("MCP 扩展")}</button>
-                  ${hasProExtensions() ? `<button class="settings-tab-btn${activeTab === "gateway" ? " active" : ""}" data-brain-tab="gateway" type="button" role="tab" aria-selected="${activeTab === "gateway" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("API 网关")}</button>` : ""}
+                  <button class="settings-tab-btn${activeTab === "gateway" ? " active" : ""}" data-brain-tab="gateway" type="button" role="tab" aria-selected="${activeTab === "gateway" ? "true" : "false"}" ${saving ? "disabled" : ""}>${tHtml("API 网关")}</button>
                 </div>
               `
               : ""
@@ -13624,7 +13615,7 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
   const defaultBrainId = isDesktop ? BUILTIN_BRAIN_AGENT_ID : MOBILE_BRAIN_AGENT_ID;
   const targetModal: Extract<ModalMode, { kind: "brain" }> = {
     kind: "brain",
-    tab: !isDesktop || (!hasProExtensions() && initialTab === "gateway") ? "model" : initialTab,
+    tab: isDesktop ? initialTab : "model",
     nameDraft: brain?.name ?? (isDesktop ? t("内置大脑") : t("本机内置大脑")),
     baseUrlDraft: brain?.baseUrl ?? "",
     apiKeyDraft: brain?.apiKey ?? "",
@@ -13658,7 +13649,6 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
     mcpTestResults: {},
     gwEnabledDraft: Boolean(gw?.enabled),
     gwPortDraft: gw?.port ?? 19735,
-    gwAllowLanDraft: Boolean(gw?.allowLan),
     gwShowKey: false,
     gwStatus: null,
     gwEditingPoolId: null,
@@ -13672,24 +13662,23 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
   await setModal(targetModal);
   if (!isMobilePlatform(snapshot?.platform)) {
     try {
-      const [perms, mcpSt, gwSt] = await Promise.all([
+      const [perms, mcpSt, gwSt] = await Promise.allSettled([
         invoke<DesktopPermissionStatus>("check_desktop_control_permissions"),
         invoke<LocalMcpStatus>("get_local_mcp_status"),
-        hasProExtensions()
-          ? invoke<LocalGatewayStatus>("plugin:pro|get_local_gateway_status")
-          : Promise.resolve<LocalGatewayStatus | null>(null),
+        invoke<LocalGatewayStatus>("get_local_gateway_status"),
       ]);
       if (modal === targetModal) {
-        targetModal.cuPerms = perms;
-        targetModal.localMcpStatus = mcpSt;
-        targetModal.localMcpEnabledDraft = mcpSt.enabled;
-        targetModal.localMcpPortDraft = mcpSt.port;
-        if (gwSt) {
-          targetModal.gwStatus = gwSt;
-          targetModal.gwEnabledDraft = gwSt.enabled;
-          targetModal.gwPortDraft = gwSt.port;
-          targetModal.gwAllowLanDraft = gwSt.allowLan;
+        if (perms.status === "fulfilled") targetModal.cuPerms = perms.value;
+        if (mcpSt.status === "fulfilled") {
+          targetModal.localMcpStatus = mcpSt.value;
+          targetModal.localMcpEnabledDraft = mcpSt.value.enabled;
+          targetModal.localMcpPortDraft = mcpSt.value.port;
         }
+        if (gwSt.status === "fulfilled") {
+          targetModal.gwStatus = gwSt.value;
+          targetModal.gwEnabledDraft = gwSt.value.enabled;
+          targetModal.gwPortDraft = gwSt.value.port;
+        } else if (targetModal.tab === "gateway") targetModal.error = String(gwSt.reason);
         rerenderPreservingScroll();
       }
     } catch {}
@@ -24292,11 +24281,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const cfg: LocalGatewayConfig = {
         enabled: cur.gwEnabledDraft,
         port: Math.max(1024, Math.min(65535, cur.gwPortDraft || 19735)),
-        allowLan: cur.gwAllowLanDraft,
+        allowLan: false,
         apiKey: cur.gwStatus?.apiKey || existingGw?.apiKey || "",
         pools: poolsOverride ?? existingGw?.pools ?? [],
       };
-      const st = await invoke<LocalGatewayStatus>("plugin:pro|update_local_gateway_config", {
+      const st = await invoke<LocalGatewayStatus>("update_local_gateway_config", {
         config: cfg,
         regenerateKey,
       });
@@ -24305,7 +24294,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         cur.gwStatus = st;
         cur.gwEnabledDraft = st.enabled;
         cur.gwPortDraft = st.port;
-        cur.gwAllowLanDraft = st.allowLan;
         showInlineNotice(successNotice || (regenerateKey ? t("网关密钥已重置") : t("网关配置已保存")));
       }
       return true;
@@ -24321,10 +24309,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#gw-enabled-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind !== "brain") return;
     modal.gwEnabledDraft = (ev.currentTarget as HTMLInputElement).checked;
-  });
-  document.querySelector<HTMLInputElement>("#gw-allow-lan-checkbox")?.addEventListener("change", (ev) => {
-    if (modal.kind !== "brain") return;
-    modal.gwAllowLanDraft = (ev.currentTarget as HTMLInputElement).checked;
   });
   document.querySelector<HTMLInputElement>("#gw-port-input")?.addEventListener("input", (ev) => {
     if (modal.kind !== "brain") return;
@@ -24508,7 +24492,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cur.error = undefined;
       rerenderPreservingScroll();
       try {
-        const res = await invoke<LocalGatewayPoolTestResult>("plugin:pro|test_local_gateway_pool", {
+        const res = await invoke<LocalGatewayPoolTestResult>("test_local_gateway_pool", {
           poolId: id,
         });
         if (modal === cur) cur.gwPoolTestResults[id] = res;

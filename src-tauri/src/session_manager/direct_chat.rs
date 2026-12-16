@@ -208,18 +208,12 @@ impl SessionManager {
       )
       .await
     } else if target_key.provider_id.is_muse() {
-      self
-        .send_muse_side_chat_with_tracking(
-          target_key,
-          "叠号网关旁聊",
-          proxy_url.as_ref(),
-          &cookie_header,
-          prompt,
-          attachments,
-          progress_tx.clone(),
-          None,
-        )
-        .await
+      // A chat completion carries its own context. Keep it out of direct
+      // and group conversations, and never approve tool calls through HTTP.
+      crate::protocol_muse::send_side_chat_stream_reply(
+        &target_key.uuid, &format!("Sharky API · {}", Uuid::new_v4().simple()),
+        proxy_url.as_ref(), &cookie_header, prompt, attachments, progress_tx.clone(), None, None,
+      ).await
     } else if target_key.provider_id.is_cue() {
       crate::protocol_cue::send_and_stream_reply(
         proxy_url.as_ref(),
@@ -278,17 +272,7 @@ impl SessionManager {
       )
     };
 
-    let outcome = auto_resolve_protocol_approvals(
-      &target_key.provider_id,
-      proxy_url.as_ref(),
-      &cookie_header,
-      None,
-      &self.auto_approve,
-      true,
-      initial_outcome,
-      progress_tx,
-    )
-    .await;
+    let outcome = initial_outcome;
     if matches!(outcome, crate::protocol_client::ProtocolOutcome::NeedsAuth(_)) {
       self.invalidate_windows_protocol_cookie_cache(&base_account_key(target_key));
       if target_key.provider_id.is_dot() {
