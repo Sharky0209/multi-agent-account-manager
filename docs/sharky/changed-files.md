@@ -2,7 +2,7 @@
 
 [功能和截图](README.md) · [验证结果](verification.md) · [GitHub 对比](https://github.com/Sharky0209/multi-agent-account-manager/compare/d3a228e...main)
 
-依据 `git diff --name-status --no-renames d3a228e` 统计，共 204 个路径，新增 66、修改 126、移除 12。移除文件链接指向上游版本。
+依据 `git diff --name-status --no-renames d3a228e` 统计，共 206 个路径，新增 68、修改 126、移除 12。移除文件链接指向上游版本。
 
 | 变更 | 仓库路径 |
 | --- | --- |
@@ -38,6 +38,7 @@
 | 新增 | [`docs/sharky/screenshots/mobile-swipe.png`](../../docs/sharky/screenshots/mobile-swipe.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-tasks.png`](../../docs/sharky/screenshots/mobile-tasks.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-unlimited.png`](../../docs/sharky/screenshots/mobile-unlimited.png) |
+| 新增 | [`docs/sharky/screenshots/native-260-hops.png`](../../docs/sharky/screenshots/native-260-hops.png) |
 | 新增 | [`docs/sharky/screenshots/native-3-hops.png`](../../docs/sharky/screenshots/native-3-hops.png) |
 | 新增 | [`docs/sharky/screenshots/native-unlimited.png`](../../docs/sharky/screenshots/native-unlimited.png) |
 | 新增 | [`docs/sharky/screenshots/small-group.png`](../../docs/sharky/screenshots/small-group.png) |
@@ -62,6 +63,7 @@
 | 新增 | [`scripts/fetch-zpix.mjs`](../../scripts/fetch-zpix.mjs) |
 | 新增 | [`scripts/sharky-desktop-e2e.py`](../../scripts/sharky-desktop-e2e.py) |
 | 新增 | [`scripts/sharky-smoke.mjs`](../../scripts/sharky-smoke.mjs) |
+| 新增 | [`scripts/sharky_import_checks.py`](../../scripts/sharky_import_checks.py) |
 | 修改 | [`scripts/sync-android-resources.mjs`](../../scripts/sync-android-resources.mjs) |
 | 修改 | [`src-tauri/Cargo.lock`](../../src-tauri/Cargo.lock) |
 | 修改 | [`src-tauri/Cargo.toml`](../../src-tauri/Cargo.toml) |

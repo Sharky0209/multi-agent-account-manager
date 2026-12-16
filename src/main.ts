@@ -25898,6 +25898,7 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("compositionend", finishComposition, true);
   document.addEventListener("focusout", finishComposition, true);
 
+  let queuedRelayPaint: ManagerSnapshot | null = null;
   await listen<[string, string, string]>("manager-stream-text", ({ payload: [key, id, content] }) => {
     if (!snapshot) return;
     const group = snapshot.groupChats.find((entry) => `group:${entry.id}` === key);
@@ -25908,6 +25909,7 @@ async function bootstrap(): Promise<void> {
       ?? chat?.archivedTopics?.flatMap((topic) => topic.messages).find((entry) => entry.id === id);
     if (!message || message.status !== "streaming") return;
     message.content = content;
+    if (group && queuedRelayPaint === snapshot && group.id === snapshot.activeGroupId) return;
     const container = document.querySelector<HTMLElement>(`.group-messages[data-chat-scroll-key="${CSS.escape(key)}"]`);
     if (!container) return;
     const body = container.querySelector<HTMLElement>(`.group-msg[data-msg-id="${CSS.escape(id)}"] .group-msg-text`);
@@ -25929,10 +25931,7 @@ async function bootstrap(): Promise<void> {
       await setModal({ kind: "cue-auth", providerId: payload.providerId, uuid: payload.uuid });
     }
   });
-  await listen<ManagerSnapshot>("manager-state-changed", (event) => {
-    snapshotEventSeq += 1;
-    const prevSnapshot = snapshot;
-    const nextSnapshot = event.payload;
+  function applyStateChange(prevSnapshot: ManagerSnapshot | null, nextSnapshot: ManagerSnapshot): void {
     if (imeComposing) {
       const ae = document.activeElement;
       if (!ae || (ae.tagName !== "INPUT" && ae.tagName !== "TEXTAREA")) {
@@ -26031,6 +26030,30 @@ async function bootstrap(): Promise<void> {
     }
     render();
     restoreScrollPosition();
+  }
+
+  await listen<ManagerSnapshot>("manager-state-changed", ({ payload: next }) => {
+    snapshotEventSeq += 1;
+    const prev = snapshot;
+    const gid = next.activeGroupId;
+    // One fast handoff can emit several complete snapshots before a frame is
+    // visible. Keep every message in the newest state, but draw it only once.
+    if (gid && prev?.activeGroupId === gid && modal.kind === "none" && !suppressStateChangedRenderDuringSetModal &&
+        next.groupChats.find(g => g.id === gid)?.messages.at(-1)?.task?.kind === "a2a_relay") {
+      snapshot = next;
+      syncViewModeFromSnapshot(next);
+      if (next.activeAccount || !next.switchingAccount) optimisticSwitching = null;
+      const scheduled = queuedRelayPaint !== null;
+      queuedRelayPaint = next;
+      if (!scheduled) requestAnimationFrame(() => {
+        const latest = queuedRelayPaint;
+        queuedRelayPaint = null;
+        // A command, group switch or new modal may have superseded this frame.
+        if (latest && snapshot === latest) applyStateChange(prev, latest);
+      });
+      return;
+    }
+    applyStateChange(prev, next);
   });
 
   await listen<DownloadNoticeEvent>("download-event", (event) => {

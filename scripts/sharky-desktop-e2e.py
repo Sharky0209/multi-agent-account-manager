@@ -45,14 +45,14 @@ class Desktop:
         self.session = None
         self.http = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
-    def request(self, path, data=None, method=None):
+    def request(self, path, data=None, method=None, timeout=40):
         req = urllib.request.Request(
             self.url + path, method=method,
             data=json.dumps(data).encode() if data is not None else None,
             headers={"Content-Type": "application/json"},
         )
         try:
-            with self.http.open(req, timeout=40) as res:
+            with self.http.open(req, timeout=timeout) as res:
                 return json.load(res)["value"]
         except urllib.error.HTTPError as err:
             message = json.load(err)["value"]["message"]
@@ -64,7 +64,7 @@ class Desktop:
         except urllib.error.URLError:
             return False
 
-    def start(self):
+    def start(self, expected_accounts=0):
         eventually(self.ready)
         response = self.request("/session", {"capabilities": {"alwaysMatch": {
             "webkitgtk:browserOptions": {"binary": str(self.binary), "args": []}
@@ -78,7 +78,7 @@ class Desktop:
             ' && document.fonts.status==="loaded" && document.fonts.check("24px Zpix","Sharky")'
         ))
         assert self.js("return location.protocol") == "tauri:"
-        assert self.call()["accounts"] == 0
+        assert self.call()["accounts"] == expected_accounts
 
     def close(self):
         if self.session:
@@ -96,8 +96,9 @@ class Desktop:
             "script": """
               const [cmd, params, done] = arguments;
               window.__TAURI_INTERNALS__.invoke(cmd, params).then(s => {
-                if (cmd === "get_local_gateway_status") return done(s);
+                if (cmd === "get_local_gateway_status" || cmd === "load_chat_history") return done(s);
                 done({accounts:s.accounts.length, active:s.activeGroupId, groups:s.groupChats,
+                      starts:s.historyStarts,
                       prompts:s.promptTemplates.map(p=>p.shortcut),
                       agents:s.externalAgents.map(a=>[a.id,a.name])});
               }, e=>done({failure:String(e)}));
@@ -193,6 +194,11 @@ def check_gateway(ui):
     eventually(status, lambda s: not s["running"] and not s["enabled"])
     with socket.socket() as sock:
         assert sock.connect_ex(("127.0.0.1", port)) != 0
+    eventually(lambda: ui.js('return !!q("#modal-cancel-btn:not(:disabled)")'))
+    ui.js('q("#modal-cancel-btn").click()')
+    eventually(lambda: ui.js('return !q(".inline-modal")'))
+    ui.js('q("[data-chat-filter=all]").click()')
+    eventually(lambda: ui.js('return !!q(".wx-rail-btn.active[data-chat-filter=all]")'))
     print("Gateway UI passed: 401 / 200, key rotation, port closed", flush=True)
 
 
@@ -222,7 +228,7 @@ class Replies(http.server.BaseHTTPRequestHandler):
             text = f"第{n}步的验收结果已记录。"
             if mode == "echo" and n < 8:
                 text = "收到。@" + NAMES[1 - index]
-            elif n < {"long": 11, "limited": 9, "retry": 2, "pause": 4}.get(mode, 0):
+            elif n < {"stress": 261, "long": 11, "limited": 9, "retry": 2, "pause": 4}.get(mode, 0):
                 text += f" @{NAMES[(index + 1) % 3]} 请继续核对。"
             obj = {"choices": [{"message": {"role": "assistant", "content": text}, "finish_reason": "stop"}]}
         encoded = json.dumps(obj).encode()
@@ -236,7 +242,7 @@ class Replies(http.server.BaseHTTPRequestHandler):
             pass  # The client cancelled a delayed reply.
 
 
-def check_groups(ui, fixture, timers):
+def check_groups(ui, fixture, timers, stress):
     call = ui.call
 
     keys = []
@@ -315,7 +321,9 @@ def check_groups(ui, fixture, timers):
     paused = group("海岸验收 手动停止", 0)
     send(paused, "pause")
     eventually(lambda: fixture.trace)
-    call("stop_group_relay", groupId=paused)
+    eventually(lambda: ui.js('return !!q("#group-stop-relay-btn:not(:disabled)")'))
+    ui.js('q("#group-stop-relay-btn").click()')
+    assert finished(paused, "blocked")["messages"][-1]["error"] == "已手动停止接力"
     fixture.release.set()
     time.sleep(0.25)
     assert finished(paused, "blocked")["messages"][-1]["error"] == "已手动停止接力"
@@ -339,8 +347,42 @@ def check_groups(ui, fixture, timers):
     assert sorted(fixture.trace) == [0, 1, 2]
     print("Single-hop 503 retry and parallel Hi to three loopback models passed", flush=True)
 
+    limits = {3: limited}
+    if stress:
+        for limit in (1, 2, 4, 5, 0):
+            gid = limits[limit] = group("海岸验收 " + (f"{limit} 跳" if limit else "无限跳"), limit)
+            depth = limit or 260
+            started = time.monotonic()
+            send(gid, "limited" if limit else "stress")
+            eventually(lambda: len(fixture.trace) >= depth + 1, seconds=120)
+            current = finished(gid, "done")
+            assert fixture.trace == [i % 3 for i in range(depth + 1)]
+            assert current["messages"][-1]["hopDepth"] == current["taskCards"][0]["hopCount"] == depth
+            print(f"Limit {limit or 'unlimited'}: {len(fixture.trace)} calls, {depth} handoffs "
+                  f"in {time.monotonic() - started:.2f}s", flush=True)
+
     ui.close()
     ui.start()
+    if stress:
+        for limit, gid in limits.items():
+            current = ui.group(gid)
+            assert current["maxRelayHops"] == limit
+            assert current["taskCards"][0]["hopCount"] == (limit or 260)
+        # Read the older pages too. A correct final counter alone cannot prove
+        # that every intermediate handoff was kept on disk.
+        gid = limits[0]
+        owner = "group:" + gid
+        before = call()["starts"].get(owner, 0)
+        messages = ui.group(gid)["messages"]
+        while before > 0:
+            page = call("load_chat_history", owner=owner, before=before)
+            assert 0 < len(page) <= before
+            messages = page + messages
+            before -= len(page)
+        assert len({m["id"] for m in messages}) == len(messages) == 262
+        assert [m.get("hopDepth", 0) for m in messages if m["role"] == "assistant"] == list(range(261))
+        ui.select(gid, "无限跳", "native-260-hops")
+        print("Six settings and 262 distinct messages verified after restart", flush=True)
     assert ui.group(board)["relayTemplates"][0]["name"] == "检查手册"
     assert ui.group(long)["taskCards"][0]["hopCount"] == 10
     assert ui.group(limited)["taskCards"][0]["hopCount"] == 3
@@ -365,9 +407,16 @@ if __name__ == "__main__":
                         default=Path("src-tauri/target/debug/multi-agent-account-manager"))
     parser.add_argument("--shots", type=Path, help="Directory for synthetic local screenshots")
     parser.add_argument("--timers", action="store_true", help="Also wait for two real reminder intervals")
+    parser.add_argument("--stress", action="store_true", help="Exercise all six limits and 260 local handoffs")
+    parser.add_argument("--imports", action="store_true", help="Also test legacy backups and 100 local cookie files (requires cryptography)")
     options = parser.parse_args()
     if not __debug__ or not options.binary.is_file():
         parser.error("Use standard Python and build the Tauri binary first")
+    if options.imports:
+        from sharky_import_checks import check_backup, check_batch
+        for check in (check_backup, check_batch):
+            with isolated_desktop(options.binary.resolve(), None) as desktop:
+                check(desktop)
     with isolated_desktop(options.binary.resolve(), options.shots) as desktop:
         assert desktop.call()["prompts"] == [
             "sum", "tr", "code", "polish", "派单", "验收", "根治", "汇报", "文案", "查表",
@@ -378,7 +427,7 @@ if __name__ == "__main__":
             server.release = threading.Event()
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
-                check_groups(desktop, server, options.timers)
+                check_groups(desktop, server, options.timers, options.stress)
             finally:
                 server.release.set()
                 server.shutdown()

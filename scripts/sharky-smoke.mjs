@@ -100,7 +100,7 @@ function fixture({ platform, group }) {
   let sequence = 0;
   const callbacks = new Map();
   window.__sharkyCalls = [];
-  let publish;
+  let publish, stream;
   window.__testSnapshot = (event) => {
     if (event === "avatar") accounts[8].avatarUrl = picture(6);
     if (event === "standalone") accounts[0].proxyUrl = location.origin + "/?hidden=sample";
@@ -113,7 +113,9 @@ function fixture({ platform, group }) {
     if (event === "expired") accounts[8].authState = "logged_out";
     if (event === "pending") messages[3].status = "streaming";
     if (event === "done") messages[3].status = "done";
+    if (event === "switch") state.activeGroupId = "studio";
     publish({ payload: structuredClone(state) });
+    if (event === "pending") stream({ payload: ["group:coast", "m-3", "本轮正在汇总"] });
   };
   window.__TAURI_INTERNALS__ = {
     metadata: { currentWindow: { label: "main" }, currentWebview: { label: "manager" } },
@@ -124,6 +126,7 @@ function fixture({ platform, group }) {
       window.__sharkyCalls.push({ cmd, args });
       if (cmd === "plugin:event|listen") {
         if (args.event === "manager-state-changed") publish = callbacks.get(args.handler);
+        if (args.event === "manager-stream-text") stream = callbacks.get(args.handler);
         return ++sequence;
       }
       if (cmd === "stop_group_relay") messages[3].status = "error";
@@ -262,6 +265,29 @@ async function checkProse(page, mobile) {
     assert.equal(bottom, "0px");
     assert.equal(gap, mobile ? "10px" : "14px");
   }
+}
+
+async function checkRelayPaint(page) {
+  // A fast local model can emit many complete snapshots before the next paint.
+  const draws = await page.evaluate(async () => {
+    let count = 0;
+    const observer = new MutationObserver(changes => { count += changes.length; });
+    observer.observe(document.querySelector("#app"), { childList: true });
+    for (let i = 0; i < 40; ++i) window.__testSnapshot(i % 2 ? "pending" : "done");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    observer.disconnect();
+    return count;
+  });
+  assert.equal(draws, 1);
+  assert.match(await page.locator('[data-msg-id="m-3"] .group-msg-text').innerText(), /本轮正在汇总/);
+  await page.waitForSelector("#group-stop-relay-btn");
+  await page.evaluate(async () => {
+    window.__testSnapshot("done");
+    window.__testSnapshot("switch");
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  });
+  assert.match(await page.locator(".group-messages").innerText(), /剪辑清单/);
+  assert.equal(await page.locator("#group-stop-relay-btn").count(), 0);
 }
 
 async function checkSwipe(page) {
@@ -464,6 +490,10 @@ try {
   await checkKeyboard(mobile, "#cue-direct-input", "mobile-direct-keyboard");
 
   const group = await open("ios", true, 393, 852);
+  await checkRelayPaint(group);
+  await group.reload();
+  await group.waitForSelector("#group-chat-input");
+  await group.evaluate(() => document.fonts.ready);
   await shot(group, "mobile-group");
   await checkProse(group, true);
   assert.equal(await group.locator(".group-composer #group-live-status-slot,.wx-detail-drawer").count(), 0);

@@ -18,9 +18,9 @@
 
 ### 桌面程序重启后的 A2A 实测
 
-[真实应用的 3 跳群](screenshots/native-3-hops.png) · [真实应用的无限跳群](screenshots/native-unlimited.png) · [本机测试脚本](../../scripts/sharky-desktop-e2e.py)
+[上限 3 跳](screenshots/native-3-hops.png) · [无限跳交接 10 次](screenshots/native-unlimited.png) · [无限跳交接 260 次](screenshots/native-260-hops.png) · [本机测试脚本](../../scripts/sharky-desktop-e2e.py)
 
-这两张截图来自独立的 Linux Tauri 应用进程，前端通过正式命令读取 SQLite。三位 API 成员使用只监听本机的固定测试服务。3 跳群收到起步回复和 3 次交接，无限跳群完成 10 次交接。重启应用并来回切群后分别截图。真实 Dot 和 Muse 的服务响应仍需账号验收。
+这三张截图来自重启后的 Linux Tauri 程序，前端通过正式命令读取 SQLite。三个 API 成员只调用本机模拟服务。1 到 5 跳逐档核对通过。无限跳组由最后一位停止点名，长链组共 262 条消息，包括用户原文、起步回复和 260 次交接。重启后逐页检查了全部消息的唯一 ID 和跳数。真实 Dot 和 Muse 的服务响应仍需账号验收。
 
 ## 需求与代码
 
@@ -50,7 +50,7 @@
 | 20 键盘 | iOS 对应用内 WKWebView 的输入附件做局部处理，移除 Done 工具条。单聊、群聊跟踪可视视口和高度变化，最新消息随输入区保持可见。 | `SharkyPages.swift`、`AccountSessionPlugin.swift`、`AccountWebViewController.swift`、[chatViewport.ts](../../src/chatViewport.ts)、`src/ocean.css` |
 | 21 Muse 群隔离 | 每组「群 ID + 账号」绑定独立旁聊。发送前记录会话和本轮用户节点。流式、历史恢复、审批和重试核验轮次。旧主聊链接或其他成员的绑定拒绝复用。 | [sharky_sessions.rs](../../src-tauri/src/protocol_muse/sharky_sessions.rs)、`protocol_muse.rs`、`sm/group_chat.rs` 的 `store_muse_group_turn`、`sm/group_execution.rs` |
 | 22 链式 A2A | 先选起步成员，一人回复后按 @ 逐跳交接。显示每跳状态，失败可重试，指定成员离线时明确失败。按群持久化跳数，指挥官轮数独立。 | `sm/group_execution.rs` 的 `select_a2a_relay_targets`、`sm/group_chat.rs` 的 `check_group_recipient`、`storage/database.rs`、`src/main.ts` |
-| 23 无限跳 | 点模式行右侧按钮，选 1、2、3、4、5 或无限跳。0 专指无限，继续沿用防空转熔断，运行中可停止。每次发送记录本轮上限，切群或重启保留选择。 | `storage.rs` 的 `relay_can_continue`、`sm/group_execution.rs` 的 `should_circuit_break_a2a_pingpong` 和 `stop_group_relay`、`src/main.ts` 的 `workflowLimit` |
+| 23 无限跳 | 点模式行右侧按钮，选 1、2、3、4、5 或无限跳。0 专指无限，继续沿用防空转熔断，运行中可停止。每次发送记录本轮上限，切群或重启保留选择。快速交接时，同一帧只重绘最新状态，逐跳记录仍然保留。 | `storage.rs` 的 `relay_can_continue`、`sm/group_execution.rs` 的 `should_circuit_break_a2a_pingpong` 和 `stop_group_relay`、`src/main.ts` 的 `workflowLimit` 和 `queuedRelayPaint` |
 | 24 原版布局 | 任务抽屉默认关闭。底部保留模式行、横向滚动成员行和输入行。用上游相同消息在 WebKit 测量气泡、行距和头像。 | `src/main.ts` 的 `group-open-tasks-drawer-btn`、`group-workflow-bar`、`group-target-chips`、`src/ocean.css` |
 | 25 群聊右滑 | 非交互的聊天区域向右拖动，露出下方真实消息列表。松手严格超过一半才退出，半程以内或取消时复位。成员横滑、表单、抽屉各自处理手势。 | [groupSwipe.ts](../../src/groupSwipe.ts)、`src/main.ts`、`src/ocean.css`、`scripts/sharky-smoke.mjs` |
 
@@ -65,6 +65,8 @@ gh workflow run sharky.yml --ref main -f target=both -f mac=macos-26
 - iOS 包含 arm64 可执行文件，任务拆包核对名称、字体、图标、架构和未签名状态。安装前需要自行签名。
 - Windows x64 任务验证 MZ 头、NSIS 格式、内置程序和压缩包完整性。两项任务都将**包内安装文件**的 SHA-256 写入任务摘要及上传步骤名称。GitHub 的 artifact digest 对应外层 ZIP。
 - 新功能不依赖私有叠加层、官方中继或官方账号云服务。第三方服务本身仍需可用的登录状态和网络。定时任务只在应用能运行时执行。移动系统后台挂起和内存回收仍由系统控制。
+
+本机还验证了旧版备份、批量导入及专属代理失败的情况，详见[验证记录](verification.md)及[导入测试脚本](../../scripts/sharky_import_checks.py)。
 
 ### 需要真实设备和账号的检查
 
