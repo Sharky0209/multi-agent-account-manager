@@ -2496,7 +2496,8 @@ impl SessionManager {
         0,
         resolved_id,
         None,
-        dot_avatar.or(sess.avatar_url),
+        // A login photo belongs to the operator, not necessarily this Dot.
+        dot_avatar,
         dot_quota.summary,
         dot_quota.remaining_percent,
         dot_quota.detail,

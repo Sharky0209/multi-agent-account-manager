@@ -660,12 +660,17 @@ pub async fn read_media_bytes(response: &mut reqwest::Response, max_bytes: usize
 pub fn profile_avatar_url(value: &serde_json::Value) -> Option<String> {
   // Only look in account identity objects. Messages and nested team members
   // can contain other people's pictures.
-  for path in ["/user", "/data/user", "/profile", "/data/profile", "/viewer", "/data", ""] {
+  for path in ["/user", "/data/user", "/profile", "/data/profile", "/viewer", "/data/viewer",
+    "/account", "/data/account", "/data", ""] {
     let Some(obj) = value.pointer(path) else { continue };
-    for key in ["avatar_url", "avatarUrl", "profile_pic_url", "profilePictureUrl", "picture", "image", "avatar"] {
-      if let Some(raw) = obj.get(key).and_then(|v| v.as_str()).map(str::trim)
-        .filter(|s| s.starts_with("https://") || s.starts_with("data:image/"))
-      { return Some(raw.to_string()); }
+    for key in ["avatar_url", "avatarUrl", "profile_pic_url", "profile_picture_url",
+      "profilePictureUrl", "profile_picture", "profilePicture", "picture", "image", "avatar"] {
+      let Some(field) = obj.get(key) else { continue };
+      for attr in ["", "/url", "/uri", "/data/url", "/snapshot/url"] {
+        if let Some(raw) = field.pointer(attr).and_then(|v| v.as_str()).map(str::trim)
+          .filter(|s| s.starts_with("https://") || s.starts_with("data:image/"))
+        { return Some(raw.to_string()); }
+      }
     }
   }
   None
@@ -679,8 +684,8 @@ pub async fn account_avatar(
   if !is_safe_public_url(&url, true) { return None; }
   tokio::time::timeout(Duration::from_secs(8), async {
     let mut resp = fetch_media_response(proxy_url, provider, cookie, &url).await?;
-    let bytes = read_media_bytes(&mut resp, 340_000).await?;
-    crate::protocol_dot::encode_avatar_data_url(None, &bytes)
+    let bytes = read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;
+    tokio::task::spawn_blocking(move || crate::protocol_dot::encode_avatar_data_url(None, &bytes)).await.ok()?
   }).await.ok().flatten()
 }
 
@@ -708,6 +713,19 @@ pub async fn fetch_media_as_data_url(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn profile_avatar_ignores_other_members_and_follows_changes() {
+    let mut body = serde_json::json!({
+      "members":[{"avatar_url":"https://example.com/other"}],
+      "messages":[{"picture":"https://example.com/wrong"}]
+    });
+    assert!(profile_avatar_url(&body).is_none());
+    body["data"] = serde_json::json!({"user":{"profile_picture":{"uri":"https://example.com/a"}}});
+    assert_eq!(profile_avatar_url(&body).as_deref(), Some("https://example.com/a"));
+    body["data"]["user"] = serde_json::json!({"picture":{"data":{"url":"https://example.com/b"}}});
+    assert_eq!(profile_avatar_url(&body).as_deref(), Some("https://example.com/b"));
+  }
 
   #[test]
   fn extract_markdown_media_deduplicates_and_classifies() {

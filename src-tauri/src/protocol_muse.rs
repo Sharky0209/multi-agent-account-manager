@@ -214,7 +214,6 @@ async fn start_fresh_session(conn: &mut MuseNoiseConn, clean_title: &str) -> Res
 
 #[derive(Debug, Clone)]
 pub struct MuseAccountStatus {
-  pub avatar_url: Option<String>,
   pub quota_text: Option<String>,
   pub quota_percent: Option<u8>,
   pub quota_detail: Option<QuotaDetail>,
@@ -316,7 +315,7 @@ fn muse_headers(cookie_header: &str) -> reqwest::header::HeaderMap {
   h
 }
 
-async fn checked_profile(
+pub(crate) async fn checked_profile(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
 ) -> ProtocolOutcome<Value> {
@@ -694,12 +693,8 @@ pub async fn fetch_account_status(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
 ) -> ProtocolOutcome<MuseAccountStatus> {
-  let profile = match checked_profile(proxy_url, cookie_header).await {
-    ProtocolOutcome::NeedsAuth(msg) => return ProtocolOutcome::NeedsAuth(msg),
-    ProtocolOutcome::FallbackWebView(msg) => return ProtocolOutcome::FallbackWebView(msg),
-    ProtocolOutcome::Ok(profile) => profile,
-    ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-  };
+  // Profile and subscription are independent. The caller has checked the
+  // identity first, so a changed subscription API cannot hide an avatar.
   let client = match build_protocol_http_client(proxy_url, 15) {
     Ok(c) => c,
     Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 额度客户端初始化失败：{e}")),
@@ -726,7 +721,6 @@ pub async fn fetch_account_status(
 
   match parsed {
     Ok((quota_text, quota_percent, detail)) => ProtocolOutcome::Ok(MuseAccountStatus {
-      avatar_url: crate::protocol_client::profile_avatar_url(&profile),
       quota_text, quota_percent, quota_detail: Some(detail),
     }),
     Err(SubscriptionError::Auth) => ProtocolOutcome::NeedsAuth("Muse 额度授权已过期，请重新登录".into()),

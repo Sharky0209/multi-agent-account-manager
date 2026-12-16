@@ -2418,6 +2418,27 @@
   }
 
   #[test]
+  fn dot_group_claims_all_parts_across_groups_but_not_other_accounts() {
+    let key = AccountKey { provider_id: ProviderId::dot(), uuid: "mine".into() };
+    let other = AccountKey { provider_id: ProviderId::dot(), uuid: "other".into() };
+    let groups: Vec<GroupChatRecord> = serde_json::from_value(serde_json::json!([{
+      "id":"first", "name":"test", "messages":[
+        {"id":"a","role":"assistant","sender":key,
+         "task":{"userMsgId":"u1","prompt":"Hi","claimedDotIds":["p1","p2"]}},
+        {"id":"b","role":"assistant","sender":key,"remoteId":"p3"}
+      ]
+    }])).unwrap();
+    let taken = |account: &AccountKey, id: &str, rid: &str|
+      SessionManager::dot_reply_claimed_elsewhere(&groups, account, id, &[rid.into()]);
+    for id in ["p1", "p2", "p3"] {
+      assert!(taken(&key, "new", id));
+      assert!(!taken(&other, "new", id));
+    }
+    assert!(!taken(&key, "a", "p2"));
+    assert!(!taken(&key, "new", "p4"));
+  }
+
+  #[test]
   fn a2a_unlimited_keeps_single_handoff_without_revisit_or_byte_ceiling() {
     for limit in 1..=5 {
       assert!(relay_can_continue(limit, u64::from(limit - 1)));

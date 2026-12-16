@@ -241,6 +241,17 @@ fn build_backend_api_headers(session: &DotSessionInfo) -> reqwest::header::Heade
   h
 }
 
+fn dot_auth_expired(body: &Value, message: &str) -> bool {
+  [Some(message), body.pointer("/detail/code").and_then(Value::as_str),
+    body.pointer("/error/code").and_then(Value::as_str), body.pointer("/error/message").and_then(Value::as_str),
+    body["code"].as_str()].into_iter().flatten().any(|s| {
+    let text = s.to_ascii_lowercase().replace(['_', '-'], " ");
+    ["token expired", "token has expired", "token is expired", "expired token", "invalid token",
+      "session expired", "session has expired", "unauthenticated", "invalid session",
+      "invalid access token", "鉴权已过期", "登录已过期"].iter().any(|needle| text.contains(needle))
+  })
+}
+
 async fn backend_api_json(
   client: &reqwest::Client,
   proxy_url: Option<&Url>,
@@ -315,7 +326,7 @@ async fn backend_api_json(
       status.as_u16(), crate::protocol_client::format_reqwest_error(&e))),
   };
   if is_cloudflare_html(status, &ctype, &raw) {
-    return ProtocolOutcome::FallbackWebView("Dot 接口触发风控验证，请稍后重试".to_string());
+    return ProtocolOutcome::FallbackWebView(format!("Dot 接口触发风控验证（HTTP {}），请稍后重试", status.as_u16()));
   }
   let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
   if status.as_u16() == 401 {
@@ -336,11 +347,8 @@ async fn backend_api_json(
         .or_else(|| parsed.get("message")),
     )
     .unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string());
-    let lowered = msg.to_ascii_lowercase();
-    if ["token expired", "token_expired", "invalid token", "invalid_token", "unauthenticated", "鉴权已过期"]
-      .iter().any(|needle| lowered.contains(needle))
-    {
-      return ProtocolOutcome::NeedsAuth(msg);
+    if dot_auth_expired(&parsed, &msg) {
+      return ProtocolOutcome::NeedsAuth("ChatGPT Dot 鉴权已过期，请重新登录".to_string());
     }
     return ProtocolOutcome::FallbackWebView(format!("Dot 接口返回 HTTP 403：{msg}"));
   }
@@ -492,10 +500,11 @@ pub fn extract_dot_avatar_candidates(
   push_unique(profile.avatar_url.clone());
 
   if let Some(members) = room_val.and_then(|v| v.get("members")).and_then(|m| m.as_array()) {
-    let matched = members
-      .iter()
-      .find(|m| non_empty_str(m.get("aeon_id")).as_deref() == Some(profile.id.as_str()))
-      .or_else(|| members.iter().find(|m| non_empty_str(m.get("aeon_id")).is_some()));
+    // Room rosters can include other Dots and the human who owns this
+    // account. A stale cached photo is safer than a different identity.
+    let matched = members.iter().find(|m| {
+      non_empty_str(m.get("aeon_id")).as_deref() == Some(profile.id.as_str())
+    });
 
     if let Some(member) = matched {
       push_unique(extract_snapshot_asset_pointer(member));
@@ -551,10 +560,23 @@ pub fn detect_image_mime(content_type: Option<&str>, bytes: &[u8]) -> Option<&'s
 }
 
 pub fn encode_avatar_data_url(content_type: Option<&str>, bytes: &[u8]) -> Option<String> {
-  if bytes.is_empty() || bytes.len() > 340_000 {
-    return None;
-  }
-  let mime = detect_image_mime(content_type, bytes)?;
+  if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 { return None; }
+  let mut mime = detect_image_mime(content_type, bytes)?;
+  // Keep snapshots small even for original-size JPEG/PNG profile photos.
+  // Limit dimensions before decoding any remote data.
+  let mut preview = std::io::Cursor::new(Vec::new());
+  let bytes = if bytes.len() > 64 * 1024 && matches!(mime, "image/png" | "image/jpeg") {
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(64 * 1024 * 1024);
+    reader.limits(limits);
+    reader.decode().ok()?.thumbnail(128, 128).write_to(&mut preview, image::ImageFormat::Png).ok()?;
+    mime = "image/png";
+    preview.get_ref().as_slice()
+  } else { bytes };
+  if bytes.len() > 340_000 { return None; }
   let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
   let data_url = format!("data:{mime};base64,{b64}");
   if data_url.len() < 480_000 {
@@ -622,7 +644,9 @@ async fn download_avatar_as_data_url(
     return None;
   };
 
+  if !crate::protocol_client::is_safe_public_url(&resolved_url, true) { return None; }
   let parsed = Url::parse(&resolved_url).ok()?;
+  if !parsed.username().is_empty() || parsed.password().is_some() { return None; }
   let is_openai_host = parsed
     .host_str()
     .map(|h| {
@@ -638,7 +662,7 @@ async fn download_avatar_as_data_url(
   if is_openai_host {
     req = req.headers(build_backend_api_headers(session));
   }
-  let resp = req.send().await.ok()?;
+  let mut resp = req.send().await.ok()?;
   if !resp.status().is_success() {
     return None;
   }
@@ -647,8 +671,8 @@ async fn download_avatar_as_data_url(
     .get(reqwest::header::CONTENT_TYPE)
     .and_then(|v| v.to_str().ok())
     .map(ToString::to_string);
-  let bytes = resp.bytes().await.ok()?;
-  encode_avatar_data_url(ctype.as_deref(), &bytes)
+  let bytes = crate::protocol_client::read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;
+  tokio::task::spawn_blocking(move || encode_avatar_data_url(ctype.as_deref(), &bytes)).await.ok()?
 }
 
 pub async fn fetch_dot_avatar_data_url(
@@ -809,6 +833,7 @@ pub struct DotRoomMessage {
 }
 
 mod followup;
+#[cfg(test)]
 use followup::confirmed_reply as extract_confirmed_room_reply;
 
 #[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1083,12 +1108,25 @@ async fn send_and_receive_via_messaging_room(
   await_dispatch: bool,
 ) -> ProtocolOutcome<DotSendResult> {
   let canonical_url = format!("https://chatgpt.com/dots/{dot_id}");
-  let room_info = match fetch_room_info(client, proxy_url, session, room_id).await {
+  let mut room_info = match fetch_room_info(client, proxy_url, session, room_id).await {
     ProtocolOutcome::Ok(info) => info,
     ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(_) => RoomInfoSnapshot::default(),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
+
+  if group_checkpoint.is_some() && room_info.baseline_msg_ids.is_empty() {
+    match backend_api_json(client, proxy_url, session, reqwest::Method::GET,
+      &format!("/messaging/rooms/{room_id}/messages?limit=30"), None).await {
+      ProtocolOutcome::Ok(page) => {
+        if let Some(rows) = page.get("items").unwrap_or(&page).as_array() {
+          room_info.baseline_msg_ids.extend(rows.iter().filter_map(|m| non_empty_str(m.get("id"))));
+        }
+      }
+      ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+      _ => {} // In an empty room the exact echo or timestamped request is mandatory.
+    }
+  }
 
   let req_id = Uuid::new_v4().to_string();
   let mut receipt = DotFollowupMeta {
@@ -1171,60 +1209,15 @@ async fn send_and_receive_via_messaging_room(
     }
     tokio::time::sleep(Duration::from_millis(900)).await;
 
-    let query_path = if let Some(ref mid) = sent_msg_id {
-      format!("/messaging/rooms/{room_id}/messages?after={mid}&limit=30")
-    } else {
-      format!("/messaging/rooms/{room_id}/messages?limit=20")
-    };
-    let reply = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), backend_api_json(
-      client,
-      proxy_url,
-      session,
-      reqwest::Method::GET,
-      &query_path,
-      None,
-    )
-    ).await;
-    let mut items = match reply {
-      Ok(ProtocolOutcome::Ok(v)) => v
-        .get("items")
-        .and_then(|a| a.as_array())
-        .cloned()
-        .unwrap_or_default(),
+    let snap = match tokio::time::timeout_at(
+      tokio::time::Instant::from_std(deadline),
+      followup::read_room_reply(client, proxy_url, session, &receipt, group_checkpoint.is_some()),
+    ).await {
+      Ok(ProtocolOutcome::Ok(snap)) => snap,
       Ok(ProtocolOutcome::NeedsAuth(m)) => return ProtocolOutcome::NeedsAuth(m),
       Ok(ProtocolOutcome::FallbackWebView(_)) => continue,
       Ok(ProtocolOutcome::NeedsApproval { .. }) => unreachable!(),
       Err(_) => break,
-    };
-
-    let mut after_query = sent_msg_id.is_some();
-    if items.is_empty() && after_query {
-      if let Ok(ProtocolOutcome::Ok(v)) = tokio::time::timeout_at(
-        tokio::time::Instant::from_std(deadline), backend_api_json(
-        client,
-        proxy_url,
-        session,
-        reqwest::Method::GET,
-        &format!("/messaging/rooms/{room_id}/messages?limit=20"),
-        None,
-      )
-      ).await
-      {
-        after_query = false;
-        items = v
-          .get("items")
-          .and_then(|a| a.as_array())
-          .cloned()
-          .unwrap_or_default();
-      }
-    }
-
-    let snap = if group_checkpoint.is_some() {
-      extract_confirmed_room_reply(&items, &receipt, after_query)
-    } else {
-      extract_room_dot_reply(
-        &items, sent_msg_id.as_deref(), &req_id, &receipt.dot_member_user_ids, &receipt.baseline_msg_ids,
-      )
     };
 
     if !snap.text.is_empty() {
@@ -1291,63 +1284,7 @@ pub async fn poll_room_dot_messages(
     };
   }
 
-  let query_path = if let Some(ref mid) = meta.sent_msg_id {
-    format!("/messaging/rooms/{}/messages?after={mid}&limit=30", meta.room_id)
-  } else {
-    format!("/messaging/rooms/{}/messages?limit=20", meta.room_id)
-  };
-  let mut items = match backend_api_json(
-    &client,
-    proxy_url,
-    &session,
-    reqwest::Method::GET,
-    &query_path,
-    None,
-  )
-  .await
-  {
-    ProtocolOutcome::Ok(v) => v
-      .get("items")
-      .and_then(|a| a.as_array())
-      .cloned()
-      .unwrap_or_default(),
-    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
-    ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
-    ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-  };
-
-  let mut after_query = meta.sent_msg_id.is_some();
-  if items.is_empty() && after_query {
-    if let ProtocolOutcome::Ok(v) = backend_api_json(
-      &client,
-      proxy_url,
-      &session,
-      reqwest::Method::GET,
-      &format!("/messaging/rooms/{}/messages?limit=20", meta.room_id),
-      None,
-    )
-    .await
-    {
-      after_query = false;
-      items = v
-        .get("items")
-        .and_then(|a| a.as_array())
-        .cloned()
-        .unwrap_or_default();
-    }
-  }
-
-  ProtocolOutcome::Ok(if confirm_request {
-    extract_confirmed_room_reply(&items, meta, after_query)
-  } else {
-    extract_room_dot_reply(
-    &items,
-    meta.sent_msg_id.as_deref(),
-    &meta.sent_req_id,
-    &meta.dot_member_user_ids,
-    &meta.baseline_msg_ids,
-    )
-  })
+  followup::read_room_reply(&client, proxy_url, &session, meta, confirm_request).await
 }
 
 fn now_ms() -> u64 {
@@ -3543,6 +3480,30 @@ mod tests {
     );
     let asb_dedup = assemble_asb_turn_text(&["同一段已完成".to_string()], "同一段已完成");
     assert_eq!(asb_dedup, "同一段已完成");
+  }
+
+  #[test]
+  fn dot_403_distinguishes_expired_credentials_from_plan_permissions() {
+    assert!(dot_auth_expired(&serde_json::json!({"error":{"code":"token_expired"}}), ""));
+    assert!(dot_auth_expired(&serde_json::json!({"detail":{"code":"invalid_access_token"}}), ""));
+    assert!(dot_auth_expired(&Value::Null, "Session has expired"));
+    assert!(!dot_auth_expired(&Value::Null, "Plus / Pro only"));
+  }
+
+  #[test]
+  fn dot_avatar_is_scoped_to_exact_profile_even_in_a_shared_room() {
+    let profiles = parse_dot_profiles(&serde_json::json!([
+      {"id":"primary", "is_primary":true}, {"id":"mine", "messaging_room_id":"room_2"}
+    ]));
+    let mine = select_dot_profile(&profiles, Some("https://chatgpt.com/dots/mine")).unwrap();
+    assert_eq!(mine.id, "mine");
+    let mut room = serde_json::json!({"members":[
+      {"aeon_id":"primary","avatar_url":"https://example.com/other.png"},
+      {"account_user_id":"user","avatar_url":"https://example.com/owner.png"}
+    ]});
+    assert!(extract_dot_avatar_candidates(&mine, Some(&room)).is_empty());
+    room["members"].as_array_mut().unwrap().push(serde_json::json!({"aeon_id":"mine","avatar_url":"https://example.com/mine.png"}));
+    assert_eq!(extract_dot_avatar_candidates(&mine, Some(&room)), vec!["https://example.com/mine.png"]);
   }
 
   #[test]

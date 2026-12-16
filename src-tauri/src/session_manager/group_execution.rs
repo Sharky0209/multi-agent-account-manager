@@ -517,13 +517,22 @@ impl SessionManager {
           }
         }
         if let Some(ref dmeta) = dot_followup_meta {
-          if dmeta.initial_remote_ids.len() == 1 {
-            let mut locked = self.inner.lock().await;
-            if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
-              if let Some(m) = g.messages.iter_mut().find(|m| m.id == msg_id) {
-                m.remote_id = Some(dmeta.initial_remote_ids[0].clone());
-              }
-            }
+          let ids = &dmeta.initial_remote_ids;
+          let mut locked = self.inner.lock().await;
+          if Self::dot_reply_claimed_elsewhere(&locked.store.group_chats, member_key, msg_id, ids) {
+            drop(locked);
+            self.update_group_message_state(
+              app, group_id, msg_id, GroupReplyStatus::Error, Some(String::new()),
+              Some(Some("另一轮已认领此回复，正在后台同步本轮结果".into())), true,
+            ).await;
+            self.watch_pending_dot(app, group_id, msg_id, &base_key.uuid);
+            return Some(None);
+          }
+          if let Some(m) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+            .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+          {
+            if ids.len() == 1 { m.remote_id = Some(ids[0].clone()); }
+            if let Some(task) = m.task.as_mut() { task.claimed_dot_ids = ids.clone(); }
           }
         }
         let (clean_text, cached_media) = self

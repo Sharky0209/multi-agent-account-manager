@@ -24,6 +24,7 @@ tokio = { version = "1", features = ["sync", "rt", "macros", "time", "net", "io-
 url = "2"
 uuid = { version = "1", features = ["v4"] }
 sha2 = "0.10"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 ed25519-dalek = { version = "2", default-features = false, features = ["fast"] }
 aes-gcm = "0.10"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
@@ -52,7 +53,6 @@ tauri-plugin-single-instance = "2"
 open = "5"
 xcap = "0.8"
 enigo = "0.6"
-image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 reqwest = { version = "0.13", default-features = false, features = ["native-tls", "http2", "system-proxy", "json", "query", "gzip", "deflate"] }
 native-tls = "0.2"
 tokio-native-tls = "0.3"

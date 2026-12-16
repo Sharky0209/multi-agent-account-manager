@@ -1,6 +1,17 @@
 use super::*;
 
 impl SessionManager {
+  pub(super) fn dot_reply_claimed_elsewhere(
+    groups: &[GroupChatRecord], member: &AccountKey, except_id: &str, remote_ids: &[String],
+  ) -> bool {
+    !remote_ids.is_empty() && groups.iter().flat_map(|g| &g.messages).any(|msg| {
+      msg.id != except_id && msg.sender.as_ref() == Some(member)
+        && (msg.remote_id.as_ref().is_some_and(|id| remote_ids.contains(id))
+          || msg.task.as_deref().is_some_and(|task|
+            task.claimed_dot_ids.iter().any(|id| remote_ids.contains(id))))
+    })
+  }
+
   pub(crate) fn normalize_group_member_key(raw: &AccountKey) -> Option<AccountKey> {
     if raw.provider_id.is_cue() {
       let (base, role) = parse_cue_role_uuid(&raw.uuid)?;
@@ -2783,6 +2794,7 @@ impl SessionManager {
       let text = crate::protocol_muse::recover_group_reply(proxy.as_ref(), &cookie, receipt).await?;
       {
         let mut locked = self.inner.lock().await;
+        if self.group_stop_version(group_id) != stop_version { return Ok(None); }
         let msg = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
           .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
           .ok_or_else(|| "原任务已失效".to_string())?;
@@ -2829,10 +2841,9 @@ impl SessionManager {
     }
     let hop_depth = {
       let mut locked = self.inner.lock().await;
-      if locked.store.group_chats.iter().any(|group| group.messages.iter().any(|m|
-        m.id != msg_id && m.sender.as_ref() == Some(&member) && m.remote_id.as_ref()
-          .is_some_and(|rid| response.messages.iter().any(|remote| &remote.id == rid))))
-      {
+      if self.group_stop_version(group_id) != stop_version { return Ok(None); }
+      let ids = response.messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
+      if Self::dot_reply_claimed_elsewhere(&locked.store.group_chats, &member, msg_id, &ids) {
         return Err("此回复已由其他请求认领，继续等待本轮结果".to_string());
       }
       let message = locked.store.group_chats.iter_mut().find(|group| group.id == group_id)
@@ -2843,9 +2854,8 @@ impl SessionManager {
       {
         return Ok(Some(Self::snapshot_from_locked(&locked)));
       }
-      if response.messages.len() == 1 {
-        message.remote_id = Some(response.messages[0].id.clone());
-      }
+      if ids.len() == 1 { message.remote_id = Some(ids[0].clone()); }
+      if let Some(task) = message.task.as_mut() { task.claimed_dot_ids = ids; }
       message.status = GroupReplyStatus::Streaming;
       message.hop_depth
     };
@@ -2997,6 +3007,7 @@ impl SessionManager {
           task.has_dispatch = false;
         }
 
+        task.claimed_dot_ids.clear();
         let run_msg_id = if summarize_again {
           let mut message = target_msg.clone();
           message.id = Uuid::new_v4().hyphenated().to_string();

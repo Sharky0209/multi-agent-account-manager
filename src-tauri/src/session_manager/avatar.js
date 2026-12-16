@@ -1,8 +1,5 @@
 const extractAvatar = () => {
   const avatarNow = Date.now();
-  if (window.__maamAvatarData && avatarNow - (window.__maamAvatarCheckedAt || 0) < 120000) {
-    return window.__maamAvatarData;
-  }
   const selectors = [
     '[data-hatch-media-owner="avatar-layer"]',
     '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) img',
@@ -14,17 +11,18 @@ const extractAvatar = () => {
     '[class*="hatch-avatar"] img',
     '[class*="hatch-avatar"] video',
     '[data-avatar-parity-side] img',
-    '[data-testid*="avatar" i] img',
-    '[data-testid*="user" i] img',
+    '[data-testid*="profile" i] img',
+    'nav [data-testid*="avatar" i] img',
+    'header [data-testid*="user" i] img',
     'header [class*="avatar" i] img',
     'nav [class*="avatar" i] img',
     'button[aria-label*="Profile" i] img',
     'button[aria-label*="Account" i] img',
     'button[aria-label*="User" i] img',
     'button[aria-label*="Settings" i] img',
-    '[class*="avatar" i] img',
-    'img[alt*="avatar" i]',
-    'img[src*="avatar" i]'
+    '[data-testid*="avatar" i] img',
+    '[aria-label*="头像"] img',
+    'img[alt*="avatar" i]'
   ];
   let target = null;
   for (const sel of selectors) {

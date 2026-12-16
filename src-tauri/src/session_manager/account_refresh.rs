@@ -9,6 +9,7 @@ struct Status {
   text: Option<String>,
   percent: Option<u8>,
   detail: Option<QuotaDetail>,
+  quota_error: Option<String>,
 }
 
 enum RefreshError {
@@ -17,7 +18,9 @@ enum RefreshError {
 }
 
 impl From<String> for RefreshError {
-  fn from(reason: String) -> Self { Self::Request(reason) }
+  fn from(reason: String) -> Self {
+    Self::Request(reason)
+  }
 }
 
 fn checked<T>(result: ProtocolOutcome<T>) -> Result<T, RefreshError> {
@@ -31,40 +34,66 @@ fn checked<T>(result: ProtocolOutcome<T>) -> Result<T, RefreshError> {
 
 fn should_refresh(provider: &ProviderId, auth: AuthState, lightweight: bool, mobile: bool) -> bool {
   if provider.is_muse() || provider.is_hark() {
-    return auth != AuthState::LoggedOut && (mobile || lightweight);
+    return auth != AuthState::LoggedOut
+      && (mobile || lightweight || auth == AuthState::Authenticated);
   }
-  auth == AuthState::Authenticated && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue())
+  auth == AuthState::Authenticated
+    && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue())
 }
 
 impl SessionManager {
   pub(super) async fn schedule_account_refresh(self: &Arc<Self>, app: &AppHandle, force: bool) {
     let keys = {
       let locked = self.inner.lock().await;
-      locked.store.accounts.iter()
-        .filter(|a| should_refresh(&a.provider_id, a.auth_state, a.lightweight_chat, cfg!(mobile) || force))
-        .map(|a| AccountKey { provider_id: a.provider_id.clone(), uuid: a.uuid.clone() })
+      locked
+        .store
+        .accounts
+        .iter()
+        .filter(|a| {
+          should_refresh(
+            &a.provider_id,
+            a.auth_state,
+            a.lightweight_chat,
+            cfg!(mobile) || force,
+          )
+        })
+        .map(|a| AccountKey {
+          provider_id: a.provider_id.clone(),
+          uuid: a.uuid.clone(),
+        })
         .collect::<Vec<_>>()
     };
     let (mgr, app) = (Arc::clone(self), app.clone());
     tauri::async_runtime::spawn(async move {
-      futures_util::stream::iter(keys).for_each_concurrent(4, |key| {
-        let (mgr, app) = (Arc::clone(&mgr), app.clone());
-        async move {
-          let _ = mgr.refresh_lightweight_account_status(&app, key, false).await;
-        }
-      }).await;
+      futures_util::stream::iter(keys)
+        .for_each_concurrent(4, |key| {
+          let (mgr, app) = (Arc::clone(&mgr), app.clone());
+          async move {
+            let _ = mgr
+              .refresh_lightweight_account_status(&app, key, false)
+              .await;
+          }
+        })
+        .await;
     });
   }
 
   pub async fn refresh_lightweight_account_status(
-    self: &Arc<Self>, app: &AppHandle, key: AccountKey, emit_notice: bool,
+    self: &Arc<Self>,
+    app: &AppHandle,
+    key: AccountKey,
+    emit_notice: bool,
   ) -> Result<ManagerSnapshot, String> {
     if key.provider_id.is_cue() {
       return self.refresh_cue_account_status(app, &key.uuid).await;
     }
     let generation = {
       let mut locked = self.inner.lock().await;
-      let account = locked.store.accounts.iter().find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      let account = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .ok_or_else(|| "找不到该账号".to_string())?;
       let generation = (account.auth_state, account.auth_updated_at_ms);
       if !locked.refreshing_accounts.insert(key.clone()) {
@@ -74,13 +103,24 @@ impl SessionManager {
       self.emit_snapshot(app, &Self::snapshot_from_locked(&locked));
       generation
     };
-    let result = tokio::time::timeout(Duration::from_secs(75), self.fetch_protocol_status(app, &key)).await
-      .unwrap_or_else(|_| Err(RefreshError::Request("额度请求超时，请检查网络或代理后重试".into())));
+    let result = tokio::time::timeout(
+      Duration::from_secs(75),
+      self.fetch_protocol_status(app, &key),
+    )
+    .await
+    .unwrap_or_else(|_| {
+      Err(RefreshError::Request(
+        "额度请求超时，请检查网络或代理后重试".into(),
+      ))
+    });
     let current = {
       let mut locked = self.inner.lock().await;
       locked.refreshing_accounts.remove(&key);
-      locked.store.accounts.iter().any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid
-        && (a.auth_state, a.auth_updated_at_ms) == generation)
+      locked.store.accounts.iter().any(|a| {
+        a.provider_id == key.provider_id
+          && a.uuid == key.uuid
+          && (a.auth_state, a.auth_updated_at_ms) == generation
+      })
     };
     if !current {
       self.emit_current_snapshot(app).await;
@@ -88,11 +128,24 @@ impl SessionManager {
     }
     let error = match result {
       Ok(st) => {
-        self.apply_detected_metadata(app, key.clone(), 0, st.name, None, st.avatar,
-          st.text, st.percent, st.detail).await;
+        self
+          .apply_detected_metadata(
+            app,
+            key.clone(),
+            0,
+            st.name,
+            None,
+            st.avatar,
+            st.text,
+            st.percent,
+            st.detail,
+          )
+          .await;
         #[cfg(target_os = "macos")]
-        self.refresh_account_cookie_expiry(app, key.clone(), emit_notice).await;
-        None
+        self
+          .refresh_account_cookie_expiry(app, key.clone(), emit_notice)
+          .await;
+        st.quota_error
       }
       Err(RefreshError::Login(reason)) => {
         self.apply_logged_out_state(app, key.clone(), 0).await;
@@ -103,7 +156,9 @@ impl SessionManager {
     let snap = {
       let mut locked = self.inner.lock().await;
       if let Some(reason) = &error {
-        locked.quota_errors.insert(key.clone(), reason.chars().take(240).collect());
+        locked
+          .quota_errors
+          .insert(key.clone(), reason.chars().take(240).collect());
       }
       if emit_notice {
         locked.notice = Some(error.unwrap_or_else(|| "已刷新账号状态与额度".into()));
@@ -115,44 +170,122 @@ impl SessionManager {
   }
 
   #[cfg(desktop)]
-  pub(super) async fn gateway_probe_status(&self, app: &AppHandle, key: &AccountKey, proxy: Option<&Url>) -> bool {
+  pub(super) async fn gateway_probe_status(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+    proxy: Option<&Url>,
+  ) -> bool {
     if key.provider_id.is_cue() {
-      let Ok(cookie) = self.read_cue_cookie_header_for_key(app, key).await else { return false; };
-      return matches!(crate::protocol_cue::check_session(proxy, &cookie).await, ProtocolOutcome::Ok(_));
+      let Ok(cookie) = self.read_cue_cookie_header_for_key(app, key).await else {
+        return false;
+      };
+      return matches!(
+        crate::protocol_cue::check_session(proxy, &cookie).await,
+        ProtocolOutcome::Ok(_)
+      );
     }
-    self.fetch_protocol_status(app, key).await.is_ok()
+    self
+      .fetch_protocol_status(app, key)
+      .await
+      .is_ok_and(|s| s.quota_error.is_none())
   }
 
-  async fn fetch_protocol_status(&self, app: &AppHandle, key: &AccountKey) -> Result<Status, RefreshError> {
+  async fn fetch_protocol_status(
+    &self,
+    app: &AppHandle,
+    key: &AccountKey,
+  ) -> Result<Status, RefreshError> {
     let (proxy, profile, thread) = {
       let locked = self.inner.lock().await;
-      let account = locked.store.accounts.iter().find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      let account = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
         .ok_or_else(|| "账号已移除".to_string())?;
-      let thread = locked.store.cue_direct_chats.iter()
+      let thread = locked
+        .store
+        .cue_direct_chats
+        .iter()
         .find(|c| c.provider_id.as_ref() == Some(&key.provider_id) && c.account_uuid == key.uuid)
-        .and_then(|c| c.thread_url.clone());
-      (Self::resolve_account_effective_proxy(&locked.store, account)?,
-        locked.app_data_dir.join("profiles").join(&key.uuid), thread)
+        .and_then(|c| c.thread_url.clone())
+        .filter(|url| !url.trim().is_empty())
+        .or_else(|| {
+          locked
+            .store
+            .group_chats
+            .iter()
+            .flat_map(|g| &g.thread_bindings)
+            .filter(|binding| &binding.member == key)
+            .max_by_key(|binding| binding.updated_at_ms)
+            .map(|binding| binding.thread_url.clone())
+        });
+      (
+        Self::resolve_account_effective_proxy(&locked.store, account)?,
+        locked.app_data_dir.join("profiles").join(&key.uuid),
+        thread,
+      )
     };
     let p = proxy.as_ref();
-    let cookie = if key.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile) {
+    let cookie = if key.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile)
+    {
       String::new()
     } else {
-      self.read_protocol_cookie_header_for_key(app, key).await
+      self
+        .read_protocol_cookie_header_for_key(app, key)
+        .await
         .map_err(|reason| RefreshError::Request(format!("读取账号登录态失败：{reason}")))?
     };
     if cookie.is_empty() && !key.provider_id.is_dot() {
-      return Err(RefreshError::Request("未读到登录 Cookie，请打开账号登录后重试".into()));
+      return Err(RefreshError::Request(
+        "未读到登录 Cookie，请打开账号登录后重试".into(),
+      ));
     }
     let (name, avatar, text, percent, detail) = if key.provider_id.is_muse() {
-      let s = checked(crate::protocol_muse::fetch_account_status(p, &cookie).await)?;
-      (None, s.avatar_url, s.quota_text, s.quota_percent, s.quota_detail)
+      let profile = checked(crate::protocol_muse::checked_profile(p, &cookie).await)?;
+      let picture = crate::protocol_client::profile_avatar_url(&profile);
+      let (avatar, quota) = tokio::join!(
+        account_avatar(p, &key.provider_id, &cookie, picture),
+        crate::protocol_muse::fetch_account_status(p, &cookie),
+      );
+      return match checked(quota) {
+        Ok(s) => Ok(Status {
+          name: None,
+          avatar,
+          text: s.quota_text,
+          percent: s.quota_percent,
+          detail: s.quota_detail,
+          quota_error: None,
+        }),
+        Err(RefreshError::Request(reason)) if avatar.is_some() => Ok(Status {
+          name: None,
+          avatar,
+          text: None,
+          percent: None,
+          detail: None,
+          quota_error: Some(reason),
+        }),
+        Err(e) => Err(e),
+      };
     } else if key.provider_id.is_hark() {
       let s = checked(crate::protocol_hark::fetch_account_status(p, &cookie).await)?;
-      (s.email.or(s.name), s.avatar_url, s.quota_text, s.quota_percent, s.quota_detail)
+      (
+        s.email.or(s.name),
+        s.avatar_url,
+        s.quota_text,
+        s.quota_percent,
+        s.quota_detail,
+      )
     } else if key.provider_id.is_xiaodou() {
       let s = checked(crate::protocol_xiaodou::fetch_account_status(p, &cookie).await)?;
-      (s.name.or(s.mobile), s.avatar_url, s.quota_text, s.quota_percent, s.quota_detail)
+      (
+        s.name.or(s.mobile),
+        s.avatar_url,
+        s.quota_text,
+        s.quota_percent,
+        s.quota_detail,
+      )
     } else if key.provider_id.is_dot() {
       let s = checked(crate::protocol_dot::resolve_session_info(&profile, p, &cookie).await)?;
       let (avatar, q) = tokio::join!(
@@ -160,13 +293,25 @@ impl SessionManager {
         crate::protocol_dot::fetch_dot_quota(p, &s),
       );
       let q = q.map_err(RefreshError::Login)?;
-      (s.email.or(s.display_name), avatar.map_err(RefreshError::Login)?.or(s.avatar_url),
-        q.summary, q.remaining_percent, q.detail)
+      (
+        s.email.or(s.display_name),
+        avatar.map_err(RefreshError::Login)?,
+        q.summary,
+        q.remaining_percent,
+        q.detail,
+      )
     } else {
       return Err(RefreshError::Request("此服务不支持协议刷新".into()));
     };
     let avatar = account_avatar(p, &key.provider_id, &cookie, avatar).await;
-    Ok(Status { name, avatar, text, percent, detail })
+    Ok(Status {
+      name,
+      avatar,
+      text,
+      percent,
+      detail,
+      quota_error: None,
+    })
   }
 }
 
@@ -177,11 +322,28 @@ mod tests {
   fn all_six_mobile_web_accounts_are_eligible_on_startup_and_timer() {
     let accounts = [false, false, false, true, false, true];
     for provider in [ProviderId::muse(), ProviderId::hark()] {
-      assert_eq!(accounts.into_iter().filter(|lw|
-        should_refresh(&provider, AuthState::Authenticated, *lw, true)).count(), 6);
+      assert_eq!(
+        accounts
+          .into_iter()
+          .filter(|lw| should_refresh(&provider, AuthState::Authenticated, *lw, true))
+          .count(),
+        6
+      );
       assert!(should_refresh(&provider, AuthState::Unknown, false, true));
-      assert!(!should_refresh(&provider, AuthState::LoggedOut, false, true));
-      assert!(!should_refresh(&provider, AuthState::Authenticated, false, false));
+      assert!(!should_refresh(
+        &provider,
+        AuthState::LoggedOut,
+        false,
+        true
+      ));
+      // An authenticated desktop web account may be cold. Still update its portrait.
+      assert!(should_refresh(
+        &provider,
+        AuthState::Authenticated,
+        false,
+        false
+      ));
+      assert!(!should_refresh(&provider, AuthState::Unknown, false, false));
     }
   }
 }

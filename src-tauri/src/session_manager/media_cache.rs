@@ -1638,6 +1638,17 @@ impl SessionManager {
 
         if !processed.is_empty() {
           let mut locked = mgr.inner.lock().await;
+          if *cancel_rx.borrow() { break; }
+          // Keep updates for this turn's follow-up rows, but ignore replies
+          // that another turn or group has already claimed for the account.
+          let processed = processed.into_iter().filter(|(rid, _, _)| {
+            let own = locked.store.group_chats.iter().find(|g| g.id == group_id)
+              .is_some_and(|g| g.messages.iter().any(|m|
+                m.reply_to_id.as_ref() == Some(&initial_msg_id) &&
+                m.sender.as_ref() == Some(&member_key) && m.remote_id.as_ref() == Some(rid)));
+            own || !Self::dot_reply_claimed_elsewhere(
+              &locked.store.group_chats, &member_key, &initial_msg_id, std::slice::from_ref(rid))
+          }).collect::<Vec<_>>();
           let app_data_dir = locked.app_data_dir.clone();
           let webdav_cfg = locked.store.settings.webdav.clone();
           let alias = Self::resolve_member_alias_locked(&locked, &member_key)
