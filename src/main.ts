@@ -14007,17 +14007,28 @@ function formatComposerHintText(
   members: Array<{ key: AccountKey; alias: string; categoryId: string }>,
   workflowMode: GroupWorkflowMode = "parallel",
   maxRelayHops = 2,
-  selectedAutoChannels: Array<{ id: string; label: string }> = []
+  selectedAutoChannels: Array<{ id: string; label: string }> = [],
+  templateStarter?: AccountKey
 ): string {
   const inline = extractComposerAtMentions(draft, members);
+  if (workflowMode === "a2a_relay") {
+    const label = (key: AccountKey) => members.find(m => sameAccountKey(m.key, key))?.alias ?? key.uuid.slice(0, 6);
+    const starter = templateStarter ? t("按模板由 @{0} 起步", label(templateStarter))
+      : inline.isAll ? t("接力每次只派一人，@全体成员 由首位可用成员起步")
+      : inline.labels.length ? t("按正文由 @{0} 起步", inline.labels[0])
+      : selectedTargets.length ? t("由 @{0} 起步", label(selectedTargets[0]))
+      : selectedAutoChannels.length ? t("按额度选择一位 {0} 起步", selectedAutoChannels[0].label)
+      : t("由首位可用成员起步");
+    return starter + (maxRelayHops === 0
+      ? t("，回复中 @下一人 继续。无限跳，可手动停止，空转自动拦截。")
+      : t("，回复中 @下一人 继续，最多 {0} 跳。", maxRelayHops));
+  }
   const modeSuffix =
     workflowMode === "commander"
       ? t(" · 指挥官派活（最多 {0} 轮）", maxRelayHops)
       : workflowMode === "review"
         ? t(" · 评审流（初稿 → 评审 → 定稿）")
-        : workflowMode === "a2a_relay"
-          ? maxRelayHops === 0 ? t(" · A2A接力（无限跳）") : t(" · A2A接力（最多 {0} 跳）", maxRelayHops)
-          : "";
+        : "";
   if (inline.hasMention) {
     if (inline.isAll) {
       return t("检测到 @全体成员：将按排队限流向全员转发{0}", modeSuffix);
@@ -14066,11 +14077,6 @@ function formatComposerHintText(
   }
   if (workflowMode === "review") {
     return t("评审流模式：按成员顺序串行执行（初稿 → 交叉评审 → 综合定稿）；按顺序点选上方成员或在正文按顺序 @ 可自定义先后顺序");
-  }
-  if (workflowMode === "a2a_relay") {
-    return maxRelayHops === 0
-      ? t("A2A 无限跳，回复中 @下一人 继续接力。可手动停止，空转会自动拦截。")
-      : t("A2A 接力模式：成员回复正文包含 @成员 将自动触发下一跳（上限 {0} 跳）", maxRelayHops);
   }
   return t("向全体成员发送（输入 @ 可点名，Enter 发送，Shift+Enter 换行）");
 }
@@ -14600,7 +14606,9 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   if (selectedTplId && !relayTemplates.some((tpl) => tpl.id === selectedTplId)) {
     delete groupSelectedTemplateIds[activeGroup.id];
   }
-  const activeTplId = groupSelectedTemplateIds[activeGroup.id] ?? "";
+  const isRelay = workflowMode === "a2a_relay";
+  const activeTplId = isRelay ? (groupSelectedTemplateIds[activeGroup.id] ?? "") : "";
+  const templateStarter = relayTemplates.find(t => t.id === activeTplId)?.steps[0]?.member;
   const activeTaskCardsCount = (activeGroup.taskCards ?? []).filter((c) => c.status !== "done").length;
   const relayTemplateSelectHtml =
     relayTemplates.length > 0
@@ -14626,6 +14634,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const selectedTargets = (groupTargets[activeGroup.id] ?? []).filter((t) =>
     activeGroup.members.some((m) => sameAccountKey(m, t))
   );
+  if (isRelay) {
+    // The backend sends a single opening turn. A template determines the owner.
+    if (templateStarter) selectedTargets.splice(0, selectedTargets.length, templateStarter);
+    else selectedTargets.splice(1);
+  }
   const memberEntries = activeGroup.members.map((m) => {
     const meta = resolveMemberMeta(state, m);
     const isNeedsAuth = activeGroup.messages.some(
@@ -14668,7 +14681,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       !explicitTargetCats.has(catId) &&
       targetCategories.some((c) => c.id === catId && c.items.length >= 2)
   );
-  if ((groupAutoChannels[activeGroup.id] ?? []).length !== selectedAutoIds.length) {
+  if (isRelay) selectedAutoIds.splice(selectedTargets.length ? 0 : 1);
+  if (!isRelay && (groupAutoChannels[activeGroup.id] ?? []).length !== selectedAutoIds.length) {
     groupAutoChannels[activeGroup.id] = selectedAutoIds;
   }
   const selectedAutoChannels = selectedAutoIds
@@ -14715,7 +14729,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     composerMembers,
     workflowMode,
     maxRelayHops,
-    selectedAutoChannels
+    selectedAutoChannels,
+    templateStarter
   );
   const knowledgeCount =
     (activeGroup.sharedContext?.trim() ? 1 : 0) +
@@ -14727,9 +14742,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const msgsHtml = renderGroupMessagesHtml(state, activeGroup, memberAliases, page);
 
   const isMobile = isMobilePlatform(state.platform);
+  const defaultLabel = isRelay ? t("默认首位") : t("全体成员");
   const selectedTargetLabel =
     selectedTargets.length === 0 && selectedAutoChannels.length === 0
-      ? t("全体成员")
+      ? defaultLabel
       : selectedTargets.length + selectedAutoChannels.length === 1
         ? selectedTargets[0]
           ? `@${resolveMemberMeta(state, selectedTargets[0]).alias}`
@@ -14747,7 +14763,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           : "";
       return `
         <div class="target-category-group">
-          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" aria-label="${escapeHtml(cat.label)}" title="${tHtml("{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}" type="button">${renderCategoryIcon(state, cat)}</button>
+          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" aria-label="${escapeHtml(cat.label)}" title="${tHtml(isRelay ? "{0} · 由本类首位成员起步" : "{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}" type="button">${renderCategoryIcon(state, cat)}</button>
           <div class="target-category-items">
             ${autoBtnHtml}
             ${cat.items
@@ -14976,7 +14992,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           ` : ""}
         </div>
         <div class="group-target-chips grouped" role="group" aria-label="接收成员 · ${escapeHtml(selectedTargetLabel)}" data-members-for="${escapeHtml(activeGroup.id)}">
-          <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${tHtml("全体成员")}</button>
+          <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${escapeHtml(defaultLabel)}</button>
           ${targetChipsHtml}
         </div>
         <div class="group-input-wrap">
@@ -17831,11 +17847,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelector<HTMLSelectElement>("#group-relay-template-select")?.addEventListener("change", (ev) => {
-    if (!state.activeGroupId) return;
+  document.querySelector<HTMLSelectElement>("#group-relay-template-select")?.addEventListener("change", async (ev) => {
+    const group = state.groupChats.find(g => g.id === state.activeGroupId);
+    if (!group) return;
     const val = (ev.currentTarget as HTMLSelectElement).value.trim();
-    if (val) groupSelectedTemplateIds[state.activeGroupId] = val;
-    else delete groupSelectedTemplateIds[state.activeGroupId];
+    if (val) groupSelectedTemplateIds[group.id] = val;
+    else delete groupSelectedTemplateIds[group.id];
+    if (val && group.workflowMode !== "a2a_relay") {
+      const ok = await callCommand("update_group_workflow", {
+        groupId: group.id, workflowMode: "a2a_relay",
+        maxRelayHops: workflowLimit(group, "a2a_relay"), commander: group.commander ?? null,
+      });
+      if (!ok) delete groupSelectedTemplateIds[group.id];
+    }
+    rerenderPreservingScroll();
   });
 
   document.querySelector("#group-open-tasks-drawer-btn")?.addEventListener("click", () => {
@@ -17887,8 +17912,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  const chooseRelayStarter = (gid: string, key?: AccountKey, auto?: string): boolean => {
+    if (state.groupChats.find(g => g.id === gid)?.workflowMode !== "a2a_relay") return false;
+    const prev = groupTargets[gid]?.[0];
+    const prevAuto = groupAutoChannels[gid]?.[0];
+    const hadTemplate = Boolean(groupSelectedTemplateIds[gid]);
+    delete groupSelectedTemplateIds[gid];
+    groupTargets[gid] = key && (hadTemplate || !prev || !sameAccountKey(prev, key)) ? [key] : [];
+    groupAutoChannels[gid] = auto && (hadTemplate || prevAuto !== auto) ? [auto] : [];
+    rerenderPreservingScroll();
+    return true;
+  };
   document.querySelector('[data-group-target="all"]')?.addEventListener("click", () => {
-    if (!state.activeGroupId) return;
+    if (!state.activeGroupId || chooseRelayStarter(state.activeGroupId)) return;
     groupTargets[state.activeGroupId] = [];
     groupAutoChannels[state.activeGroupId] = [];
     rerenderPreservingScroll();
@@ -17898,7 +17934,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const gid = state.activeGroupId;
       const catId = btn.dataset.groupTargetAuto;
-      if (!gid || !catId) return;
+      if (!gid || !catId || chooseRelayStarter(gid, undefined, catId)) return;
       const currentAuto = [...(groupAutoChannels[gid] ?? [])];
       const idx = currentAuto.indexOf(catId);
       if (idx >= 0) {
@@ -17926,7 +17962,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const meta = resolveMemberMeta(state, m);
         return !meta.loggedOut && resolveMemberCategory(state, m).id === catId;
       });
-      if (catMembers.length === 0) return;
+      if (catMembers.length === 0 || chooseRelayStarter(gid, catMembers[0])) return;
       const current = [...(groupTargets[gid] ?? [])];
       const allSelected = catMembers.every((cm) =>
         current.some((cur) => sameAccountKey(cur, cm))
@@ -17953,7 +17989,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const pid = btn.dataset.groupTargetProvider;
       const uuid = btn.dataset.groupTargetUuid;
-      if (!gid || !pid || !uuid) return;
+      if (!gid || !pid || !uuid || chooseRelayStarter(gid, { providerId: pid, uuid })) return;
       const current = [...(groupTargets[gid] ?? [])];
       const idx = current.findIndex((k) => k.providerId === pid && k.uuid === uuid);
       if (idx >= 0) {
@@ -18133,6 +18169,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const chosen = (groupTargets[gid] ?? []).filter((t) =>
         group?.members.some((m) => sameAccountKey(m, t))
       );
+      const relay = group?.workflowMode === "a2a_relay";
+      const templateId = relay ? groupSelectedTemplateIds[gid] || null : null;
+      if (relay) chosen.splice(templateId ? 0 : 1);
       const membersForMention = (group?.members ?? []).map((m) => ({
         key: m,
         alias: resolveMemberMeta(state, m).alias,
@@ -18153,7 +18192,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               return !meta.loggedOut && resolveMemberCategory(state, m).id === catId;
             })
         );
-        groupAutoChannels[gid] = chosenAutoChannels;
+        if (relay) chosenAutoChannels.splice(templateId || chosen.length || inline.hasMention ? 0 : 1);
+        else groupAutoChannels[gid] = chosenAutoChannels;
       }
       replyToId = groupReplyToMsgId[gid] ?? null;
       forceChatScrollBottomKeys.add(`group:${gid}`);
@@ -18169,7 +18209,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         autoChannels: chosenAutoChannels.length > 0 ? chosenAutoChannels : null,
         attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         replyToId,
-        templateId: groupSelectedTemplateIds[gid] || null,
+        templateId,
       });
       if (ok) {
         forceChatScrollBottomKeys.add(`group:${gid}`);
@@ -18353,7 +18393,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       ? [
           {
             label: t("全体成员"),
-            sub: t("向全部有效成员转发"),
+            sub: activeWorkflowMode === "a2a_relay" ? t("由首位可用成员起步") : t("向全部有效成员转发"),
             insert: getLanguage() === "en" ? "all" : "全体成员",
           },
           ...groupByMemberCategory(
@@ -18473,7 +18513,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         composerMembers,
         activeWorkflowMode,
         activeRelayHops,
-        validAutoLabels
+        validAutoLabels,
+        activeGroup.relayTemplates?.find(t => t.id === groupSelectedTemplateIds[activeGid])?.steps[0]?.member
       );
     };
 

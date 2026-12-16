@@ -103,6 +103,11 @@ function fixture({ platform, group }) {
   let publish;
   window.__testSnapshot = (event) => {
     if (event === "avatar") accounts[8].avatarUrl = picture(6);
+    if (event === "template") groupChats[0].relayTemplates = [{
+      id: "verify", name: "复核清单", description: "", createdAtMs: start, updatedAtMs: start,
+      steps: [8, 0, 1].map(i => ({ member: keys[i], stagePrompt: "核对", expectedDeliverable: "清单" })),
+    }];
+    if (event === "expired") accounts[8].authState = "logged_out";
     if (event === "pending") messages[3].status = "streaming";
     if (event === "done") messages[3].status = "done";
     publish({ payload: structuredClone(state) });
@@ -128,7 +133,8 @@ function fixture({ platform, group }) {
       }
       if (cmd === "update_group_workflow") {
         const chat = groupChats.find(c => c.id === args.groupId);
-        chat.maxRelayHops = args.maxRelayHops;
+        if (args.workflowMode === "commander") chat.commanderRounds = args.maxRelayHops;
+        else chat.maxRelayHops = args.maxRelayHops;
         chat.workflowMode = args.workflowMode;
       }
       if (cmd === "update_group_task_card_status") {
@@ -144,7 +150,7 @@ function fixture({ platform, group }) {
           baseUrl: "http://127.0.0.1:19735/v1", apiKey: "", lanUrls: [], activePools: 0, totalRequests: 0 };
       }
       if (cmd === "check_desktop_control_permissions") throw new Error("Not a native test");
-      if (cmd === "refresh_lightweight_account_status") {
+      if (cmd === "trigger_quota_sync") {
         state.quotaErrors = [];
         return structuredClone(state);
       }
@@ -303,6 +309,53 @@ async function checkSwipe(page) {
   await protocol.detach();
 }
 
+async function checkRelayTargets(page) {
+  const chip = i => page.locator(`[data-group-target-uuid="sample-${i}"]`);
+  const mode = async name => {
+    await page.locator(`[data-workflow-mode="${name}"]`).click();
+    await page.waitForSelector(`[data-workflow-mode="${name}"][aria-pressed="true"]`);
+  };
+  const send = async text => {
+    await page.locator("#group-chat-input").fill(text);
+    await page.locator("#group-send-btn").click();
+    await page.waitForFunction(t => window.__sharkyCalls.some(c => c.cmd === "send_group_message" && c.args.content === t), text);
+    return page.evaluate(() => window.__sharkyCalls.filter(c => c.cmd === "send_group_message").at(-1).args);
+  };
+  assert.match(await page.locator("[data-group-target=all]").innerText(), /默认首位/);
+  await chip(1).click();
+  await chip(8).click();
+  assert.equal(await chip(1).getAttribute("aria-pressed"), "false");
+  assert.equal(await chip(8).getAttribute("aria-pressed"), "true");
+  const single = await send("独立起步");
+  assert.deepEqual(single.targetMembers.map(m => m.uuid), ["sample-8"]);
+  await mode("parallel");
+  assert.match(await page.locator("[data-group-target=all]").innerText(), /全体成员/);
+  await page.locator("[data-group-target=all]").click();
+  await chip(0).click();
+  await chip(1).click();
+  const multi = await send("并行发送");
+  assert.deepEqual(multi.targetMembers.map(m => m.uuid), ["sample-0", "sample-1"]);
+  await page.evaluate(() => window.__testSnapshot("template"));
+  await page.locator(".sharky-flow-options summary").click();
+  await page.locator("#group-relay-template-select").selectOption("verify");
+  await page.waitForSelector('[data-workflow-mode="a2a_relay"][aria-pressed="true"]');
+  assert.equal(await chip(8).getAttribute("aria-pressed"), "true");
+  const templated = await send("模板起步");
+  assert.equal(templated.templateId, "verify");
+  assert.equal(templated.targetMembers, null);
+  await mode("parallel");
+  await page.locator("[data-group-target=all]").click();
+  const all = await send("所有人");
+  assert.equal(all.templateId, null);
+  assert.equal(all.targetMembers, null);
+  assert.equal(all.autoChannels, null);
+  await mode("commander");
+  await page.locator(".sharky-flow-options summary").click();
+  await page.locator('[data-relay-hops="1"]').click();
+  await mode("a2a_relay");
+  assert.match(await page.locator(".sharky-flow-options summary").innerText(), /无限跳/);
+}
+
 async function checkKeyboard(page, selector, file) {
   await page.locator(selector).fill("收到，继续。");
   await page.evaluate(() => {
@@ -346,8 +399,24 @@ try {
   const mobile = await open("ios", false, 393, 852);
   await shot(mobile, "mobile-messages");
   assert.equal(await mobile.locator('.wx-mob-chat-row[data-switch-uuid="sample-0"] [data-remove-uuid]').count(), 0);
+  const listAvatar = i => mobile.locator(`.wx-mob-chat-row[data-switch-uuid="sample-${i}"] .wx-avatar-img`);
+  const savedPhotos = await Promise.all([0, 1, 8, 9].map(i => listAvatar(i).getAttribute("src")));
+  assert.equal(new Set(savedPhotos).size, 4);
+  const dotRow = mobile.locator('.wx-mob-chat-row[data-switch-uuid="sample-8"]');
+  await dotRow.locator(".wx-presence-dot.online").waitFor();
+  await mobile.evaluate(() => window.__testSnapshot("expired"));
+  await dotRow.locator(".wx-presence-dot.offline").waitFor();
+  assert.equal(await dotRow.locator(".wx-presence-dot.online").count(), 0);
   await mobile.locator('[data-mobile-tab="contacts"]').click();
   await shot(mobile, "mobile-contacts");
+  const contactPhoto = i => mobile.locator(`[data-switch-uuid="sample-${i}"] .avatar-photo`).getAttribute("src");
+  assert.deepEqual(await Promise.all([0, 1, 8, 9].map(contactPhoto)), savedPhotos);
+  const retry = mobile.locator('[data-refresh-status="sample-1"]');
+  assert.match(await retry.innerText(), /重试/);
+  await retry.click();
+  await mobile.waitForFunction(() => document.querySelector('[data-refresh-status="sample-1"]')?.innerText === "刷新");
+  assert.deepEqual(await mobile.evaluate(() => window.__sharkyCalls.find(c => c.cmd === "trigger_quota_sync").args),
+    { account: { providerId: "muse", uuid: "sample-1" } });
   const f = mobile.locator('[data-switch-uuid="sample-5"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.locator(".tz-pill").innerText(), "Denver");
@@ -369,6 +438,7 @@ try {
   const avatars = () => group.locator(".group-msg.assistant .avatar-photo").evaluateAll(imgs => imgs.map(i => i.src));
   const before = await avatars();
   assert.equal(new Set(before).size, 3);
+  assert.deepEqual(before, savedPhotos.slice(0, 3));
   await group.evaluate(() => window.__testSnapshot("avatar"));
   await group.waitForFunction(old => document.querySelectorAll(".group-msg.assistant .avatar-photo")[2]?.src !== old, before[2]);
   assert.deepEqual((await avatars()).slice(0, 2), before.slice(0, 2));
@@ -402,6 +472,7 @@ try {
   await group.waitForFunction(() => window.__sharkyCalls.some(c => c.cmd === "stop_group_relay"));
   await group.evaluate(() => window.__testSnapshot("done"));
   await checkKeyboard(group, "#group-chat-input", "mobile-group-keyboard");
+  await checkRelayTargets(group);
   await group.reload();
   await group.waitForSelector("#group-open-tasks-drawer-btn");
   await group.locator("#group-open-tasks-drawer-btn").click();

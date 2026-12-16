@@ -243,12 +243,14 @@ fn build_backend_api_headers(session: &DotSessionInfo) -> reqwest::header::Heade
 
 fn dot_auth_expired(body: &Value, message: &str) -> bool {
   [Some(message), body.pointer("/detail/code").and_then(Value::as_str),
+    body.pointer("/detail/message").and_then(Value::as_str), body["detail"].as_str(),
     body.pointer("/error/code").and_then(Value::as_str), body.pointer("/error/message").and_then(Value::as_str),
-    body["code"].as_str()].into_iter().flatten().any(|s| {
+    body["message"].as_str(), body["error"].as_str(), body["code"].as_str()]
+    .into_iter().flatten().any(|s| {
     let text = s.to_ascii_lowercase().replace(['_', '-'], " ");
     ["token expired", "token has expired", "token is expired", "expired token", "invalid token",
       "session expired", "session has expired", "unauthenticated", "invalid session",
-      "invalid access token", "鉴权已过期", "登录已过期"].iter().any(|needle| text.contains(needle))
+      "invalid access token", "access token revoked", "token has been revoked", "鉴权已过期", "登录已过期"].iter().any(|needle| text.contains(needle))
   })
 }
 
@@ -2170,6 +2172,12 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
   if resp.status().as_u16() == 401 {
     return Err("Dot 登录已过期，请重新授权".into());
   }
+  if resp.status().as_u16() == 403 {
+    let body = resp.json::<Value>().await.unwrap_or_default();
+    return if dot_auth_expired(&body, "") {
+      Err("Dot 登录已过期，请重新授权".into())
+    } else { Ok(fallback()) };
+  }
   if !resp.status().is_success() {
     return Ok(fallback());
   }
@@ -2343,25 +2351,22 @@ fn map_asb_error<T>(status_code: u16, body: &Value, raw_text: &str) -> ProtocolO
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .map(ToString::to_string);
-  if status_code == 401 || code == Some(16) {
+  if status_code == 401 || code == Some(16)
+    || ((status_code == 403 || code == Some(7)) && dot_auth_expired(body, msg.as_deref().unwrap_or_default()))
+  {
     return ProtocolOutcome::NeedsAuth(
       msg.unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string()),
     );
   }
-  if status_code == 403 || code == Some(7) {
-    return ProtocolOutcome::FallbackWebView(
-      msg.unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string()),
-    );
-  }
   let detail = msg.unwrap_or_else(|| {
-    let snip: String = raw_text.trim().chars().take(180).collect();
-    if snip.is_empty() {
-      format!("Dot RPC 返回 HTTP {status_code}")
+    if status_code == 403 || code == Some(7) {
+      "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string()
     } else {
-      format!("Dot RPC 返回 HTTP {status_code}: {snip}")
+      raw_text.trim().chars().take(180).collect()
     }
   });
-  ProtocolOutcome::FallbackWebView(detail)
+  let status = format!("Dot RPC 返回 HTTP {status_code}");
+  ProtocolOutcome::FallbackWebView(if detail.is_empty() { status } else { format!("{status}：{detail}") })
 }
 
 async fn asb_unary_rpc(
@@ -2382,7 +2387,8 @@ async fn asb_unary_rpc(
     .await
   {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Dot {method} 请求失败: {e}")),
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Dot {method} 请求失败：{}",
+      crate::protocol_client::format_reqwest_error(&e))),
   };
   let status = resp.status();
   let ctype = resp
@@ -2391,9 +2397,13 @@ async fn asb_unary_rpc(
     .and_then(|v| v.to_str().ok())
     .unwrap_or("")
     .to_string();
-  let raw = resp.text().await.unwrap_or_default();
+  let raw = match resp.text().await {
+    Ok(s) => s,
+    Err(err) => return ProtocolOutcome::FallbackWebView(format!("Dot {method} 响应读取失败 (HTTP {})：{}",
+      status.as_u16(), crate::protocol_client::format_reqwest_error(&err))),
+  };
   if is_cloudflare_html(status, &ctype, &raw) {
-    return ProtocolOutcome::FallbackWebView("Dot 接口返回验证页，请切回网页端处理".to_string());
+    return ProtocolOutcome::FallbackWebView(format!("Dot 接口返回验证页 (HTTP {})，请切回网页端处理", status.as_u16()));
   }
   let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
   if !status.is_success() {
@@ -3480,6 +3490,18 @@ mod tests {
     );
     let asb_dedup = assemble_asb_turn_text(&["同一段已完成".to_string()], "同一段已完成");
     assert_eq!(asb_dedup, "同一段已完成");
+  }
+
+  #[test]
+  fn dot_asb_auth_and_transport_errors_are_distinct() {
+    let expired = serde_json::json!({"code":7,"detail":{"message":"Access token has expired"}});
+    assert!(matches!(map_asb_error::<()>(403, &expired, ""), ProtocolOutcome::NeedsAuth(_)));
+    let limited = serde_json::json!({"code":7,"message":"Requires Plus"});
+    assert!(matches!(map_asb_error::<()>(403, &limited, ""), ProtocolOutcome::FallbackWebView(s)
+      if s.contains("HTTP 403") && s.contains("Requires Plus")));
+    let down = serde_json::json!({"message":"Service temporarily unavailable"});
+    assert!(matches!(map_asb_error::<()>(503, &down, ""), ProtocolOutcome::FallbackWebView(s)
+      if s.contains("HTTP 503") && s.contains("temporarily unavailable")));
   }
 
   #[test]
