@@ -13,6 +13,7 @@
       proxy_pool_id: None,
       proxy_pool_node_id: None,
       proxy_session_nonce: None,
+      dedicated_proxy_required: false,
       timezone: None,
       avatar_url: None,
       quota_text: None,
@@ -25,6 +26,54 @@
       lightweight_chat: false,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+    }
+  }
+
+  #[test]
+  fn everest_route_survives_rename_and_never_uses_an_unpinned_pool() {
+    let mut f = make_test_account(ProviderId::muse(), &Uuid::new_v4().to_string(), "Muse F · Everest");
+    assert!(f.apply_sharky_defaults());
+    assert_eq!(f.timezone.as_deref(), Some("America/Denver"));
+    let store = AccountsStoreFile::default();
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &f).is_err());
+    f.alias = "Renamed".into();
+    f.timezone = None;
+    let mut saved: AccountRecord = serde_json::from_value(serde_json::to_value(&f).unwrap()).unwrap();
+    saved.apply_sharky_defaults();
+    assert_eq!(saved.timezone.as_deref(), Some("America/Denver"));
+    saved.proxy_pool_id = Some("offline".into());
+    assert!(saved.validate_dedicated_route().is_err());
+    saved.proxy_pool_node_id = Some("fixed".into());
+    saved.validate_dedicated_route().unwrap();
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &saved).is_err());
+    let mut other = make_test_account(ProviderId::hark(), &Uuid::new_v4().to_string(), "Everest");
+    other.apply_sharky_defaults();
+    assert_eq!(other.timezone.as_deref(), Some("Asia/Shanghai"));
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &other).unwrap().is_none());
+  }
+
+  #[test]
+  fn legacy_maam_restores_six_uuids_before_dedicated_proxy_is_supplied() {
+    use crate::sync_bundle::{decrypt_sync_bundle, encrypt_sync_bundle, SyncBundlePayload};
+    let rows: Vec<_> = ["A", "B", "C", "D", "E", "F · Everest"].into_iter()
+      .map(|alias| serde_json::json!({
+        "providerId": "muse", "uuid": Uuid::new_v4().to_string(),
+        "alias": alias, "createdAtMs": 1
+      })).collect();
+    let payload: SyncBundlePayload = serde_json::from_value(serde_json::json!({
+      "schemaVersion": 1, "exportedAtMs": 1, "sourcePlatform": "ios", "accounts": rows
+    })).unwrap();
+    let encoded = serde_json::to_string(&payload).unwrap();
+    assert!(!encoded.contains("dedicatedProxyRequired"));
+    let key = Uuid::new_v4().to_string();
+    let encrypted = encrypt_sync_bundle(&payload, &key).unwrap();
+    let mut imported = decrypt_sync_bundle(&encrypted, &key).unwrap();
+    assert_eq!(imported.accounts.len(), 6);
+    for (i, account) in imported.accounts.iter_mut().enumerate() {
+      account.apply_sharky_defaults();
+      assert_eq!(account.uuid, rows[i]["uuid"]);
+      assert_eq!(account.dedicated_proxy_required, i == 5);
+      assert_eq!(account.timezone.as_deref(), Some(if i == 5 { "America/Denver" } else { "Asia/Shanghai" }));
     }
   }
 

@@ -98,6 +98,16 @@ impl PoolRouteState {
     preferred_index: Option<Option<usize>>,
     dynamic_rotating: bool,
   ) {
+    // A bulk pool refresh cannot choose a replacement for a manually
+    // selected node. Only the account-specific refresh may change it.
+    if self.manual_pinned && preferred_index.is_none() {
+      if self.proxies.get(self.pinned_index).is_some_and(|u| !new_proxies.contains(u)) {
+        self.proxies.clear();
+        self.cooldown_until.clear();
+        self.fail_counts.clear();
+      }
+      return;
+    }
     let pool_changed = self.pool_id != pool_id;
     self.pool_id = pool_id.to_string();
     self.dynamic_rotating = dynamic_rotating;
@@ -1287,6 +1297,13 @@ mod tests {
     st.update_proxies(Some("acc-pin"), "pool-pin", vec![url_a.clone(), url_b.clone()], Some(Some(0)), false);
     assert_eq!(st.pinned_index, 0);
     assert!(st.manual_pinned);
+
+    st.update_proxies(None, "pool-pin", vec![url_b.clone()], None, true);
+    assert!(st.candidate_indices().is_empty(), "a removed fixed node must never silently rotate");
+    st.update_proxies(None, "pool-pin", vec![url_b.clone()], None, true);
+    assert!(st.candidate_indices().is_empty());
+    st.update_proxies(Some("acc-pin"), "pool-pin", vec![url_a.clone()], Some(Some(0)), false);
+    assert_eq!(st.candidate_indices(), vec![0]);
 
     let mut dyn_st = PoolRouteState::new("acc-dyn", "pool-dyn", vec![url_a, url_b], None, true);
     let first = dyn_st.candidate_indices().first().copied().unwrap();

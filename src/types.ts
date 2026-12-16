@@ -432,6 +432,7 @@ export interface AccountRecord {
   proxyPoolId?: string | null;
   proxyPoolNodeId?: string | null;
   proxySessionNonce?: string | null;
+  dedicatedProxyRequired?: boolean;
   timezone: string | null;
   avatarUrl: string | null;
   quotaText: string | null;

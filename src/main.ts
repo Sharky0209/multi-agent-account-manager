@@ -263,6 +263,7 @@ type AccountDraft = {
 
 const TIMEZONE_PRESETS: Array<{ label: string; value: string }> = [
   { label: "跟随系统", value: "" },
+  { label: "丹佛 · Denver", value: "America/Denver" },
   { label: "纽约", value: "America/New_York" },
   { label: "洛杉矶", value: "America/Los_Angeles" },
   { label: "伦敦", value: "Europe/London" },
@@ -4853,6 +4854,7 @@ function renderDesktopContactsTab(
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
+                                    ${acc.timezone ? `<span class="proxy-pill tz-pill" title="${escapeHtml(acc.timezone)}">${escapeHtml(acc.timezone.split("/").pop() ?? acc.timezone)}</span>` : ""}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
@@ -11200,7 +11202,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
 function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): string {
   if (isCustomProviderId(acc.providerId)) return "";
-  const error = state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
+  const needsProxy = acc.dedicatedProxyRequired && (acc.proxyViaRelay ||
+    (acc.proxyPoolId ? !acc.proxyPoolNodeId : !acc.proxyUrl));
+  const error = needsProxy ? t("未绑定专用节点，已阻止直连。请导入加密备份或编辑账号。")
+    : state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
   const pending = state.refreshingAccounts?.some((item) => isSameKey(item, acc));
   if (acc.authState === "logged_out" && !error) return "";
   const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
@@ -16228,7 +16233,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       proxyViaRelayDraft: false,
       proxyPoolIdDraft: "",
       proxyPoolNodeIdDraft: "",
-      timezoneDraft: "",
+      timezoneDraft: "Asia/Shanghai",
       cookieDraft: "",
     });
   };
@@ -21088,7 +21093,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   const openAddModal = async () => {
-    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "", cookieDraft: "" });
+    await setModal({ kind: "add", providerId: provider.id, draft: "", proxyDraft: "", proxyViaRelayDraft: false, proxyPoolIdDraft: "", proxyPoolNodeIdDraft: "", timezoneDraft: "Asia/Shanghai", cookieDraft: "" });
   };
   document.querySelector("#add-account-btn")?.addEventListener("click", openAddModal);
   document.querySelector("#stage-add-btn")?.addEventListener("click", openAddModal);

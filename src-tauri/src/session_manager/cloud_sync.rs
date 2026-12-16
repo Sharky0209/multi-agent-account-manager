@@ -611,6 +611,8 @@ impl SessionManager {
               incoming.auth_updated_at_ms,
             );
           }
+          let prev_policy = (existing.dedicated_proxy_required, existing.timezone.clone());
+          existing.dedicated_proxy_required |= incoming.dedicated_proxy_required;
           if !incoming.alias.trim().is_empty() {
             existing.alias = incoming.alias.clone();
             existing.auto_alias = incoming.auto_alias;
@@ -656,6 +658,12 @@ impl SessionManager {
           }
           if tz_valid.is_some() {
             existing.timezone = tz_valid;
+          }
+          existing.apply_sharky_defaults();
+          if prev_policy != (existing.dedicated_proxy_required, existing.timezone.clone()) {
+            proxy_changed_keys.push(AccountKey {
+              provider_id: existing.provider_id.clone(), uuid: existing.uuid.clone()
+            });
           }
           if existing.avatar_url.is_none() && incoming.avatar_url.is_some() {
             existing.avatar_url = incoming.avatar_url;
@@ -711,6 +719,7 @@ impl SessionManager {
             rec.alias = format!("账号 {}", locked.store.accounts.len() + 1);
             rec.auto_alias = true;
           }
+          rec.apply_sharky_defaults();
           locked.store.accounts.push(rec);
           added_accounts += 1;
         }
@@ -1152,6 +1161,8 @@ impl SessionManager {
         ));
       }
 
+      #[cfg(mobile)]
+      self.invalidate_mobile_routes(app, &mut locked, &proxy_changed_keys).await?;
       for key in &proxy_changed_keys {
         if let Some(acc) = locked
           .store

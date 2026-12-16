@@ -747,7 +747,7 @@ impl SessionManager {
             }
         }) {
           if let Some(spec) = resolve_provider(&acc.provider_id) {
-            let proxy = Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten();
+            let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else { continue };
             picked.push((
               acc.provider_id.clone(),
               acc.uuid.clone(),
@@ -786,7 +786,7 @@ impl SessionManager {
         pid,
         alias,
         cookie_header.len(),
-        proxy.as_ref().map(|u| u.as_str())
+        proxy.is_some()
       );
       if pid.is_hark() {
         let sess = crate::protocol_hark::check_session(proxy.as_ref(), &cookie_header).await;
@@ -2099,7 +2099,18 @@ impl SessionManager {
             let proxy_url = {
               let locked = self.inner.lock().await;
               Self::find_group_member_account_locked(&locked, member_key)
-                .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc).ok().flatten())
+                .ok_or_else(|| "群成员账号已移除".to_string())
+                .and_then(|acc| Self::resolve_account_effective_proxy(&locked.store, acc))
+            };
+            let proxy_url = match proxy_url {
+              Ok(route) => route,
+              Err(reason) => {
+                self.update_group_message_state(
+                  app, group_id, msg_id, GroupReplyStatus::Error, Some(final_text),
+                  Some(Some(reason)), true,
+                ).await;
+                return None;
+              }
             };
             let cookie_header = self
               .read_protocol_cookie_header_for_key(app, &base_key)

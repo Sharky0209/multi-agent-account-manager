@@ -3691,6 +3691,7 @@ default            192.168.1.1        UGScIg                en0
       proxy_pool_id: Some("pool_1".to_string()),
       proxy_pool_node_id: Some("node_45".to_string()),
       proxy_session_nonce: None,
+      dedicated_proxy_required: false,
       timezone: None,
       avatar_url: None,
       quota_text: None,

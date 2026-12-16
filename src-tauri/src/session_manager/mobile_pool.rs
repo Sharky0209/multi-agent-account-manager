@@ -46,6 +46,24 @@ impl MobilePool {
 
 #[cfg(mobile)]
 impl SessionManager {
+  pub(super) async fn invalidate_mobile_routes(
+    &self, app: &AppHandle, locked: &mut InnerState, affected: &[AccountKey],
+  ) -> Result<(), String> {
+    if affected.is_empty() { return Ok(()); }
+    for key in affected {
+      locked.mobile_pool.forget(key);
+    }
+    let (rev, keep) = locked.mobile_pool.policy();
+    platform::mobile::deliver_mobile_ui(
+      app, 0, "pool", serde_json::json!({"revision":rev,"keep":keep}),
+    ).await?;
+    if locked.active_slot.as_ref().is_some_and(|s| affected.contains(&s.account_key)) {
+      let next = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
+      self.hide_foreground_slot(app, next, locked).await;
+    }
+    Ok(())
+  }
+
   pub(crate) async fn configure_mobile_pool(
     &self,
     app: &AppHandle,

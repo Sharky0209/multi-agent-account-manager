@@ -1068,6 +1068,7 @@ impl SessionManager {
     }
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     for acc in &mut loaded.store.accounts {
+      startup_store_dirty |= acc.apply_sharky_defaults();
       if acc.provider_id.is_dot() && !acc.lightweight_chat {
         acc.lightweight_chat = true;
         startup_store_dirty = true;
@@ -2328,6 +2329,7 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
+    account.validate_dedicated_route()?;
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
       if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
         Self::resolve_account_pool_route_candidates(
@@ -2387,7 +2389,11 @@ impl SessionManager {
         return Err("中转链式代理未就绪，已阻止绕过中转直连".to_string());
       }
     }
-    platform::parse_account_proxy(&resolved_single)
+    let resolved = platform::parse_account_proxy(&resolved_single)?;
+    if account.dedicated_proxy_required && resolved.is_none() {
+      return Err("Everest 专用节点无效，已阻止直连".into());
+    }
+    Ok(resolved)
   }
 
   #[cfg_attr(not(desktop), allow(dead_code))]
@@ -2417,6 +2423,12 @@ impl SessionManager {
       .iter()
       .filter(|a| a.proxy_pool_id.as_deref() == Some(pool_id))
     {
+      if acc.validate_dedicated_route().is_err() {
+        crate::proxy_bridge::update_account_pool_route_if_present(
+          &acc.uuid, pool_id, Vec::new(), None, false,
+        );
+        continue;
+      }
       if let Ok(Some((_, candidates, active_idx, pinned, dynamic_rotating))) =
         Self::resolve_account_pool_route_candidates(
           store,

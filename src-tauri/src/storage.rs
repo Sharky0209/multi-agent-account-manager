@@ -962,6 +962,10 @@ pub struct AccountRecord {
   pub proxy_pool_node_id: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub proxy_session_nonce: Option<String>,
+  /// Persists across alias changes. The actual route is supplied by a local
+  /// configuration or encrypted backup, never by a built-in preset.
+  #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+  pub dedicated_proxy_required: bool,
   #[serde(default)]
   pub timezone: Option<String>,
   #[serde(default)]
@@ -986,6 +990,45 @@ pub struct AccountRecord {
   pub cue_agents: Vec<CueAgentProfile>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub active_cue_agent_uid: Option<String>,
+}
+
+impl AccountRecord {
+  fn is_everest(&self) -> bool {
+    if !self.provider_id.is_muse() { return false; }
+    if self.dedicated_proxy_required { return true; }
+    let compact: String = self.alias.to_ascii_lowercase().chars()
+      .filter(|ch| ch.is_alphanumeric()).collect();
+    matches!(compact.as_str(), "musefeverest" | "feverest" | "everest" |
+      "musef" | "musef号" | "f号" | "f" | "musef号everest" | "f号everest")
+  }
+
+  /// Apply before any background work, including just after importing legacy data.
+  pub(crate) fn apply_sharky_defaults(&mut self) -> bool {
+    let dedicated = self.is_everest();
+    let zone = if dedicated { "America/Denver" } else { "Asia/Shanghai" };
+    let mut changed = self.dedicated_proxy_required != dedicated;
+    self.dedicated_proxy_required = dedicated;
+    if (dedicated || self.timezone.as_deref().unwrap_or_default().is_empty())
+      && self.timezone.as_deref() != Some(zone) {
+      self.timezone = Some(zone.to_string());
+      changed = true;
+    }
+    changed
+  }
+
+  pub(crate) fn validate_dedicated_route(&self) -> Result<(), String> {
+    if !self.is_everest() { return Ok(()); }
+    let present = |v: &Option<String>| v.as_deref().is_some_and(|s| !s.trim().is_empty());
+    let valid = if present(&self.proxy_pool_id) {
+      present(&self.proxy_pool_node_id)
+    } else {
+      present(&self.proxy_url)
+    };
+    if self.proxy_via_relay || !valid {
+      return Err("Everest · Denver 尚未绑定专用节点。请从加密备份导入独立代理或指定固定节点，已阻止直连及自动换线".into());
+    }
+    Ok(())
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -2175,6 +2218,9 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         proxy_pool_id,
         proxy_pool_node_id,
         proxy_session_nonce,
+        dedicated_proxy_required: item_obj.get("dedicatedProxyRequired")
+          .or_else(|| item_obj.get("dedicated_proxy_required"))
+          .and_then(|v| v.as_bool()).unwrap_or_default(),
         timezone,
         avatar_url,
         quota_text,

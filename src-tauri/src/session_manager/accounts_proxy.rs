@@ -205,7 +205,7 @@ impl SessionManager {
         }
       }
 
-      let new_record = AccountRecord {
+      let mut new_record = AccountRecord {
         provider_id: provider_id.clone(),
         uuid: uuid.clone(),
         alias,
@@ -216,6 +216,7 @@ impl SessionManager {
         proxy_pool_id: clean_pool_id.clone(),
         proxy_pool_node_id: clean_pool_node_id.clone(),
         proxy_session_nonce: None,
+        dedicated_proxy_required: false,
         timezone,
         avatar_url: None,
         quota_text: None,
@@ -233,6 +234,7 @@ impl SessionManager {
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
       };
+      new_record.apply_sharky_defaults();
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
           proxy_raw = eff.to_string();
@@ -679,7 +681,9 @@ impl SessionManager {
     if let Some(tz) = timezone_update {
       updated.timezone = tz;
     }
-    let proxy_changed = updated.proxy_url != locked.store.accounts[index].proxy_url
+    updated.apply_sharky_defaults();
+    let proxy_changed = updated.dedicated_proxy_required != locked.store.accounts[index].dedicated_proxy_required
+      || updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
       || updated.proxy_pool_id != locked.store.accounts[index].proxy_pool_id
       || updated.proxy_pool_node_id != locked.store.accounts[index].proxy_pool_node_id;
@@ -696,6 +700,11 @@ impl SessionManager {
       return Err(err);
     }
 
+    #[cfg(mobile)]
+    if proxy_changed || timezone_changed {
+      let key = AccountKey { provider_id: provider_id.clone(), uuid: uuid.clone() };
+      self.invalidate_mobile_routes(app, &mut locked, &[key]).await?;
+    }
     #[cfg(desktop)]
     if proxy_changed || timezone_changed {
       let key = AccountKey {
@@ -955,6 +964,8 @@ impl SessionManager {
         crate::protocol_client::evict_protocol_http_client(u.as_ref());
       }
 
+      #[cfg(mobile)]
+      self.invalidate_mobile_routes(app, &mut locked, &affected_keys).await?;
       #[cfg(desktop)]
       for key in affected_keys {
         locked.prewarm_failed.remove(&key);
@@ -1129,6 +1140,8 @@ impl SessionManager {
       }
       locked.persist_metadata()?;
       self.mark_store_dirty();
+      #[cfg(mobile)]
+      self.invalidate_mobile_routes(app, &mut locked, &affected_keys).await?;
       #[cfg(desktop)]
       for key in affected_keys {
         locked.prewarm_failed.remove(&key);
