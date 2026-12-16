@@ -1266,7 +1266,6 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           &meta,
-          false,
         )
         .await
         {
@@ -1585,7 +1584,6 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           &meta,
-          true,
         )
         .await
         {

@@ -2888,7 +2888,7 @@ impl SessionManager {
       return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
     };
     let response = crate::protocol_dot::poll_room_dot_messages(
-      &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt, true,
+      &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt,
     ).await;
     if self.group_stop_version(group_id) != stop_version { return Ok(None); }
     let response = match response {

@@ -941,93 +941,22 @@ fn is_dot_room_user(item: &Value, dot_member_user_ids: &HashSet<String>) -> bool
   }
 }
 
-pub fn extract_room_dot_reply(
-  items: &[Value],
-  sent_msg_id: Option<&str>,
-  sent_req_id: &str,
-  dot_member_user_ids: &HashSet<String>,
-  baseline_msg_ids: &HashSet<String>,
-) -> RoomReplySnapshot {
-  extract_room_dot_reply_inner(
-    items, sent_msg_id, sent_req_id, dot_member_user_ids, baseline_msg_ids, None,
-  )
-}
-
-fn extract_room_dot_reply_inner(
-  items: &[Value],
-  sent_msg_id: Option<&str>,
-  sent_req_id: &str,
-  dot_member_user_ids: &HashSet<String>,
-  baseline_msg_ids: &HashSet<String>,
-  confirmed_after_query: Option<bool>,
-) -> RoomReplySnapshot {
+// All input rows have already been anchored to a single request and ordered
+// by followup::confirmed_reply. Only render visible, distinct assistant content.
+fn collect_room_reply(items: Vec<&Value>, meta: &DotFollowupMeta) -> RoomReplySnapshot {
   let mut parts: Vec<String> = Vec::new();
   let mut messages: Vec<DotRoomMessage> = Vec::new();
-  let mut seen_ids: HashSet<String> = HashSet::new();
+  let mut seen_ids = HashSet::new();
   let mut in_progress = false;
-
-  let is_descending = if items.len() >= 2 {
-    let first_ts = parse_dot_item_created_at_ms(&items[0]);
-    let last_ts = parse_dot_item_created_at_ms(&items[items.len() - 1]);
-    first_ts > 0 && last_ts > 0 && first_ts > last_ts
-  } else {
-    false
-  };
-
-  let ordered: Vec<&Value> = if is_descending {
-    items.iter().rev().collect()
-  } else {
-    items.iter().collect()
-  };
-
-  let contains_sent = sent_msg_id.is_some_and(|sid| {
-    ordered
-      .iter()
-      .any(|item| non_empty_str(item.get("id")).as_deref() == Some(sid))
-  });
-  if confirmed_after_query == Some(false) && !contains_sent && baseline_msg_ids.is_empty() {
-    return RoomReplySnapshot::default();
-  }
-  let mut after_sent = !contains_sent;
-  let mut after_next_user = false;
-
-  for (idx, item) in ordered.into_iter().enumerate() {
-    let id = non_empty_str(item.get("id"));
-    let req_id = non_empty_str(item.get("request_id"));
-
-    if contains_sent && !after_sent {
-      if id.as_deref() == sent_msg_id {
-        after_sent = true;
-      }
+  for item in items {
+    let Some(id) = non_empty_str(item.get("id")) else { continue };
+    if !seen_ids.insert(id.clone()) {
       continue;
-    }
-
-    if let Some(ref msg_id) = id {
-      if sent_msg_id == Some(msg_id.as_str()) {
-        continue;
-      }
-      if baseline_msg_ids.contains(msg_id) {
-        continue;
-      }
-      if !seen_ids.insert(msg_id.clone()) {
-        continue;
-      }
     }
     let role = item.get("role").and_then(Value::as_str).unwrap_or("");
     let account_user_id = item.get("account_user_id").and_then(Value::as_str);
-    let is_dot_member = account_user_id.is_some_and(|uid| dot_member_user_ids.contains(uid));
+    let is_dot_member = account_user_id.is_some_and(|uid| meta.dot_member_user_ids.contains(uid));
     let has_aeon_sender = non_empty_str(item.get("sender_aeon_id")).is_some();
-    if confirmed_after_query.is_some() {
-      if is_dot_room_user(item, dot_member_user_ids) {
-        after_next_user |= req_id.as_deref() != Some(sent_req_id);
-        continue;
-      }
-      if after_next_user && req_id.as_deref() != Some(sent_req_id) {
-        continue;
-      }
-    } else if req_id.as_deref() == Some(sent_req_id) {
-      continue;
-    }
     if item
       .get("deleted_at")
       .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()))
@@ -1059,9 +988,8 @@ fn extract_room_dot_reply_inner(
         .collect();
       if !segs.is_empty() {
         let joined = segs.join("\n\n");
-        let msg_id = id.clone().unwrap_or_else(|| format!("dot-room-{idx}"));
         messages.push(DotRoomMessage {
-          id: msg_id,
+          id,
           text: joined.clone(),
           created_at_ms,
         });
@@ -1074,15 +1002,14 @@ fn extract_room_dot_reply_inner(
     if role == "assistant"
       || is_dot_member
       || has_aeon_sender
-      || (role.is_empty() && has_generation && req_id.as_deref() != Some(sent_req_id))
+      || (role.is_empty() && has_generation && item["request_id"].as_str() != Some(&meta.sent_req_id))
     {
       if gen_in_progress {
         in_progress = true;
       }
-      if let Some(text) = non_empty_str(item.get("content").and_then(|c| c.get("text"))) {
-        let msg_id = id.clone().unwrap_or_else(|| format!("dot-room-{idx}"));
+      if let Some(text) = non_empty_str(item.pointer("/content/text")).or_else(|| non_empty_str(item.get("content"))) {
         messages.push(DotRoomMessage {
-          id: msg_id,
+          id,
           text: text.clone(),
           created_at_ms,
         });
@@ -1117,7 +1044,7 @@ async fn send_and_receive_via_messaging_room(
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
 
-  if group_checkpoint.is_some() && room_info.baseline_msg_ids.is_empty() {
+  if room_info.baseline_msg_ids.is_empty() {
     match backend_api_json(client, proxy_url, session, reqwest::Method::GET,
       &format!("/messaging/rooms/{room_id}/messages?limit=30"), None).await {
       ProtocolOutcome::Ok(page) => {
@@ -1213,7 +1140,7 @@ async fn send_and_receive_via_messaging_room(
 
     let snap = match tokio::time::timeout_at(
       tokio::time::Instant::from_std(deadline),
-      followup::read_room_reply(client, proxy_url, session, &receipt, group_checkpoint.is_some()),
+      followup::read_room_reply(client, proxy_url, session, &receipt),
     ).await {
       Ok(ProtocolOutcome::Ok(snap)) => snap,
       Ok(ProtocolOutcome::NeedsAuth(m)) => return ProtocolOutcome::NeedsAuth(m),
@@ -1263,7 +1190,6 @@ pub async fn poll_room_dot_messages(
   proxy_url: Option<&Url>,
   cookie_header: &str,
   meta: &DotFollowupMeta,
-  confirm_request: bool,
 ) -> ProtocolOutcome<RoomReplySnapshot> {
   let session = match resolve_session_info(profile_dir, proxy_url, cookie_header).await {
     ProtocolOutcome::Ok(s) => s,
@@ -1286,7 +1212,7 @@ pub async fn poll_room_dot_messages(
     };
   }
 
-  followup::read_room_reply(&client, proxy_url, &session, meta, confirm_request).await
+  followup::read_room_reply(&client, proxy_url, &session, meta).await
 }
 
 fn now_ms() -> u64 {
@@ -2831,15 +2757,13 @@ async fn send_and_stream_via_asb(
     followup_meta: group_checkpoint.map(|_| meta.clone()),
     complete,
   };
+  // Attach is a thread-wide subscription. An untagged event may belong to a
+  // different request. Recover via the client message ID when needed.
   let belongs_to_turn = |turn_id: Option<&str>| {
-    if group_checkpoint.is_some() {
-      target_turn_id.is_some() && turn_id == target_turn_id.as_deref()
-    } else {
-      target_turn_id.is_none() || turn_id.is_none() || turn_id == target_turn_id.as_deref()
-    }
+    target_turn_id.is_some() && turn_id == target_turn_id.as_deref()
   };
 
-  loop {
+  'attached: loop {
     let elapsed = started.elapsed();
     if elapsed >= total_limit {
       break;
@@ -2892,6 +2816,9 @@ async fn send_and_stream_via_asb(
                   return ProtocolOutcome::FallbackWebView(err_msg);
                 }
               }
+              if joined.trim().is_empty() {
+                break 'attached;
+              }
               return ProtocolOutcome::Ok(ok_result(joined, true));
             }
           }
@@ -2921,20 +2848,7 @@ async fn send_and_stream_via_asb(
     )
     .await
     {
-      let msgs = parse_read_thread_messages(&read_val);
-      let after_last_user_start = msgs
-        .iter()
-        .rposition(|m| m.role == "user")
-        .map(|pos| pos + 1)
-        .unwrap_or(0);
-      let asst_parts: Vec<String> = msgs[after_last_user_start..]
-        .iter()
-        .filter(|m| m.role == "assistant" && !m.content.trim().is_empty())
-        .map(|m| m.content.trim().to_string())
-        .collect();
-      if !asst_parts.is_empty() {
-        accumulated = asst_parts.join("\n\n");
-      }
+      accumulated = followup::asb_reply(&read_val, &meta).text;
     }
   }
 
@@ -3432,12 +3346,19 @@ mod tests {
       }),
     ];
 
-    let snap = extract_room_dot_reply(&items, Some("msg_user"), "req_1", &dot_uids, &baseline);
+    let receipt = |id: &str, req: &str| DotFollowupMeta {
+      sent_msg_id: Some(id.to_string()),
+      sent_req_id: req.to_string(),
+      dot_member_user_ids: dot_uids.clone(),
+      baseline_msg_ids: baseline.clone(),
+      ..Default::default()
+    };
+    let snap = extract_confirmed_room_reply(&items, &receipt("msg_user", "req_1"), false);
     assert_eq!(snap.text, "你好，我是 dot！\n\n有什么可以帮你的？");
     assert!(!snap.in_progress);
 
     // Without msg_user present in list, baseline prevents old message leakage
-    let snap2 = extract_room_dot_reply(&items, Some("msg_missing"), "req_1", &dot_uids, &baseline);
+    let snap2 = extract_confirmed_room_reply(&items, &receipt("msg_missing", "req_1"), false);
     assert_eq!(snap2.text, "你好，我是 dot！\n\n有什么可以帮你的？");
     assert_eq!(snap2.messages.len(), 2);
     assert_eq!(snap2.messages[0].id, "msg_dot_1");
@@ -3467,12 +3388,8 @@ mod tests {
         "content": { "text": "请分段回复" }
       }),
     ];
-    let snap_desc = extract_room_dot_reply(
-      &descending_items,
-      Some("msg_user"),
-      "req_desc",
-      &dot_uids,
-      &baseline,
+    let snap_desc = extract_confirmed_room_reply(
+      &descending_items, &receipt("msg_user", "req_desc"), false,
     );
     assert_eq!(snap_desc.text, "第一条回复消息\n\n第二条总结消息");
     assert!(snap_desc.in_progress);

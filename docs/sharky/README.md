@@ -40,7 +40,7 @@
 | 4 任务卡 | 群顶栏点「任务卡」，建卡、指派或更换成员，切换待办、进行中、卡住、完成。抽屉显示进度与交付物。A2A 自动建卡并跟随接力。 | [group_tasks.rs](../../src-tauri/src/session_manager/group_tasks.rs)、`sm/group_chat.rs`、`sm/group_execution.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 5 接力模板 | 从群设置编排、保存多步流程，也能由卡片保存。选择模板后按步骤开始，成员有效性和当前群权限仍需通过检查。 | `sm/group_tasks.rs` 的 `save_template`、`sm/group_execution.rs`、`storage.rs`、`src/main.ts` |
 | 6 群自动化 | 应用运行期间按设备本地时间轮询，停滞提醒、升级、跨午夜免打扰、每日完成和卡住及明日待办汇总。事件写入群，系统通知受权限和设置控制。 | `sm/group_tasks.rs` 的 `start_board_timer`、`tick`、`quiet` 和 `report` |
-| 7 本地 API | 桌面「扩展 → 本地 API 网关」可配置端口、密钥和账号池、测速。只绑定 `127.0.0.1`，默认端口 19735。支持 `GET /v1/models` 和 `POST /v1/chat/completions` 的文本与 SSE，支持密钥轮换。测速查状态，无聊天投递。 | [gateway.rs](../../src-tauri/src/session_manager/gateway.rs)、`sm/account_refresh.rs`、`sharky_commands.rs`、`src/main.ts` |
+| 7 本地 API | 桌面「扩展 → 本地 API 网关」可配置端口、密钥和账号池、测速。只绑定 `127.0.0.1`，默认端口 19735。支持 `GET /v1/models` 和 `POST /v1/chat/completions` 的文本与 SSE，支持密钥轮换。测速查状态，无聊天投递。[测试记录](verification.md#dot-单聊和本地网关)包含双账号轮换和流式响应。 | [gateway.rs](../../src-tauri/src/session_manager/gateway.rs)、`sm/account_refresh.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 8 批量导入 | 添加账号时一次选 1–100 份本人的 Cookie 导出。逐份离线检查格式、域名、有效期、批内重复及写入结果。对支持协议刷新的账号，写入成功后立即排队核验，结果行更新登录状态或错误。 | `sm/batch.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 9 桌面扩展 | 复用原有页签和搜索框，内置注册表提供本地网关入口。 | [扩展注册表](../../src/extensions/builtin/sharky/index.ts)、`src/extensions/index.ts`、`extensions.rs` |
 | 10 海洋皮肤 | 保留 v0.9.0 布局和缩放，覆盖深海底色、青蓝和橙色、硬阴影及鲨鱼鳍。Zpix 仅用于标志、标题、按钮、标签等。聊天正文与输入沿用易读字体。 | `src/styles.css`、`src/ocean.css`、`public/logos/reef.svg`、`scripts/fetch-zpix.mjs` |

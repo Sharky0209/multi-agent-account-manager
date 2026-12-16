@@ -89,19 +89,9 @@ pub(super) fn confirmed_reply(
     {
       continue;
     }
-    if non_empty_str(v.get("id")).is_none() {
-      continue;
-    }
-    candidates.push(v.clone());
+    candidates.push(v);
   }
-  extract_room_dot_reply_inner(
-    &candidates,
-    None,
-    &meta.sent_req_id,
-    &meta.dot_member_user_ids,
-    &meta.baseline_msg_ids,
-    Some(true),
-  )
+  collect_room_reply(candidates, meta)
 }
 
 /// Shared by foreground polling, manual retry and both follow-up watchers.
@@ -112,7 +102,6 @@ pub(super) async fn read_room_reply(
   proxy: Option<&Url>,
   session: &DotSessionInfo,
   meta: &DotFollowupMeta,
-  confirm: bool,
 ) -> ProtocolOutcome<RoomReplySnapshot> {
   let path = format!("/messaging/rooms/{}/messages", meta.room_id);
   let mut cursor_failure = None;
@@ -146,17 +135,9 @@ pub(super) async fn read_room_reply(
       .as_array()
       .map(Vec::as_slice)
       .unwrap_or_default();
-    let snap = if confirm {
-      confirmed_reply(items, meta, after)
-    } else {
-      extract_room_dot_reply(
-        items,
-        meta.sent_msg_id.as_deref(),
-        &meta.sent_req_id,
-        &meta.dot_member_user_ids,
-        &meta.baseline_msg_ids,
-      )
-    };
+    // Groups, the local gateway and direct chats must all stop at the next
+    // user message, including when the server ignores the cursor.
+    let snap = confirmed_reply(items, meta, after);
     if !snap.text.is_empty() || snap.in_progress {
       return ProtocolOutcome::Ok(snap);
     }
@@ -180,8 +161,9 @@ pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnaps
       .sent_msg_id
       .as_deref()
       .is_some_and(|id| turn["id"].as_str() == Some(id))
-      || turn["clientUserMessageId"].as_str() == Some(&meta.sent_req_id)
-      || turn["client_user_message_id"].as_str() == Some(&meta.sent_req_id)
+      || (!meta.sent_req_id.is_empty()
+        && (turn["clientUserMessageId"].as_str() == Some(&meta.sent_req_id)
+          || turn["client_user_message_id"].as_str() == Some(&meta.sent_req_id)))
   }) else {
     return RoomReplySnapshot::default();
   };
@@ -271,6 +253,38 @@ mod tests {
       json!({"id":"old","role":"assistant","created_at":1990,"content":{"text":"unrelated"}}),
     ];
     assert_eq!(confirmed_reply(&completed, &meta(), false).text, "right");
+  }
+
+  #[test]
+  fn gateway_and_direct_replies_stop_at_the_next_user_even_on_an_exact_echo() {
+    let echo = vec![
+      json!({"id":"wrong","role":"assistant","created_at":2005,"content":{"text":"another reply"}}),
+      json!({"id":"other","role":"user","created_at":2004,"content":{"text":"another prompt"}}),
+      json!({"id":"mine","role":"assistant","created_at":2003,"content":{"text":"expected"}}),
+      json!({"id":"mine","role":"assistant","created_at":2003,"content":{"text":"expected"}}),
+      json!({"id":"sent","role":"user","created_at":2002,"request_id":"local","content":{"text":"Hi"}}),
+      json!({"id":"base","role":"assistant","created_at":2000,"content":{"text":"old"}}),
+    ];
+    for after in [false, true] {
+      let result = confirmed_reply(&echo, &meta(), after);
+      assert_eq!(result.text, "expected");
+      assert_eq!(result.messages.len(), 1);
+      assert_eq!(result.messages[0].id, "mine");
+    }
+  }
+
+  #[test]
+  fn asb_missing_turn_id_requires_the_client_id_and_never_takes_the_last_reply() {
+    let history = json!({"thread":{"turns":[
+      {"id":"t0","clientUserMessageId":"","items":[{"agentMessage":{"text":"older"}}]},
+      {"id":"t1","client_user_message_id":"local","items":[{"agentMessage":{"text":"right"}}]},
+      {"id":"t2","items":[{"agentMessage":{"text":"other"}}]}
+    ]}});
+    let mut receipt = meta();
+    receipt.sent_msg_id = None;
+    assert_eq!(asb_reply(&history, &receipt).text, "right");
+    receipt.sent_req_id.clear();
+    assert!(asb_reply(&history, &receipt).text.is_empty());
   }
 
   #[test]
