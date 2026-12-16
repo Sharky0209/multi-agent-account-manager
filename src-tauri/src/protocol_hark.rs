@@ -13,6 +13,7 @@ const HARK_API_BASE: &str = "https://app.hark.com/api";
 
 #[derive(Debug, Clone)]
 pub struct HarkAccountStatus {
+  pub avatar_url: Option<String>,
   pub email: Option<String>,
   pub name: Option<String>,
   pub quota_text: Option<String>,
@@ -345,13 +346,18 @@ pub async fn fetch_account_status(
   if sess_resp.status().as_u16() == 401 || sess_resp.status().as_u16() == 403 {
     return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
   }
-  let sess_text = sess_resp.text().await.unwrap_or_default();
+  if !sess_resp.status().is_success() {
+    return ProtocolOutcome::FallbackWebView(format!("Hark 会话接口返回 HTTP {}", sess_resp.status()));
+  }
+  let Ok(sess_text) = sess_resp.text().await else {
+    return ProtocolOutcome::FallbackWebView("读取 Hark 会话响应失败".into());
+  };
   let trimmed = sess_text.trim();
   if trimmed == "null" || trimmed.is_empty() {
     return ProtocolOutcome::NeedsAuth("Hark 未登录".to_string());
   }
   let Ok(sess_val) = serde_json::from_str::<Value>(trimmed) else {
-    return ProtocolOutcome::NeedsAuth("Hark 会话无效".to_string());
+    return ProtocolOutcome::FallbackWebView("Hark 会话响应解析失败".to_string());
   };
   if sess_val.get("user").is_none() && sess_val.get("session").is_none() {
     return ProtocolOutcome::NeedsAuth("Hark 会话无效".to_string());
@@ -370,29 +376,26 @@ pub async fn fetch_account_status(
     .filter(|s| !s.is_empty())
     .map(ToString::to_string);
 
-  let (mut quota_text, mut quota_percent, mut quota_detail) = (None, None, None);
-  if let Ok(bill_resp) = client
-    .get(format!("{HARK_API_BASE}/billing/summary"))
-    .headers(hark_headers(cookie_header))
-    .send()
-    .await
+  let mut avatar_url = crate::protocol_client::profile_avatar_url(&sess_val);
+  let bill_resp = match client.get(format!("{HARK_API_BASE}/billing/summary"))
+    .headers(hark_headers(cookie_header)).send().await
   {
-    let code = bill_resp.status().as_u16();
-    if code == 401 || code == 403 {
-      return ProtocolOutcome::NeedsAuth("Hark 登录已过期".to_string());
-    }
-    if bill_resp.status().is_success() {
-      if let Ok(bill_val) = bill_resp.json::<Value>().await {
-        if let Some((qt, qp, qd)) = parse_hark_billing_summary(&bill_val) {
-          quota_text = qt;
-          quota_percent = qp;
-          quota_detail = Some(qd);
-        }
-      }
-    }
+    Ok(resp) => resp,
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 额度请求失败：{}",
+      crate::protocol_client::format_reqwest_error(&e))),
+  };
+  let code = bill_resp.status().as_u16();
+  if matches!(code, 401 | 403) { return ProtocolOutcome::NeedsAuth("Hark 登录已过期".into()); }
+  if !bill_resp.status().is_success() {
+    return ProtocolOutcome::FallbackWebView(format!("Hark 额度接口返回 HTTP {code}"));
   }
+  let Some((quota_text, quota_percent, detail)) = bill_resp.json::<Value>().await.ok()
+    .and_then(|v| parse_hark_billing_summary(&v)) else {
+    return ProtocolOutcome::FallbackWebView("Hark 额度明细缺失或格式无法识别".into());
+  };
+  let quota_detail = Some(detail);
 
-  if email.is_none() {
+  if email.is_none() || avatar_url.is_none() {
     if let Ok(prof_resp) = client
       .get(format!("{HARK_API_BASE}/profile"))
       .headers(hark_headers(cookie_header))
@@ -401,11 +404,12 @@ pub async fn fetch_account_status(
     {
       if prof_resp.status().is_success() {
         if let Ok(prof_val) = prof_resp.json::<Value>().await {
+          avatar_url = crate::protocol_client::profile_avatar_url(&prof_val).or(avatar_url);
           email = prof_val
             .get("email")
             .and_then(|v| v.as_str())
             .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| s.contains('@'));
+            .filter(|s| s.contains('@')).or(email);
           if name.is_none() {
             name = prof_val
               .get("name")
@@ -420,6 +424,7 @@ pub async fn fetch_account_status(
   }
 
   ProtocolOutcome::Ok(HarkAccountStatus {
+    avatar_url,
     email,
     name,
     quota_text,

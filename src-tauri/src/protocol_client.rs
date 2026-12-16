@@ -657,6 +657,33 @@ pub async fn read_media_bytes(response: &mut reqwest::Response, max_bytes: usize
   (!bytes.is_empty()).then_some(bytes)
 }
 
+pub fn profile_avatar_url(value: &serde_json::Value) -> Option<String> {
+  // Only look in account identity objects. Messages and nested team members
+  // can contain other people's pictures.
+  for path in ["/user", "/data/user", "/profile", "/data/profile", "/viewer", "/data", ""] {
+    let Some(obj) = value.pointer(path) else { continue };
+    for key in ["avatar_url", "avatarUrl", "profile_pic_url", "profilePictureUrl", "picture", "image", "avatar"] {
+      if let Some(raw) = obj.get(key).and_then(|v| v.as_str()).map(str::trim)
+        .filter(|s| s.starts_with("https://") || s.starts_with("data:image/"))
+      { return Some(raw.to_string()); }
+    }
+  }
+  None
+}
+
+pub async fn account_avatar(
+  proxy_url: Option<&url::Url>, provider: &crate::providers::ProviderId, cookie: &str, url: Option<String>,
+) -> Option<String> {
+  let url = url?;
+  if url.starts_with("data:image/") && url.len() < 480_000 { return Some(url); }
+  if !is_safe_public_url(&url, true) { return None; }
+  tokio::time::timeout(Duration::from_secs(8), async {
+    let mut resp = fetch_media_response(proxy_url, provider, cookie, &url).await?;
+    let bytes = read_media_bytes(&mut resp, 340_000).await?;
+    crate::protocol_dot::encode_avatar_data_url(None, &bytes)
+  }).await.ok().flatten()
+}
+
 pub async fn fetch_media_as_data_url(
   proxy_url: Option<&url::Url>,
   provider_id: &crate::providers::ProviderId,

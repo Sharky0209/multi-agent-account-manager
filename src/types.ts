@@ -799,6 +799,8 @@ export interface ManagerSnapshot {
   cueDirectChats?: CueDirectChatRecord[];
   proxyPools?: ProxyPool[];
   accountErrors?: AccountPageError[];
+  quotaErrors?: AccountPageError[];
+  refreshingAccounts?: AccountKey[];
   cueBrowserWaitingUuid?: string | null;
   harkBrowserWaitingUuid?: string | null;
   dotBrowserWaitingUuid?: string | null;

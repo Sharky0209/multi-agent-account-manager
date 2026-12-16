@@ -1065,7 +1065,11 @@ async fn dismiss_notice(mgr: State<'_, Arc<SessionManager>>) -> Result<ManagerSn
 async fn trigger_quota_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  account: Option<AccountKey>,
 ) -> Result<ManagerSnapshot, String> {
+  if let Some(key) = account {
+    return mgr.refresh_lightweight_account_status(&app, key, true).await;
+  }
   mgr.trigger_silent_sync(&app, true).await;
   Ok(mgr.get_snapshot().await)
 }

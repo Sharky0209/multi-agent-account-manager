@@ -476,52 +476,9 @@ impl SessionManager {
     }
     self.last_sync_timestamp.store(now, Ordering::SeqCst);
 
+    self.schedule_account_refresh(app, force).await;
     #[cfg(not(desktop))]
-    {
-      let _ = isolate_same_proxy;
-      let (cue_uuids, lw_keys): (Vec<String>, Vec<AccountKey>) = {
-        let locked = self.inner.lock().await;
-        let cues = locked
-          .store
-          .accounts
-          .iter()
-          .filter(|a| a.provider_id.is_cue() && a.auth_state == AuthState::Authenticated)
-          .map(|a| a.uuid.clone())
-          .collect();
-        let lws = locked
-          .store
-          .accounts
-          .iter()
-          .filter(|a| {
-            a.auth_state == AuthState::Authenticated
-              && a.lightweight_chat
-              && (a.provider_id.is_hark()
-                || a.provider_id.is_muse()
-                || a.provider_id.is_xiaodou()
-                || a.provider_id.is_dot())
-          })
-          .map(|a| AccountKey {
-            provider_id: a.provider_id.clone(),
-            uuid: a.uuid.clone(),
-          })
-          .collect();
-        (cues, lws)
-      };
-      for uuid in cue_uuids {
-        let mgr_cue = Arc::clone(self);
-        let app_cue = app.clone();
-        tauri::async_runtime::spawn(async move {
-          let _ = mgr_cue.refresh_cue_account_status(&app_cue, &uuid).await;
-        });
-      }
-      for key in lw_keys {
-        let mgr_lw = Arc::clone(self);
-        let app_lw = app.clone();
-        tauri::async_runtime::spawn(async move {
-          let _ = mgr_lw.refresh_lightweight_account_status(&app_lw, key, false).await;
-        });
-      }
-    }
+    let _ = isolate_same_proxy;
 
     #[cfg(desktop)]
     {
@@ -674,51 +631,6 @@ impl SessionManager {
           let app_cold = app.clone();
           tauri::async_runtime::spawn(async move {
             mgr_cold.refresh_account_cookie_expiry(&app_cold, key, force).await;
-          });
-        }
-      }
-
-      {
-        let (cue_uuids, lw_keys): (Vec<String>, Vec<AccountKey>) = {
-          let locked = self.inner.lock().await;
-          let cues = locked
-            .store
-            .accounts
-            .iter()
-            .filter(|a| a.provider_id.is_cue() && a.auth_state == AuthState::Authenticated)
-            .map(|a| a.uuid.clone())
-            .collect();
-          let lws = locked
-            .store
-            .accounts
-            .iter()
-            .filter(|a| {
-              a.auth_state == AuthState::Authenticated
-                && a.lightweight_chat
-                && (a.provider_id.is_hark()
-                  || a.provider_id.is_muse()
-                  || a.provider_id.is_xiaodou()
-                  || a.provider_id.is_dot())
-            })
-            .map(|a| AccountKey {
-              provider_id: a.provider_id.clone(),
-              uuid: a.uuid.clone(),
-            })
-            .collect();
-          (cues, lws)
-        };
-        for uuid in cue_uuids {
-          let mgr_cue = Arc::clone(self);
-          let app_cue = app.clone();
-          tauri::async_runtime::spawn(async move {
-            let _ = mgr_cue.refresh_cue_account_status(&app_cue, &uuid).await;
-          });
-        }
-        for key in lw_keys {
-          let mgr_lw = Arc::clone(self);
-          let app_lw = app.clone();
-          tauri::async_runtime::spawn(async move {
-            let _ = mgr_lw.refresh_lightweight_account_status(&app_lw, key, false).await;
           });
         }
       }
@@ -4828,6 +4740,9 @@ impl SessionManager {
     }
 
     let cleared_err = locked.account_page_errors.remove(key).is_some();
+    if quota_detail_opt.is_some() || quota_pct_opt.is_some() {
+      locked.quota_errors.remove(key);
+    }
     let suppressed_by_recent_sync = locked
       .recent_synced_cookie_keys
       .remove(key)

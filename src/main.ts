@@ -4840,6 +4840,7 @@ function renderDesktopContactsTab(
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
+                                  ${renderAccountRefresh(state, acc)}
                                 </div>
                                 <div class="wx-row-ops row-ops">
                                   ${canReorderAccs ? `
@@ -6212,7 +6213,7 @@ function resolveAccountAvatarUrl(
   acc?: { providerId?: string; avatarUrl?: string | null } | null
 ): string | undefined {
   if (acc?.avatarUrl) return acc.avatarUrl;
-  if (acc?.providerId === "dot") return "/logos/dot.png";
+
   return undefined;
 }
 
@@ -11165,6 +11166,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   `;
 }
 
+function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): string {
+  if (isCustomProviderId(acc.providerId)) return "";
+  const error = state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
+  const pending = state.refreshingAccounts?.some((item) => isSameKey(item, acc));
+  if (acc.authState === "logged_out" && !error) return "";
+  const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
+  const desc = error ? tBackend(error) : pending ? t("同步头像和额度") : "";
+  return `<div class="sharky-account-refresh ${error ? "failed" : ""}" role="status">
+    ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail ? tHtml("（下方为上次结果）") : ""}</span>` : ""}
+    <button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}"
+      type="button" title="${tHtml("刷新头像和额度")}" aria-label="${escapeHtml(t("刷新 {0} 的头像和额度", acc.alias))}" ${pending ? "disabled" : ""}>${escapeHtml(label)}</button>
+  </div>`;
+}
+
 function renderAccountRowHtml(
   state: ManagerSnapshot,
   acc: AccountRecord,
@@ -11258,7 +11273,7 @@ function renderAccountRowHtml(
     } else {
       const fallbackLabel = acc.autoAlias
         ? t("登录后自动同步额度")
-        : t("正在同步额度明细…");
+        : t("暂无额度数据");
       const quotaLabel = acc.quotaText ? tBackend(acc.quotaText) : fallbackLabel;
       const isEmpty =
         acc.quotaPercent === 0 || Boolean(acc.quotaText?.includes("用尽"));
@@ -11327,6 +11342,7 @@ function renderAccountRowHtml(
           </div>
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
           ${compactSubHtml}
+          ${renderAccountRefresh(state, acc)}
           ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
@@ -16029,6 +16045,21 @@ function bindGroupMessageRegionEvents(
 }
 
 function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
+  document.querySelectorAll<HTMLButtonElement>("[data-refresh-status]").forEach((btn) => {
+    btn.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const { providerId, refreshStatus: uuid } = btn.dataset;
+      if (!providerId || !uuid || btn.disabled) return;
+      btn.disabled = true;
+      try {
+        snapshot = await invoke<ManagerSnapshot>("trigger_quota_sync", { account: { providerId, uuid } });
+      } catch (e) {
+        if (snapshot) snapshot = { ...snapshot, notice: String(e) };
+      } finally {
+        render();
+      }
+    });
+  });
   const openAccountModal = async () => {
     if (modal.kind !== "none") return;
     const acct = snapshot?.cloudAccount;

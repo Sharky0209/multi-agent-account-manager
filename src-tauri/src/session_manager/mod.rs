@@ -62,6 +62,7 @@ const MAX_CONCURRENT_PREWARMS: usize = 3;
 mod webview_scripts;
 use webview_scripts::*;
 
+mod account_refresh;
 mod accounts_proxy;
 mod auth_providers;
 mod bridges_im;
@@ -124,6 +125,8 @@ pub struct ManagerSnapshot {
   pub cue_direct_chats: Vec<CueDirectChatRecord>,
   pub proxy_pools: Vec<ProxyPool>,
   pub account_errors: Vec<AccountPageError>,
+  pub quota_errors: Vec<AccountPageError>,
+  pub refreshing_accounts: Vec<AccountKey>,
   pub cue_browser_waiting_uuid: Option<String>,
   pub hark_browser_waiting_uuid: Option<String>,
   #[serde(default)]
@@ -410,6 +413,8 @@ pub(crate) struct InnerState {
   #[cfg_attr(not(desktop), allow(dead_code))]
   account_cooldown_until_ms: HashMap<AccountKey, u64>,
   account_page_errors: HashMap<AccountKey, String>,
+  quota_errors: HashMap<AccountKey, String>,
+  refreshing_accounts: HashSet<AccountKey>,
   cookie_identity_hints: HashMap<AccountKey, String>,
   recent_synced_cookie_keys: HashMap<AccountKey, u64>,
   cue_browser_waiting_uuid: Option<String>,
@@ -1184,6 +1189,8 @@ impl SessionManager {
         account_last_assigned_ms: HashMap::new(),
         account_cooldown_until_ms: HashMap::new(),
         account_page_errors: HashMap::new(),
+        quota_errors: HashMap::new(),
+        refreshing_accounts: HashSet::new(),
         cookie_identity_hints: HashMap::new(),
         recent_synced_cookie_keys: HashMap::new(),
         cue_browser_waiting_uuid: None,
@@ -2140,6 +2147,10 @@ impl SessionManager {
       cue_direct_chats: locked.store.cue_direct_chats.clone(),
       proxy_pools: locked.store.proxy_pools.clone(),
       account_errors,
+      quota_errors: locked.quota_errors.iter().map(|(k, msg)| AccountPageError {
+        provider_id: k.provider_id.clone(), uuid: k.uuid.clone(), message: msg.clone(),
+      }).collect(),
+      refreshing_accounts: locked.refreshing_accounts.iter().cloned().collect(),
       cue_browser_waiting_uuid: locked.cue_browser_waiting_uuid.clone(),
       hark_browser_waiting_uuid: locked.hark_browser_waiting_uuid.clone(),
       dot_browser_waiting_uuid: locked.dot_browser_waiting_uuid.clone(),
@@ -2731,6 +2742,7 @@ impl SessionManager {
       }
     });
 
+    self.schedule_account_refresh(app, false).await;
     let mgr_periodic = Arc::clone(self);
     let app_periodic = app.clone();
     tauri::async_runtime::spawn(async move {
@@ -2738,33 +2750,6 @@ impl SessionManager {
       mgr_periodic
         .run_cloud_auto_pull(&app_periodic, true)
         .await;
-      let lw_keys: Vec<AccountKey> = {
-        let locked = mgr_periodic.inner.lock().await;
-        locked
-          .store
-          .accounts
-          .iter()
-          .filter(|a| {
-            a.auth_state == AuthState::Authenticated
-              && (a.provider_id.is_cue()
-                || ((a.provider_id.is_xiaodou() || a.provider_id.is_dot()) && a.lightweight_chat))
-          })
-          .map(|a| AccountKey {
-            provider_id: a.provider_id.clone(),
-            uuid: a.uuid.clone(),
-          })
-          .collect()
-      };
-      for key in lw_keys {
-        if key.provider_id.is_cue() {
-          let _ = mgr_periodic.refresh_cue_account_status(&app_periodic, &key.uuid).await;
-        } else {
-          let _ = mgr_periodic
-            .refresh_lightweight_account_status(&app_periodic, key, false)
-            .await;
-        }
-      }
-
       let mut interval = tokio::time::interval(tokio::time::Duration::from_secs(60));
       interval.tick().await;
       loop {

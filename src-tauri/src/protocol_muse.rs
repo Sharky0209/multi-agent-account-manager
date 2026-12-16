@@ -210,6 +210,7 @@ async fn start_fresh_session(conn: &mut MuseNoiseConn, clean_title: &str) -> Res
 
 #[derive(Debug, Clone)]
 pub struct MuseAccountStatus {
+  pub avatar_url: Option<String>,
   pub quota_text: Option<String>,
   pub quota_percent: Option<u8>,
   pub quota_detail: Option<QuotaDetail>,
@@ -311,10 +312,10 @@ fn muse_headers(cookie_header: &str) -> reqwest::header::HeaderMap {
   h
 }
 
-pub async fn auth_check(
+async fn checked_profile(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
-) -> ProtocolOutcome<bool> {
+) -> ProtocolOutcome<Value> {
   if cookie_header.trim().is_empty() {
     return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
   }
@@ -336,13 +337,26 @@ pub async fn auth_check(
   if status == 401 || status == 403 {
     return ProtocolOutcome::NeedsAuth("Muse 登录已过期".to_string());
   }
+  if !(200..300).contains(&status) {
+    return ProtocolOutcome::FallbackWebView(format!("Muse 鉴权返回 HTTP {status}"));
+  }
   if let Ok(v) = serde_json::from_str::<Value>(&body_text) {
     if v.get("ok").and_then(|b| b.as_bool()) == Some(true) {
-      return ProtocolOutcome::Ok(true);
+      return ProtocolOutcome::Ok(v);
     }
     return ProtocolOutcome::NeedsAuth("Muse 会话未登录".to_string());
   }
   ProtocolOutcome::FallbackWebView("Muse 鉴权响应解析失败".to_string())
+}
+
+#[cfg_attr(not(desktop), allow(dead_code))]
+pub async fn auth_check(proxy_url: Option<&url::Url>, cookie_header: &str) -> ProtocolOutcome<bool> {
+  match checked_profile(proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(_) => ProtocolOutcome::Ok(true),
+    ProtocolOutcome::NeedsAuth(err) => ProtocolOutcome::NeedsAuth(err),
+    ProtocolOutcome::FallbackWebView(err) => ProtocolOutcome::FallbackWebView(err),
+    ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+  }
 }
 
 fn format_muse_reset_epoch(raw_ts: f64) -> Option<String> {
@@ -422,7 +436,7 @@ fn map_muse_subscription_value(node: &Value) -> Option<(Option<String>, Option<u
   let raw_pct = u
     .get("percentUsed")
     .or_else(|| u.get("percent_used"))
-    .and_then(|v| v.as_f64());
+    .and_then(|v| v.as_f64().or_else(|| v.as_str()?.trim().trim_end_matches('%').parse().ok()));
   let plan_used_percent = if state_str != "UNLIMITED" {
     if let Some(p) = raw_pct.filter(|p| p.is_finite()) {
       Some(p.round().clamp(0.0, 100.0) as u8)
@@ -570,7 +584,8 @@ fn parse_muse_subscription_response(body: &str) -> Option<(Option<String>, Optio
 fn extract_muse_sub_action_id_from_script(js: &str) -> Option<String> {
   let needle = "fetchSubscriptionAction";
   let pos = js.find(needle)?;
-  let window_start = pos.saturating_sub(220);
+  let mut window_start = pos.saturating_sub(220);
+  while !js.is_char_boundary(window_start) { window_start += 1; }
   let slice = &js[window_start..pos];
   let ref_idx = slice.rfind("createServerReference").unwrap_or(0);
   for part in slice[ref_idx..].split('"').rev() {
@@ -602,7 +617,7 @@ async fn discover_muse_sub_action_id(
       let path = &sub[..end];
       if path.ends_with(".js") && !script_paths.contains(&path.to_string()) {
         script_paths.push(path.to_string());
-        if script_paths.len() >= 12 {
+        if script_paths.len() >= 40 {
           break;
         }
       }
@@ -611,28 +626,41 @@ async fn discover_muse_sub_action_id(
       break;
     }
   }
-  for path in script_paths {
-    if let Ok(resp) = client
-      .get(format!("{MUSE_ORIGIN}{path}"))
-      .headers(muse_headers(cookie_header))
-      .send()
-      .await
-    {
-      if let Ok(js) = resp.text().await {
-        if let Some(id) = extract_muse_sub_action_id_from_script(&js) {
-          return Some(id);
-        }
-      }
-    }
+  let mut scripts = futures_util::stream::iter(script_paths).map(|path| async move {
+    let response = client.get(format!("{MUSE_ORIGIN}{path}"))
+      .timeout(Duration::from_secs(5)).send().await.ok()?.error_for_status().ok()?;
+    extract_muse_sub_action_id_from_script(&response.text().await.ok()?)
+  }).buffer_unordered(4);
+  while let Some(id) = scripts.next().await {
+    if id.is_some() { return id; }
   }
   None
+}
+
+#[derive(Debug)]
+enum SubscriptionError {
+  Auth,
+  Unavailable(String),
+  StaleAction(String),
+}
+
+fn parse_subscription_result(status: u16, body: &str)
+  -> Result<(Option<String>, Option<u8>, QuotaDetail), SubscriptionError>
+{
+  match status {
+    401 | 403 => Err(SubscriptionError::Auth),
+    404 | 410 => Err(SubscriptionError::StaleAction(format!("Muse 额度接口已变更 (HTTP {status})"))),
+    200..=299 => parse_muse_subscription_response(body).ok_or_else(||
+      SubscriptionError::StaleAction("Muse 额度响应缺少可解析的 usage 数据".into())),
+    _ => Err(SubscriptionError::Unavailable(format!("Muse 额度接口返回 HTTP {status}"))),
+  }
 }
 
 async fn post_muse_sub_action(
   client: &reqwest::Client,
   cookie_header: &str,
   action_id: &str,
-) -> Option<(Option<String>, Option<u8>, QuotaDetail)> {
+) -> Result<(Option<String>, Option<u8>, QuotaDetail), SubscriptionError> {
   let mut h = muse_headers(cookie_header);
   h.insert(
     reqwest::header::ACCEPT,
@@ -651,29 +679,26 @@ async fn post_muse_sub_action(
     .body("[{\"includeAgreement\":true}]")
     .send()
     .await
-    .ok()?;
-  if !resp.status().is_success() {
-    return None;
-  }
-  let body = resp.text().await.ok()?;
-  parse_muse_subscription_response(&body)
+    .map_err(|e| SubscriptionError::Unavailable(format!("Muse 额度请求失败：{}", format_reqwest_error(&e))))?;
+  let status = resp.status().as_u16();
+  let body = resp.text().await.map_err(|_| SubscriptionError::Unavailable(
+    format!("Muse 额度响应读取失败 (HTTP {status})")))?;
+  parse_subscription_result(status, &body)
 }
 
 pub async fn fetch_account_status(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
 ) -> ProtocolOutcome<MuseAccountStatus> {
-  match auth_check(proxy_url, cookie_header).await {
+  let profile = match checked_profile(proxy_url, cookie_header).await {
     ProtocolOutcome::NeedsAuth(msg) => return ProtocolOutcome::NeedsAuth(msg),
     ProtocolOutcome::FallbackWebView(msg) => return ProtocolOutcome::FallbackWebView(msg),
-    ProtocolOutcome::Ok(_) | ProtocolOutcome::NeedsApproval { .. } => {}
-  }
-  let Ok(client) = build_protocol_http_client(proxy_url, 15) else {
-    return ProtocolOutcome::Ok(MuseAccountStatus {
-      quota_text: None,
-      quota_percent: None,
-      quota_detail: None,
-    });
+    ProtocolOutcome::Ok(profile) => profile,
+    ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+  };
+  let client = match build_protocol_http_client(proxy_url, 15) {
+    Ok(c) => c,
+    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Muse 额度客户端初始化失败：{e}")),
   };
   let action_id = MUSE_SUB_ACTION_ID
     .get_or_init(|| Mutex::new(None))
@@ -683,8 +708,9 @@ pub async fn fetch_account_status(
     .unwrap_or_else(|| DEFAULT_MUSE_SUB_ACTION_ID.to_string());
 
   let mut parsed = post_muse_sub_action(&client, cookie_header, &action_id).await;
-  if parsed.is_none() {
-    if let Some(fresh_id) = discover_muse_sub_action_id(&client, cookie_header).await {
+  if matches!(parsed, Err(SubscriptionError::StaleAction(_))) {
+    if let Ok(Some(fresh_id)) = tokio::time::timeout(Duration::from_secs(15),
+      discover_muse_sub_action_id(&client, cookie_header)).await {
       if fresh_id != action_id {
         if let Ok(mut g) = MUSE_SUB_ACTION_ID.get_or_init(|| Mutex::new(None)).lock() {
           *g = Some(fresh_id.clone());
@@ -694,15 +720,15 @@ pub async fn fetch_account_status(
     }
   }
 
-  let (quota_text, quota_percent, quota_detail) = match parsed {
-    Some((qt, qp, qd)) => (qt, qp, Some(qd)),
-    None => (None, None, None),
-  };
-  ProtocolOutcome::Ok(MuseAccountStatus {
-    quota_text,
-    quota_percent,
-    quota_detail,
-  })
+  match parsed {
+    Ok((quota_text, quota_percent, detail)) => ProtocolOutcome::Ok(MuseAccountStatus {
+      avatar_url: crate::protocol_client::profile_avatar_url(&profile),
+      quota_text, quota_percent, quota_detail: Some(detail),
+    }),
+    Err(SubscriptionError::Auth) => ProtocolOutcome::NeedsAuth("Muse 额度授权已过期，请重新登录".into()),
+    Err(SubscriptionError::Unavailable(e) | SubscriptionError::StaleAction(e)) =>
+      ProtocolOutcome::FallbackWebView(e),
+  }
 }
 
 async fn post_muse_json_with_retry(
@@ -6021,6 +6047,16 @@ mod tests {
     assert_eq!(resolve_noise_ws_url("vm-123.internal").as_str(), DEFAULT_MUSE_NOISE_WS);
     assert_eq!(resolve_noise_ws_url("10.0.0.5:8080").as_str(), DEFAULT_MUSE_NOISE_WS);
     assert_eq!(resolve_noise_ws_url("").as_str(), DEFAULT_MUSE_NOISE_WS);
+  }
+
+  #[test]
+  fn muse_quota_never_succeeds_on_unusable_input() {
+    assert!(matches!(parse_subscription_result(401, ""), Err(SubscriptionError::Auth)));
+    assert!(matches!(parse_subscription_result(503, ""), Err(SubscriptionError::Unavailable(_))));
+    assert!(matches!(parse_subscription_result(200, "1:{}"), Err(SubscriptionError::StaleAction(_))));
+    assert_eq!(parse_subscription_result(200, r#"1:{"usage":{"percentUsed":"42%"}}"#).unwrap().1, Some(58));
+    let script = "额度".repeat(51) + "fetchSubscriptionAction";
+    assert!(extract_muse_sub_action_id_from_script(&script).is_none());
   }
 
   #[test]
