@@ -1,5 +1,16 @@
 const extractAvatar = () => {
   const avatarNow = Date.now();
+  // Some official CDN images taint the browser canvas. Hand only the URL of
+  // a matching identity image to the native client, at most once per 2 min.
+  const remote = raw => {
+    if (typeof raw !== 'string' || !raw.startsWith('https://') || raw.length > 4096) return '';
+    if (window.__sharkySentPhoto === raw && avatarNow - (window.__sharkySentAt || 0) < 120000) return '';
+    window.__sharkySentPhoto = raw;
+    window.__sharkySentAt = avatarNow;
+    return raw;
+  };
+  const fallback = () => typeof window.__maamApiAvatar === 'string' && window.__maamApiAvatar.startsWith('data:image/')
+    ? window.__maamApiAvatar : remote(window.__maamApiAvatar);
   const selectors = [
     '[data-hatch-media-owner="avatar-layer"]',
     '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) img',
@@ -44,7 +55,7 @@ const extractAvatar = () => {
     }
     if (target) break;
   }
-  if (!target) return window.__maamApiAvatar || window.__maamAvatarData || '';
+  if (!target) return fallback();
   const srcKey = target.currentSrc || target.src || target.poster || '';
   if (srcKey && window.__maamAvatarKey === srcKey && window.__maamAvatarData && avatarNow - (window.__maamAvatarCheckedAt || 0) < 120000) {
     return window.__maamAvatarData;
@@ -52,7 +63,7 @@ const extractAvatar = () => {
   try {
     const sw = target.tagName === 'VIDEO' ? target.videoWidth : target.naturalWidth;
     const sh = target.tagName === 'VIDEO' ? target.videoHeight : target.naturalHeight;
-    if (!sw || !sh) return window.__maamApiAvatar || window.__maamAvatarData || '';
+    if (!sw || !sh) return fallback();
     const size = 72;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -68,7 +79,7 @@ const extractAvatar = () => {
     for (let i = 3; i < px.length; i += 64) {
       if (px[i] > 12) { visible++; if (visible >= 4) break; }
     }
-    if (visible < 4) return window.__maamApiAvatar || window.__maamAvatarData || '';
+    if (visible < 4) return fallback();
     let dataUrl = canvas.toDataURL('image/webp', 0.86);
     if (!dataUrl || dataUrl.length < 32) {
       dataUrl = canvas.toDataURL('image/png');
@@ -80,5 +91,5 @@ const extractAvatar = () => {
       return dataUrl;
     }
   } catch (_) {}
-  return window.__maamApiAvatar || window.__maamAvatarData || '';
+  return remote(target.poster || srcKey) || fallback();
 };

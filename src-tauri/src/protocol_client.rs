@@ -579,6 +579,33 @@ pub async fn fetch_media_response(
   cookie_header: &str,
   media_url: &str,
 ) -> Option<reqwest::Response> {
+  fetch_media_inner(proxy_url, provider_id, cookie_header, media_url, false).await
+}
+
+// Page probes run in an untrusted web origin. They may report a tainted
+// image, but may not promote an arbitrary URL to a native network request.
+fn allowed_web_avatar(provider: &crate::providers::ProviderId, url: &url::Url) -> bool {
+  if !(provider.is_muse() || provider.is_hark())
+    || url.scheme() != "https" || url.port().is_some() || !url.username().is_empty()
+    || url.password().is_some() || url.as_str().len() > 4096
+  {
+    return false;
+  }
+  if is_provider_first_party_media_url(provider, url.as_str()) { return true; }
+  let Some(host) = url.domain() else { return false };
+  let domains: &[&str] = if provider.is_muse() {
+    &["fbcdn.net", "metaaiusercontent.com", "ecto1usercontent.com", "metaaivm.com", "meta.ai", "googleusercontent.com"]
+  } else { &["googleusercontent.com"] };
+  domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
+}
+
+async fn fetch_media_inner(
+  proxy_url: Option<&url::Url>,
+  provider_id: &crate::providers::ProviderId,
+  cookie_header: &str,
+  media_url: &str,
+  from_web_probe: bool,
+) -> Option<reqwest::Response> {
   let mut url = url::Url::parse(media_url.trim()).ok()?;
   let system_proxy = proxy_url.is_none().then(
     hyper_util::client::proxy::matcher::Matcher::from_system,
@@ -587,6 +614,7 @@ pub async fn fetch_media_response(
   let mut send_cookie = !cookie_header.trim().is_empty();
   for _ in 0..=5 {
     if !is_safe_public_url(url.as_str(), false)
+      || (from_web_probe && !allowed_web_avatar(provider_id, &url))
       || !url.username().is_empty()
       || url.password().is_some()
     {
@@ -679,11 +707,23 @@ pub fn profile_avatar_url(value: &serde_json::Value) -> Option<String> {
 pub async fn account_avatar(
   proxy_url: Option<&url::Url>, provider: &crate::providers::ProviderId, cookie: &str, url: Option<String>,
 ) -> Option<String> {
-  let url = url?;
+  avatar_image(proxy_url, provider, cookie, url?, false).await
+}
+
+pub async fn web_avatar(
+  proxy_url: Option<&url::Url>, provider: &crate::providers::ProviderId, url: Option<String>,
+) -> Option<String> {
+  avatar_image(proxy_url, provider, "", url?, true).await
+}
+
+async fn avatar_image(
+  proxy_url: Option<&url::Url>, provider: &crate::providers::ProviderId, cookie: &str, url: String,
+  from_web_probe: bool,
+) -> Option<String> {
   if url.starts_with("data:image/") && url.len() < 480_000 { return Some(url); }
   if !is_safe_public_url(&url, true) { return None; }
   tokio::time::timeout(Duration::from_secs(8), async {
-    let mut resp = fetch_media_response(proxy_url, provider, cookie, &url).await?;
+    let mut resp = fetch_media_inner(proxy_url, provider, cookie, &url, from_web_probe).await?;
     let bytes = read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;
     tokio::task::spawn_blocking(move || crate::protocol_dot::encode_avatar_data_url(None, &bytes)).await.ok()?
   }).await.ok().flatten()
@@ -713,6 +753,22 @@ pub async fn fetch_media_as_data_url(
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn web_probe_cannot_request_an_arbitrary_origin_or_port() {
+    use crate::providers::ProviderId;
+    let muse = ProviderId::muse();
+    let check = |raw| allowed_web_avatar(&muse, &url::Url::parse(raw).unwrap());
+    assert!(check("https://www.muse.ai/a"));
+    assert!(check("https://scontent.fbcdn.net/avatar"));
+    for raw in ["http://muse.ai/avatar", "https://127.0.0.1/", "https://muse.ai.test/a",
+      "https://badfbcdn.net/a", "https://foo@muse.ai/a", "https://hark.com/a", "https://muse.ai:4000/"] {
+      assert!(!check(raw), "{raw}");
+    }
+    let other = url::Url::parse("https://app.hark.com/pic").unwrap();
+    assert!(allowed_web_avatar(&ProviderId::hark(), &other));
+    assert!(!allowed_web_avatar(&ProviderId::dot(), &other));
+  }
 
   #[test]
   fn profile_avatar_ignores_other_members_and_follows_changes() {

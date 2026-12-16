@@ -944,32 +944,6 @@ class AccountWebActivity : AppCompatActivity() {
                 } catch (_) {}
                 const textMatches = bodyText.match(re);
                 if (textMatches) candidates.push(...textMatches);
-                const extractAvatar = () => {
-                  const list = document.querySelectorAll('[data-hatch-media-owner="avatar-layer"], [data-hatch-avatar-host] img, [data-hatch-avatar-host] video, [class*="hatch-avatar"] img, [class*="avatar" i] img');
-                  for (const el of list) {
-                    if (el.closest && el.closest('.landing-rebus-avatar-slot')) continue;
-                    const r = el.getBoundingClientRect();
-                    if (r.width < 16 || r.height < 16 || r.width > 520) continue;
-                    try {
-                      const sw = el.tagName === 'VIDEO' ? el.videoWidth : el.naturalWidth;
-                      const sh = el.tagName === 'VIDEO' ? el.videoHeight : el.naturalHeight;
-                      if (!sw || !sh) continue;
-                      const c = document.createElement('canvas');
-                      c.width = 72; c.height = 72;
-                      const ctx = c.getContext('2d');
-                      if (!ctx) continue;
-                      const side = Math.min(sw, sh);
-                      ctx.drawImage(el, (sw - side) / 2, (sh - side) / 2, side, side, 0, 0, 72, 72);
-                      const px = ctx.getImageData(0, 0, 72, 72).data;
-                      let vis = 0;
-                      for (let i = 3; i < px.length; i += 64) { if (px[i] > 12 && ++vis >= 4) break; }
-                      if (vis < 4) continue;
-                      const d = c.toDataURL('image/webp', 0.85);
-                      if (d && d.startsWith('data:image/')) return d;
-                    } catch (_) {}
-                  }
-                  return '';
-                };
                 if ((host === 'cue.im' || host.endsWith('.cue.im') || host === 'manus.im' || host.endsWith('.manus.im')) && !window.__maamApiEmail && !window.__maamCueIdInflight) {
                   window.__maamCueIdInflight = true;
                   const fetchFn = window.__maamOrigFetch || window.fetch;
@@ -1163,7 +1137,7 @@ class AccountWebActivity : AppCompatActivity() {
                     if (typeof qObj.pct === 'number') qPct = qObj.pct;
                   }
                 }
-                const av = window.__sharkyAvatar?.() || extractAvatar();
+                const av = window.__sharkyAvatar?.() || '';
                 for (const c of candidates) {
                   const clean = c.toLowerCase();
                   if (!bad.test(clean) && !clean.endsWith('@example.com') && !clean.endsWith('@sentry.io')) {
@@ -1654,10 +1628,26 @@ class AccountWebActivity : AppCompatActivity() {
                     }
                 }
 
+                private fun reportProxyError(code: String) {
+                    if (spec.proxyUrl.isNullOrBlank()) return
+                    AccountSessionCoordinator.emitSessionFailed(
+                        spec.switchSeq, spec.viewInstanceId,
+                        AccountSessionLanguage.text(
+                            "账号代理页面加载失败（$code），请检查专用节点。已阻止直连",
+                            "Proxied page failed ($code). Check the assigned proxy. Direct access is blocked.",
+                        ),
+                    )
+                    // Defer teardown out of WebView's network callback.
+                    uiHandler.post {
+                        if (ownsMainView(created, spec)) closeAndFinishFromManager()
+                    }
+                }
+
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
                     if (view === mainWebView && currentSpec === spec && request.isForMainFrame) {
                         mainLoadFailed = true
                         committedAuthority = null
+                        reportProxyError("WebView " + error.errorCode)
                     }
                 }
 
@@ -1665,6 +1655,9 @@ class AccountWebActivity : AppCompatActivity() {
                     if (view === mainWebView && currentSpec === spec && request.isForMainFrame) {
                         mainLoadFailed = true
                         committedAuthority = null
+                        if (errorResponse.statusCode in listOf(407, 502, 503, 504)) {
+                            reportProxyError("HTTP " + errorResponse.statusCode)
+                        }
                     }
                 }
 

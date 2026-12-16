@@ -2,7 +2,7 @@
 // Run after npm run build with SHARKY_CHROMIUM pointing at a local Chromium binary.
 import { chromium } from "playwright-core";
 import { preview } from "vite";
-import { mkdir } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
 
@@ -181,6 +181,64 @@ async function shot(page, file) {
   await page.screenshot({ path: path.join(output, file + ".png"), animations: "disabled" });
 }
 
+async function checkNativeScripts() {
+  // Test the very same probe and fallback jump embedded by Rust. Every URL
+  // is intercepted locally, including the simulated cross-origin photo.
+  const p = await browser.newPage();
+  const photo = await p.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.height = c.width = 32;
+    const ctx = c.getContext("2d");
+    return ["#84aacc", "#cc6484"].map(fill => {
+      ctx.fillStyle = fill;
+      ctx.fillRect(0, 0, 32, 32);
+      return c.toDataURL();
+    });
+  });
+  await p.route("**/*", route => {
+    if (route.request().url() === "https://muse.ai/") {
+      return route.fulfill({ contentType: "text/html; charset=utf-8",
+        body: `<article><img alt="avatar" src="${photo[1]}"></article><nav></nav>` });
+    }
+    if (route.request().url() === "https://scontent.fbcdn.net/new.png") {
+      return route.fulfill({ contentType: "image/png", body: Buffer.from(photo[0].split(",")[1], "base64") });
+    }
+    return route.abort();
+  });
+  await p.goto("https://muse.ai/");
+  const probe = await readFile("src-tauri/src/session_manager/avatar.js", "utf8");
+  await p.addScriptTag({ content: probe + "\nwindow.readPortrait = extractAvatar;" });
+  assert.equal(await p.evaluate(() => window.readPortrait()), "");
+  const load = url => p.evaluate(async url => {
+    const nav = document.querySelector("nav");
+    nav.innerHTML = '<button aria-label="Profile"><img></button>';
+    const el = nav.querySelector("img");
+    el.src = url;
+    await el.decode();
+    return window.readPortrait();
+  }, url);
+  const first = await load(photo[0]);
+  assert.match(first, /^data:image\//);
+  const next = await load(photo[1]);
+  assert.match(next, /^data:image\//);
+  assert.notEqual(next, first);
+  const cdn = "https://scontent.fbcdn.net/new.png";
+  assert.equal(await load(cdn), cdn);
+  assert.equal(await p.evaluate(() => window.readPortrait()), "");
+  const jump = await readFile("src-tauri/src/session_manager/session_jump.js", "utf8");
+  const openSession = args => p.evaluate(jump.replace("__SHARKY_SESSION__", () => JSON.stringify(args)));
+  await p.evaluate(() => {
+    document.body.innerHTML = '<nav><button data-session-id="a">同名</button><button data-session-id="b">同名</button><button data-session-id="c">主聊</button></nav>';
+    window.tapped = [];
+    document.addEventListener("click", ev => window.tapped.push(ev.target.dataset.sessionId));
+  });
+  assert.equal(await openSession({ id: "none", title: "同名", main: false }), false);
+  assert.equal(await openSession({ id: "b", title: "同名", main: false }), true);
+  assert.equal(await openSession({ id: "root", title: "Main chat", main: true }), true);
+  assert.deepEqual(await p.evaluate(() => window.tapped), ["b", "c"]);
+  await p.close();
+}
+
 async function checkProse(page, mobile) {
   const sizes = await page.locator(".group-msg .group-bubble").evaluateAll(list => list.map(node => {
     const style = getComputedStyle(node);
@@ -202,21 +260,10 @@ async function checkSwipe(page) {
   const start = (x, y) => protocol.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
   const move = (x, y) => protocol.send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [{ x, y }] });
   const end = (cancel = false) => protocol.send("Input.dispatchTouchEvent", { type: cancel ? "touchCancel" : "touchEnd", touchPoints: [] });
-  const strip = page.locator(".group-target-chips");
-  const row = await strip.boundingBox();
-  assert.ok(await strip.evaluate(el => el.scrollWidth > el.clientWidth));
-  await start(310, row.y + 13);
-  for (const x of [282, 240, 180, 120]) await move(x, row.y + 13);
+  await start(53, 425);
+  for (const y of [407, 388, 343, 299]) await move(55, y);
   await end();
-  await page.waitForFunction(() => document.querySelector(".group-target-chips").scrollLeft > 0);
   assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
-  await strip.evaluate(el => {
-    el.style.overflowX = "hidden";
-    el.scrollLeft = 0;
-    el.offsetWidth;
-    el.style.overflowX = "";
-  });
-  await page.waitForFunction(() => document.querySelector(".group-target-chips").scrollLeft === 0);
   const swipe = async (dx, cancel = false, capture = false) => {
     const original = await page.locator(".sharky-group-screen").boundingBox();
     const input = await page.locator("#group-chat-input").boundingBox();
@@ -234,8 +281,20 @@ async function checkSwipe(page) {
   };
   await swipe(166, false, true);
   assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  await page.setViewportSize({ width: 392, height: 852 });
+  await swipe(196);
+  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  await page.setViewportSize({ width: 393, height: 852 });
   await swipe(232, true);
   assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  const strip = page.locator(".group-target-chips");
+  const row = await strip.boundingBox();
+  assert.ok(await strip.evaluate(el => el.scrollWidth > el.clientWidth));
+  await start(310, row.y + 13);
+  for (const x of [282, 240, 180, 120]) await move(x, row.y + 13);
+  await end();
+  await page.waitForFunction(() => document.querySelector(".group-target-chips").scrollLeft > 0);
+  assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
   await swipe(230);
   await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);
@@ -271,6 +330,7 @@ async function checkKeyboard(page, selector, file) {
   assert.equal(await page.evaluate(() => window.scrollY), 0);
 }
 try {
+  await checkNativeScripts();
   const desktop = await open("windows", true, 1344, 864);
   assert.ok(await desktop.evaluate(() => document.fonts.check("24px Zpix", "Sharky")));
   await shot(desktop, "desktop-group");

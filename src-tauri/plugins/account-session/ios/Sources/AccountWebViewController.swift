@@ -1319,7 +1319,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if nsErr.domain == "WebKitErrorDomain" && nsErr.code == 102 {
       return
     }
-    if !committedSent {
+    if currentSpec.proxyUrl?.isEmpty == false {
+      AccountSessionCoordinator.shared.emitSessionFailed(
+        spec: currentSpec,
+        reason: AccountSessionLanguage.text(
+          "账号代理页面加载失败（\(nsErr.code)），请检查专用节点。已阻止直连",
+          "Proxied page failed (\(nsErr.code)). Check the assigned proxy. Direct access is blocked."
+        )
+      )
+      dismissSafely()
+    } else if !committedSent {
       AccountSessionCoordinator.shared.emitSessionFailed(
         spec: currentSpec,
         reason: AccountSessionLanguage.text(

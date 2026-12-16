@@ -3080,6 +3080,7 @@ impl SessionManager {
           if !prewarm_only && self.current_seq.load(Ordering::SeqCst) == expected_seq {
             self.hide_foreground_slot(app,expected_seq,&mut locked).await;
           }
+          locked.account_page_errors.insert(key.clone(), err.clone());
           locked.notice = Some(err);
           return Ok(Self::snapshot_from_locked(&locked));
         }
@@ -3447,7 +3448,10 @@ impl SessionManager {
           if !matches {
             return;
           }
-          if let Some(slot) = locked.active_slot.take() { locked.mobile_pool.forget(&slot.account_key); }
+          if let Some(slot) = locked.active_slot.take() {
+            locked.mobile_pool.forget(&slot.account_key);
+            locked.account_page_errors.insert(slot.account_key, reason.clone());
+          }
           locked.notice = Some(reason);
           Self::snapshot_from_locked(&locked)
         };
@@ -4924,6 +4928,26 @@ impl SessionManager {
     quota_pct_opt: Option<u8>,
     quota_detail_opt: Option<QuotaDetail>,
   ) -> (bool, bool) {
+    let avatar_opt = if view_instance_id != 0
+      && (key.provider_id.is_muse() || key.provider_id.is_hark())
+      && avatar_opt.as_ref().is_some_and(|s| s.starts_with("https://"))
+    {
+      // WKWebView and Android WebView cannot canvas-read some CDN images.
+      // Resolve through the exact account route and never forward its cookies.
+      let route = {
+        let locked = self.inner.lock().await;
+        if !Self::is_view_instance_valid(&locked, &key, view_instance_id) { return (false, false); }
+        locked.store.accounts.iter()
+          .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+          .and_then(|account| Self::resolve_account_effective_proxy(&locked.store, account).ok())
+      };
+      match route {
+        Some(proxy) => crate::protocol_client::web_avatar(
+          proxy.as_ref(), &key.provider_id, avatar_opt
+        ).await,
+        None => None,
+      }
+    } else { avatar_opt };
     let (snap_opt, became_authenticated, needs_cookie_check, fg_title, should_push_auth) = {
       let mut locked = self.inner.lock().await;
       Self::apply_detected_metadata_locked(
