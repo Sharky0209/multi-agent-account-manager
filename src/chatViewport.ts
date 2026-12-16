@@ -70,4 +70,3 @@ export function installChatViewport(followTail: (list: HTMLElement) => void): vo
   document.addEventListener("focusout", settle);
   schedule();
 }
-

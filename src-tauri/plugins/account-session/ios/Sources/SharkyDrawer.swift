@@ -239,4 +239,3 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate, 
     close()
   }
 }
-

@@ -31,4 +31,3 @@
   }, 100);
   return true;
 })(__SHARKY_SESSION__)
-

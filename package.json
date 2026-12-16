@@ -10,6 +10,7 @@
     "prebuild": "node scripts/fetch-zpix.mjs",
     "build": "tsc && vite build",
     "preview": "vite preview",
+    "test:assets": "node scripts/check-sharky-assets.mjs",
     "test:ui": "node scripts/sharky-smoke.mjs",
     "tauri": "tauri"
   },

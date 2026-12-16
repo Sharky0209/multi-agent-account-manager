@@ -38,6 +38,7 @@ jobs:
         with:
           workspaces: ./src-tauri -> target
       - run: npm ci
+      - run: npm run test:assets
       - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
       - name: Verify Windows installer, NSIS archive and SHA256
@@ -100,6 +101,7 @@ jobs:
             brew list "$pkg" >/dev/null 2>&1 || brew install "$pkg"
           done
       - run: npm ci
+      - run: npm run test:assets
       - run: bash scripts/build-ios-ipa.sh
       - name: Verify arm64, unsigned IPA, Zpix and supplied icons
         id: ipa
@@ -120,7 +122,7 @@ jobs:
           test ! -e "$app/_CodeSignature"
           exe="$app/$(plutil -extract CFBundleExecutable raw "$app/Info.plist")"
           test -x "$exe"
-          lipo -verify_arch arm64 "$exe"
+          lipo "$exe" -verify_arch arm64
           if codesign -d "$exe" >/dev/null 2>&1; then echo 'Unexpected signature'; exit 1; fi
           shasum -a 256 Sharky-unsigned.ipa | tee -a "$GITHUB_STEP_SUMMARY"
           echo "sha256=$(shasum -a 256 Sharky-unsigned.ipa | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"

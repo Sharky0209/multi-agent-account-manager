@@ -137,4 +137,3 @@ final class SharkyPages: NSObject, WKNavigationDelegate {
     if (error as NSError).code != NSURLErrorCancelled { webViewWebContentProcessDidTerminate(webView) }
   }
 }
-

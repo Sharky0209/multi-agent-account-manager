@@ -26,4 +26,3 @@ if (process.argv.includes("--native") || ["ios", "android"].includes(process.env
   mkdirSync(android, { recursive: true });
   writeFileSync(new URL("zpix.ttf", android), readFileSync(new URL("../src-tauri/fonts/zpix.ttf", import.meta.url)));
 }
-
