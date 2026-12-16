@@ -607,7 +607,7 @@ impl SessionManager {
         .iter()
         .find(|g| g.id == group_id)
         .ok_or_else(|| "目标群聊不存在".to_string())?;
-      (grp.name.clone(), grp.max_relay_hops)
+      (grp.name.clone(), if mode == GroupWorkflowMode::Commander { grp.commander_limit() } else { grp.max_relay_hops })
     };
     let snap = self
       .update_group_workflow(group_id.to_string(), mode, hops, None, None, None, None)
@@ -650,7 +650,7 @@ impl SessionManager {
           .unwrap_or_else(|| mk.uuid.clone());
         list.push((idx + 1, mk.clone(), pname, alias));
       }
-      (grp.name.clone(), grp.max_relay_hops, list)
+      (grp.name.clone(), grp.commander_limit(), list)
     };
 
     let needle = trimmed.to_ascii_lowercase();

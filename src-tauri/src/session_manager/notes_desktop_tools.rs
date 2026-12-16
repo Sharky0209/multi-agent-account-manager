@@ -1049,7 +1049,7 @@ impl SessionManager {
     group_id: &str,
     parent_msg_id: &str,
     member_key: &AccountKey,
-    hop_depth: u8,
+    hop_depth: u64,
     stage_text: &str,
   ) -> Option<String> {
     let (fid, snap) = {
@@ -2048,7 +2048,7 @@ impl SessionManager {
     group_id: &str,
     parent_msg_id: &str,
     member_key: &AccountKey,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<String> {
     let (fid, snap) = {
       let mut locked = self.inner.lock().await;

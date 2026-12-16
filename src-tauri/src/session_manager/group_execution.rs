@@ -13,7 +13,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<Option<String>> {
     let base_key = base_account_key(member_key);
     enum SetupAbort {
@@ -909,7 +909,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<String> {
     self
       .run_group_member_turn_inner(
@@ -940,7 +940,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
     allow_read_followup: bool,
   ) -> Option<String> {
     let transport = {
@@ -1245,7 +1245,7 @@ impl SessionManager {
     user_msg_id: &str,
     raw_user_content: &str,
     stage_instruction: Option<&str>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<String> {
     if !self
       .update_group_message_state(
@@ -1763,7 +1763,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<String> {
     if !self
       .update_group_message_state(
@@ -2408,7 +2408,7 @@ impl SessionManager {
     } else {
       mentioned
     };
-    let revisit_cap = max_revisits.clamp(1, 10) as usize;
+    let revisit_cap = max_revisits.min(10) as usize;
     candidates
       .into_iter()
       .filter(|k| {
@@ -2416,7 +2416,7 @@ impl SessionManager {
           return false;
         }
         if allow_return {
-          visited.iter().filter(|v| *v == k).count() < revisit_cap
+          revisit_cap == 0 || visited.iter().filter(|v| *v == k).count() < revisit_cap
         } else {
           !visited.contains(k)
         }
@@ -2427,13 +2427,13 @@ impl SessionManager {
 
   pub(super) fn resolve_template_step_on_explicit_handoff(
     steps: &[GroupRelayTemplateStep],
-    cur_step_idx: u8,
+    cur_step_idx: usize,
     target: &AccountKey,
   ) -> Option<usize> {
     if steps.is_empty() {
       return None;
     }
-    let cur_idx = cur_step_idx as usize;
+    let cur_idx = cur_step_idx;
     if steps.get(cur_idx + 1).is_some_and(|step| &step.member == target) {
       return Some(cur_idx + 1);
     }
@@ -2448,7 +2448,7 @@ impl SessionManager {
     tpl: &GroupRelayTemplate,
     step_idx: usize,
     is_return: bool,
-  ) -> (u8, String, String) {
+  ) -> (usize, String, String) {
     let step = &tpl.steps[step_idx];
     let total = tpl.steps.len();
     let step_no = step_idx + 1;
@@ -2475,7 +2475,7 @@ impl SessionManager {
     if is_return {
       parts.push("完成后请 @ 下一步成员，或直接回复以按模板继续接力。".to_string());
     }
-    (step_idx as u8, stage_label, parts.join("\n"))
+    (step_idx, stage_label, parts.join("\n"))
   }
 
   pub(super) fn build_a2a_relay_prompt(
@@ -2528,18 +2528,25 @@ impl SessionManager {
       let prev_cards = locked.store.group_chats[g_idx].task_cards.clone();
       let ts = now_ms();
       let mut stopped_msg_ids: Vec<String> = Vec::new();
+      let mut stopped_cards = std::collections::HashSet::new();
+      let mut stopped_roots = std::collections::HashSet::new();
       let mut desktop_approval_ids: Vec<String> = Vec::new();
       for msg in &mut locked.store.group_chats[g_idx].messages {
         if msg.role == "assistant"
-          && matches!(
+          && (matches!(
             msg.status,
             GroupReplyStatus::Queued
               | GroupReplyStatus::Sending
               | GroupReplyStatus::Streaming
               | GroupReplyStatus::WaitingApproval
-          )
+          ) || (msg.status == GroupReplyStatus::Error && msg.task.as_ref().is_some_and(|task|
+            task.submission_unconfirmed && task.dot_receipt.is_some())))
         {
           stopped_msg_ids.push(msg.id.clone());
+          if let Some(task) = &msg.task {
+            stopped_roots.insert(task.user_msg_id.clone());
+            if let Some(id) = &task.task_card_id { stopped_cards.insert(id.clone()); }
+          }
           if let Some(ref ap) = msg.pending_approval {
             if ap.provider == "desktop" {
               desktop_approval_ids.push(ap.approval_id.clone());
@@ -2551,7 +2558,10 @@ impl SessionManager {
         }
       }
       for card in &mut locked.store.group_chats[g_idx].task_cards {
-        if card.status == GroupTaskCardStatus::InProgress {
+        if card.status == GroupTaskCardStatus::InProgress
+          && (stopped_cards.contains(&card.id)
+            || card.root_user_msg_id.as_ref().is_some_and(|id| stopped_roots.contains(id)))
+        {
           card.status = GroupTaskCardStatus::Blocked;
           card.last_error = Some("已手动停止接力".to_string());
           card.updated_at_ms = ts;
@@ -2842,7 +2852,7 @@ impl SessionManager {
     msg_id: String,
     user_msg_id: String,
     raw_user_content: String,
-    hop_depth: u8,
+    hop_depth: u64,
     recovered_reply: Option<String>,
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
     Box::pin(async move {
@@ -2855,6 +2865,9 @@ impl SessionManager {
         .iter()
         .find(|g| g.id == group_id)
         .and_then(|g| g.messages.iter().find(|m| m.id == msg_id));
+      // A stop can arrive between queueing this step and scheduling it.
+      // Refuse a cancelled step even if its future started after the stop.
+      if msg.is_none_or(|m| m.error.as_deref() == Some("已手动停止接力")) { return; }
       let instr = msg
         .and_then(|m| m.task.as_ref())
         .and_then(|t| t.instruction.clone());
@@ -2966,7 +2979,7 @@ impl SessionManager {
     enum NextHopOutcome {
       Spawn {
         snap: ManagerSnapshot,
-        spawned: Vec<(AccountKey, String, String, Option<u8>)>,
+        spawned: Vec<(AccountKey, String, String, Option<u64>)>,
       },
       EmitOnly(ManagerSnapshot),
     }
@@ -3043,7 +3056,7 @@ impl SessionManager {
 
       let max_hops = locked.store.group_chats[g_idx]
         .max_relay_hops
-        .clamp(1, MAX_GROUP_RELAY_HOPS);
+        .min(MAX_GROUP_RELAY_HOPS);
       let allow_return = locked.store.group_chats[g_idx].allow_relay_return;
       let max_revisits = locked.store.group_chats[g_idx].max_revisits_per_member;
       let eligible_members = Self::collect_group_eligible_members_locked(&locked, g_idx);
@@ -3060,16 +3073,16 @@ impl SessionManager {
           .find(|t| t.id == *tpl_id)
           .cloned()
       });
-      let effective_max_hops = round_limit.unwrap_or(max_hops).clamp(1, MAX_GROUP_RELAY_HOPS);
+      let effective_max_hops = round_limit.unwrap_or(max_hops).min(MAX_GROUP_RELAY_HOPS);
       let is_a2a_mode = msg_task_kind == Some(GroupTaskKind::A2aRelay) || card_template_info.is_some();
 
       let mut next_targets: Vec<AccountKey> = Vec::new();
-      let mut next_template_step: Option<(u8, String, String)> = None;
+      let mut next_template_step: Option<(usize, String, String)> = None;
       let mut explicit_handoff_used = false;
       let mut blocked_reason: Option<String> = None;
       let mut pingpong_intercepted_msg: Option<Option<String>> = None;
 
-      if is_a2a_mode && hop_depth < effective_max_hops {
+      if is_a2a_mode && relay_can_continue(effective_max_hops, hop_depth) {
         let visited: Vec<AccountKey> = locked.store.group_chats[g_idx]
           .messages
           .iter()
@@ -3091,7 +3104,7 @@ impl SessionManager {
             &visited,
             1,
             allow_return,
-            max_revisits,
+            if effective_max_hops == UNLIMITED_RELAY { 0 } else { max_revisits.max(1) },
           )
         };
         if !explicit_targets.is_empty() {
@@ -3158,13 +3171,13 @@ impl SessionManager {
                 next_template_step = Some(Self::build_template_step_context(
                   tpl,
                   mapped_idx,
-                  mapped_idx <= *cur_step_idx as usize,
+                  mapped_idx <= *cur_step_idx,
                 ));
               }
             }
           }
         } else if let (Some(tpl), Some((_, cur_step_idx))) = (active_tpl.as_ref(), card_template_info.as_ref()) {
-          let next_idx = (*cur_step_idx as usize) + 1;
+          let next_idx = (*cur_step_idx) + 1;
           if next_idx < tpl.steps.len() {
             let step = &tpl.steps[next_idx];
             if eligible_members.iter().any(|(k, _)| *k == step.member) {
@@ -3181,7 +3194,7 @@ impl SessionManager {
         }
       } else if is_a2a_mode {
         if let (Some(tpl), Some((_, cur_step_idx))) = (active_tpl.as_ref(), card_template_info.as_ref()) {
-          if (*cur_step_idx as usize) + 1 < tpl.steps.len() {
+          if (*cur_step_idx) + 1 < tpl.steps.len() {
             blocked_reason = Some(format!(
               "已达最大接力跳数上限（{effective_max_hops}），模板后续步骤未继续"
             ));
@@ -3285,15 +3298,15 @@ impl SessionManager {
           &eligible_members,
         );
         let next_hop = hop_depth + 1;
-        let resolve_step_for_target = |tk: &AccountKey| -> Option<(u8, String, String)> {
+        let resolve_step_for_target = |tk: &AccountKey| -> Option<(usize, String, String)> {
           if let (Some(tpl), Some((_, cur_step_idx))) = (active_tpl.as_ref(), card_template_info.as_ref()) {
             if explicit_handoff_used {
               Self::resolve_template_step_on_explicit_handoff(&tpl.steps, *cur_step_idx, tk)
                 .map(|mapped_idx| {
-                  Self::build_template_step_context(tpl, mapped_idx, mapped_idx <= *cur_step_idx as usize)
+                  Self::build_template_step_context(tpl, mapped_idx, mapped_idx <= *cur_step_idx)
                 })
             } else {
-              let next_idx = (*cur_step_idx as usize) + 1;
+              let next_idx = (*cur_step_idx) + 1;
               (next_idx < tpl.steps.len() && tpl.steps[next_idx].member == *tk)
                 .then(|| Self::build_template_step_context(tpl, next_idx, false))
             }
@@ -3495,7 +3508,7 @@ impl SessionManager {
       else {
         return;
       };
-      let max_rounds = locked.store.group_chats[group_index].max_relay_hops.clamp(1, 3);
+      let max_rounds = locked.store.group_chats[group_index].commander_limit();
       let commander_alias = Self::resolve_member_alias_locked(&locked, &commander_key)
         .unwrap_or_else(|| "指挥官".to_string());
       let workers = Self::commander_workers(&locked, group_index, &commander_key);
@@ -3578,7 +3591,7 @@ impl SessionManager {
           return;
         }
         let same_round = |message: &GroupChatMessage, kind| {
-          message.hop_depth == round && message.task.as_ref().is_some_and(|task| {
+          message.hop_depth == u64::from(round) && message.task.as_ref().is_some_and(|task| {
             task.kind == kind && task.user_msg_id == user_msg_id
           })
         };
@@ -3624,7 +3637,7 @@ impl SessionManager {
             targets: Vec::new(),
             error: None,
             stage_label: Some(stage_label.clone()),
-            hop_depth: round,
+            hop_depth: u64::from(round),
             auto_routed_channel: None,
             media: Vec::new(),
             pending_approval: None,
@@ -3658,7 +3671,7 @@ impl SessionManager {
               Some(&instruction),
               None,
               None,
-              round,
+              u64::from(round),
               None,
             )
             .await
@@ -3681,7 +3694,7 @@ impl SessionManager {
           return;
         };
         let group = &locked.store.group_chats[g_idx];
-        let Ok(worker_outcomes) = Self::commander_worker_results(group, &user_msg_id, round)
+        let Ok(worker_outcomes) = Self::commander_worker_results(group, &user_msg_id, u64::from(round))
         else {
           return;
         };
@@ -3705,7 +3718,7 @@ impl SessionManager {
           targets: Vec::new(),
           error: None,
           stage_label: Some(stage_label),
-          hop_depth: round,
+          hop_depth: u64::from(round),
           auto_routed_channel: None,
           media: Vec::new(),
           pending_approval: None,
@@ -3733,7 +3746,7 @@ impl SessionManager {
           Some(&synth_inst),
           None,
           None,
-          round,
+          u64::from(round),
           None,
         )
         .await

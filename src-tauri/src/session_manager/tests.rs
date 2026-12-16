@@ -393,6 +393,7 @@
       }],
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -750,6 +751,7 @@
         member_roles: vec![],
         workflow_mode: GroupWorkflowMode::A2aRelay,
         max_relay_hops: 2,
+        commander_rounds: None,
         commander: None,
         thread_bindings: vec![GroupThreadBinding {
           member: k3.clone(),
@@ -917,6 +919,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1049,6 +1052,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1183,6 +1187,7 @@
         member_roles: vec![],
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
+        commander_rounds: None,
         commander: None,
         thread_bindings: vec![],
         cross_member_context: true,
@@ -1673,6 +1678,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Commander,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: Some(k_arch.clone()),
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -1781,6 +1787,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -2107,6 +2114,7 @@
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -2407,6 +2415,30 @@
     assert!(prompt.contains("[上一跳交付物]"));
     assert!(prompt.contains("[image] 图片 1: /tmp/poster.png"));
     assert!(prompt.contains("[url] https://example.com/ref"));
+  }
+
+  #[test]
+  fn a2a_unlimited_keeps_single_handoff_without_revisit_or_byte_ceiling() {
+    for limit in 1..=5 {
+      assert!(relay_can_continue(limit, u64::from(limit - 1)));
+      assert!(!relay_can_continue(limit, u64::from(limit)));
+      assert!(!relay_can_continue(limit, 300));
+    }
+    assert!(relay_can_continue(UNLIMITED_RELAY, 10_000));
+    let key = |name: &str| AccountKey { provider_id: ProviderId::muse(), uuid: name.into() };
+    let (a, b, c) = (key("a"), key("b"), key("c"));
+    let members = vec![(a.clone(), "A".into()), (b.clone(), "B".into()), (c.clone(), "C".into())];
+    let visited = vec![b.clone(); 300];
+    let reply = "请 @A 了解情况，@B 修正表格，@C 审查";
+    assert_eq!(SessionManager::select_a2a_relay_targets(
+      reply, &a, &members, &visited, 1, true, 0,
+    ), vec![b.clone()]);
+    assert_eq!(SessionManager::select_a2a_relay_targets(
+      reply, &a, &members, &visited, 1, false, 0,
+    ), vec![c]);
+    assert!(SessionManager::should_circuit_break_a2a_pingpong(
+      &[(&b, "收到", 0)], &a, "@B 收到", &[], &b, &members,
+    ).is_some());
   }
 
   #[test]

@@ -523,6 +523,7 @@ impl SessionManager {
         member_roles: Vec::new(),
         workflow_mode: GroupWorkflowMode::Parallel,
         max_relay_hops: 2,
+        commander_rounds: None,
         commander: None,
         thread_bindings: Vec::new(),
         cross_member_context: true,
@@ -1258,7 +1259,7 @@ impl SessionManager {
     allow_relay_return: Option<bool>,
     max_revisits_per_member: Option<u8>,
   ) -> Result<ManagerSnapshot, String> {
-    let clamped_hops = max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS);
+    let clamped_hops = max_relay_hops.min(MAX_GROUP_RELAY_HOPS);
     let mut locked = self.inner.lock().await;
     let idx = locked
       .store
@@ -1268,6 +1269,7 @@ impl SessionManager {
       .ok_or_else(|| "未找到对应的群聊".to_string())?;
     let prev_mode = locked.store.group_chats[idx].workflow_mode;
     let prev_hops = locked.store.group_chats[idx].max_relay_hops;
+    let prev_rounds = locked.store.group_chats[idx].commander_rounds;
     let prev_commander = locked.store.group_chats[idx].commander.clone();
     let prev_cross = locked.store.group_chats[idx].cross_member_context;
     let prev_allow_return = locked.store.group_chats[idx].allow_relay_return;
@@ -1288,7 +1290,11 @@ impl SessionManager {
     };
 
     locked.store.group_chats[idx].workflow_mode = workflow_mode;
-    locked.store.group_chats[idx].max_relay_hops = clamped_hops;
+    if workflow_mode == GroupWorkflowMode::Commander {
+      locked.store.group_chats[idx].commander_rounds = Some(clamped_hops.clamp(1, 3));
+    } else {
+      locked.store.group_chats[idx].max_relay_hops = clamped_hops;
+    }
     locked.store.group_chats[idx].commander = next_commander;
     if let Some(cross) = cross_member_context {
       locked.store.group_chats[idx].cross_member_context = cross;
@@ -1303,6 +1309,7 @@ impl SessionManager {
     if let Err(err) = locked.persist_metadata() {
       locked.store.group_chats[idx].workflow_mode = prev_mode;
       locked.store.group_chats[idx].max_relay_hops = prev_hops;
+      locked.store.group_chats[idx].commander_rounds = prev_rounds;
       locked.store.group_chats[idx].commander = prev_commander;
       locked.store.group_chats[idx].cross_member_context = prev_cross;
       locked.store.group_chats[idx].allow_relay_return = prev_allow_return;
@@ -1857,7 +1864,7 @@ impl SessionManager {
           .as_deref()
           .map(str::trim)
           .filter(|s| !s.is_empty());
-        let hop_limit = locked.store.group_chats[g_idx].max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS);
+        let hop_limit = locked.store.group_chats[g_idx].max_relay_hops.min(MAX_GROUP_RELAY_HOPS);
         let active_template = if let Some(tid) = req_template_id {
             let found = locked.store.group_chats[g_idx]
               .relay_templates
@@ -1866,8 +1873,8 @@ impl SessionManager {
               .cloned()
               .ok_or_else(|| "未找到对应的接力模板".to_string())?;
             let required = found.steps.len().saturating_sub(1);
-            if required > hop_limit as usize {
-              return Err(format!("该模板需要 {required} 跳。请先在本群把接力上限从 {hop_limit} 调至 {required} 跳，或精简模板。"));
+            if hop_limit != UNLIMITED_RELAY && required > hop_limit as usize {
+              return Err(format!("该模板需要 {required} 跳。请调高上限、选择无限跳或精简模板。"));
             }
             Some(found)
         } else {
@@ -1987,7 +1994,11 @@ impl SessionManager {
           } else if let Some(ref tpl) = active_template {
             Some(format!("模板·{} 1/{}", tpl.name, tpl.steps.len()))
           } else if workflow_mode == GroupWorkflowMode::A2aRelay {
-            Some(format!("A2A 起步 · 最多 {hop_limit} 跳"))
+            Some(if hop_limit == UNLIMITED_RELAY {
+              "A2A 起步 · 无限跳".into()
+            } else {
+              format!("A2A 起步 · 最多 {hop_limit} 跳")
+            })
           } else {
             None
           };
@@ -2201,7 +2212,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
     auto_channel: Option<&ProviderId>,
   ) -> Option<(AccountKey, String)> {
     let prepared = {
@@ -2474,7 +2485,7 @@ impl SessionManager {
   pub(super) fn commander_worker_results(
     group: &GroupChatRecord,
     user_msg_id: &str,
-    round: u8,
+    round: u64,
   ) -> Result<Vec<(String, String, Result<String, String>)>, String> {
     let mut results = Vec::new();
     for message in &group.messages {
@@ -2520,7 +2531,9 @@ impl SessionManager {
       let (task, member) = message.task.as_deref().zip(message.sender.as_ref())
         .filter(|(task, _)| task.has_dispatch && message.status == GroupReplyStatus::Done)
         .ok_or_else(|| "该回复没有待执行的派单".to_string())?;
-      let next_round = message.hop_depth + 1;
+      let round = u8::try_from(message.hop_depth).ok().filter(|r| *r <= 3)
+        .ok_or_else(|| "指挥轮次无效".to_string())?;
+      let next_round = u64::from(round) + 1;
       let mut next_round_tasks = group.messages.iter().filter(|other| other.hop_depth == next_round)
         .filter_map(|other| other.task.as_deref())
         .filter(|other_task| other_task.user_msg_id == task.user_msg_id);
@@ -2530,7 +2543,7 @@ impl SessionManager {
       if next_round_tasks.any(|task| task.kind == GroupTaskKind::CommanderWorker) {
         Self::commander_worker_results(group, &task.user_msg_id, next_round)?;
       }
-      (task.clone(), member.clone(), message.content.clone(), message.hop_depth, Self::snapshot_from_locked(&locked))
+      (task.clone(), member.clone(), message.content.clone(), round, Self::snapshot_from_locked(&locked))
     };
     let manager = Arc::clone(self);
     let app = app.clone();
@@ -2555,7 +2568,7 @@ impl SessionManager {
         member: AccountKey,
         user_msg_id: String,
         prompt: String,
-        hop_depth: u8,
+        hop_depth: u64,
         text: String,
       },
       Review {
@@ -2974,11 +2987,13 @@ impl SessionManager {
             return Err("该轮已在重新汇总".to_string());
           }
           let results = Self::commander_worker_results(group, &task.user_msg_id, hop_depth)?;
+          let round = u8::try_from(hop_depth).ok().filter(|r| *r <= 3)
+            .ok_or_else(|| "指挥轮次无效".to_string())?;
           task.instruction = Some(crate::group_orchestrator::build_commander_synthesis_instruction(
-            hop_depth, hop_depth, &task.prompt, &results, member_key.provider_id.is_hark(),
+            round, round, &task.prompt, &results, member_key.provider_id.is_hark(),
           ));
           task.await_dispatch = false;
-          task.commander_round_limit = Some(hop_depth);
+          task.commander_round_limit = Some(round);
           task.has_dispatch = false;
         }
 
@@ -3285,7 +3300,7 @@ impl SessionManager {
       let message = &group.messages[message_index];
       let has_dispatch = status == GroupReplyStatus::Done && message.task.as_ref().is_some_and(|task| {
         matches!(task.kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderSummary)
-          && message.hop_depth < task.commander_round_limit.unwrap_or(group.max_relay_hops.clamp(1, MAX_GROUP_RELAY_HOPS))
+          && message.hop_depth < u64::from(task.commander_round_limit.unwrap_or_else(|| group.commander_limit()))
           && message.sender.as_ref().is_some_and(|commander| {
             let workers = Self::commander_workers(&locked, group_index, commander);
             matches!(crate::group_orchestrator::parse_commander_plan(
@@ -4021,7 +4036,7 @@ impl SessionManager {
     user_msg_id: &str,
     raw_user_content: &str,
     stage_instruction: Option<&str>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<(String, String, String, u64, Vec<String>)> {
     let locked = self.inner.lock().await;
     let group = locked.store.group_chats.iter().find(|g| g.id == group_id)?;
@@ -4419,9 +4434,9 @@ impl SessionManager {
       .and_then(|m| m.task.as_ref());
     let is_a2a_task = current_msg_task.is_some_and(|t| t.kind == GroupTaskKind::A2aRelay);
     let effective_max_hops = current_msg_task.and_then(|t| t.relay_hop_limit)
-      .unwrap_or(group.max_relay_hops).clamp(1, MAX_GROUP_RELAY_HOPS);
+      .unwrap_or(group.max_relay_hops);
     let is_a2a_active = (is_a2a_task || (current_msg_task.is_none() && group.workflow_mode == GroupWorkflowMode::A2aRelay))
-      && hop_depth < effective_max_hops;
+      && relay_can_continue(effective_max_hops, hop_depth);
     let is_commander_stage =
       group.workflow_mode == GroupWorkflowMode::Commander && stage_clean.is_some();
 

@@ -17,7 +17,7 @@ fn default_true() -> bool {
 }
 
 fn read_hop_limit<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
-  u64::deserialize(d).map(|h| h.clamp(1, MAX_GROUP_RELAY_HOPS as u64) as u8)
+  u64::deserialize(d).map(|h| h.min(MAX_GROUP_RELAY_HOPS as u64) as u8)
 }
 
 fn default_relay_hops() -> u8 {
@@ -28,7 +28,14 @@ fn default_relay_max_revisits() -> u8 {
   3
 }
 
+/// Zero is the explicit unlimited setting. A missing field in an old
+/// group still defaults to two, and a missing task limit inherits its group.
+pub const UNLIMITED_RELAY: u8 = 0;
 pub const MAX_GROUP_RELAY_HOPS: u8 = 5;
+
+pub fn relay_can_continue(limit: u8, completed: u64) -> bool {
+  limit == UNLIMITED_RELAY || completed < u64::from(limit.min(MAX_GROUP_RELAY_HOPS))
+}
 pub const BUILTIN_BRAIN_AGENT_ID: &str = "00000000-0000-4000-8000-000000000b01";
 pub const MOBILE_BRAIN_AGENT_ID: &str = "00000000-0000-4000-8000-000000000b02";
 
@@ -1129,11 +1136,11 @@ pub struct GroupTaskCard {
   #[serde(default)]
   pub step_label: String,
   #[serde(default)]
-  pub hop_count: u8,
+  pub hop_count: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub template_id: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
-  pub template_step_index: Option<u8>,
+  pub template_step_index: Option<usize>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub deliverables: Vec<TaskDeliverable>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1540,7 +1547,7 @@ pub struct GroupChatMessage {
   #[serde(default)]
   pub stage_label: Option<String>,
   #[serde(default)]
-  pub hop_depth: u8,
+  pub hop_depth: u64,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub auto_routed_channel: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -1579,6 +1586,8 @@ pub struct GroupChatRecord {
   #[serde(default = "default_relay_hops", deserialize_with = "read_hop_limit")]
   pub max_relay_hops: u8,
   #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub commander_rounds: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
   pub commander: Option<AccountKey>,
   #[serde(default)]
   pub thread_bindings: Vec<GroupThreadBinding>,
@@ -1594,6 +1603,16 @@ pub struct GroupChatRecord {
   pub relay_templates: Vec<GroupRelayTemplate>,
   #[serde(default)]
   pub automation: GroupAutomationConfig,
+}
+
+impl GroupChatRecord {
+  pub fn commander_limit(&self) -> u8 {
+    self.commander_rounds.unwrap_or(if self.max_relay_hops == UNLIMITED_RELAY {
+      default_relay_hops()
+    } else {
+      self.max_relay_hops
+    }).clamp(1, 3)
+  }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -3126,7 +3145,6 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
             .get("hopDepth")
             .or_else(|| msg_obj.get("hop_depth"))
             .and_then(|v| v.as_u64())
-            .map(|n| n.min(8) as u8)
             .unwrap_or(0);
           let auto_routed_channel = msg_obj
             .get("autoRoutedChannel")
@@ -3343,7 +3361,7 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         .get("maxRelayHops")
         .or_else(|| item_obj.get("max_relay_hops"))
         .and_then(|v| v.as_u64())
-        .map(|n| n.clamp(1, MAX_GROUP_RELAY_HOPS as u64) as u8)
+        .map(|n| n.min(MAX_GROUP_RELAY_HOPS as u64) as u8)
         .unwrap_or_else(default_relay_hops);
       let commander = item_obj
         .get("commander")
@@ -3459,6 +3477,8 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
         member_roles,
         workflow_mode,
         max_relay_hops,
+        commander_rounds: item_obj.get("commanderRounds").or_else(|| item_obj.get("commander_rounds"))
+          .and_then(Value::as_u64).map(|n| n.clamp(1, 3) as u8),
         commander,
         thread_bindings,
         cross_member_context,

@@ -763,7 +763,7 @@ impl SessionManager {
     &self,
     group_id: &str,
     msg_id: &str,
-    hop_depth: u8,
+    hop_depth: u64,
     has_handoff_attachment: bool,
   ) -> bool {
     if has_handoff_attachment {
@@ -1533,7 +1533,7 @@ impl SessionManager {
     dot_profile_dir: PathBuf,
     proxy_url: Option<Url>,
     cookie_header: String,
-    hop_depth: u8,
+    hop_depth: u64,
     meta: crate::protocol_dot::DotFollowupMeta,
   ) {
     let watcher_key = format!("group:{group_id}:{initial_msg_id}:{account_uuid}");
@@ -1880,7 +1880,7 @@ impl SessionManager {
     proxy_url: Option<Url>,
     cookie_header: String,
     timezone: Option<String>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) {
     let (cancel_tx, mut cancel_rx) = tokio::sync::watch::channel(false);
     if let Ok(mut map) = self.group_cue_watchers.lock() {

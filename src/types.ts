@@ -708,7 +708,9 @@ export interface GroupChatRecord {
   sharedSkills: GroupSharedSkill[];
   memberRoles: GroupMemberRole[];
   workflowMode?: GroupWorkflowMode;
+  /** Zero means unlimited for A2A, absent in legacy groups means two. */
   maxRelayHops?: number;
+  commanderRounds?: number | null;
   commander?: AccountKey | null;
   threadBindings?: GroupThreadBinding[];
   crossMemberContext?: boolean;

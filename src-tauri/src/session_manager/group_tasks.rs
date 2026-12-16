@@ -133,9 +133,8 @@ fn save_template(
   tpl.description = text(&tpl.description, 1000, "说明")?;
   if tpl.name.is_empty()
     || tpl.steps.is_empty()
-    || tpl.steps.len() > 1 + MAX_GROUP_RELAY_HOPS as usize
   {
-    return Err("请输入模板名，并设置 1 至 6 步（最多 5 次接力）".into());
+    return Err("请输入模板名，并至少设置一个步骤".into());
   }
   for step in &mut tpl.steps {
     valid_owner(g, &step.member)?;

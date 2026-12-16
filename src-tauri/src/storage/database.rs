@@ -210,7 +210,7 @@ impl Writer<'_> {
         id: group.id.clone(), name: group.name.clone(), created_at_ms: group.created_at_ms,
         shared_context: group.shared_context.clone(), shared_skills: group.shared_skills.clone(),
         member_roles: group.member_roles.clone(), workflow_mode: group.workflow_mode,
-        max_relay_hops: group.max_relay_hops, commander: group.commander.clone(),
+        max_relay_hops: group.max_relay_hops, commander_rounds: group.commander_rounds, commander: group.commander.clone(),
         thread_bindings: group.thread_bindings.clone(), cross_member_context: group.cross_member_context,
         allow_relay_return: group.allow_relay_return,
         max_revisits_per_member: group.max_revisits_per_member,
@@ -739,6 +739,7 @@ mod tests {
       member_roles: Vec::new(),
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
+      commander_rounds: None,
       commander: None,
       thread_bindings: Vec::new(),
       cross_member_context: true,
@@ -755,8 +756,16 @@ mod tests {
     let dir = TempDir::new("relay");
     let path = dir.0.join("accounts.json");
     let (mut db, mut store, _) = AccountStorage::open(&path);
-    store.group_chats = vec![make_group("a", vec![]), make_group("b", vec![])];
-    for (idx, hops) in [(0,3), (1,1), (1,5)] {
+    let mut msg = make_msg("hop-300", "assistant", "new", GroupReplyStatus::Done);
+    let mut task = GroupReplyTask::new("root-c", "continue", GroupTaskKind::A2aRelay);
+    task.relay_hop_limit = Some(UNLIMITED_RELAY);
+    msg.task = Some(Box::new(task));
+    msg.hop_depth = 300;
+    let mut unlimited = make_group("c", vec![msg]);
+    unlimited.commander_rounds = Some(3);
+    store.group_chats = vec![make_group("a", vec![]), make_group("b", vec![]), unlimited];
+    db.save(&mut store, MessageWrites::All).unwrap();
+    for (idx, hops) in [(0, 3), (1, 1), (2, UNLIMITED_RELAY), (1, 5)] {
       let group = &mut store.group_chats[idx];
       group.workflow_mode = GroupWorkflowMode::A2aRelay;
       group.max_relay_hops = hops;
@@ -767,6 +776,16 @@ mod tests {
     assert!(db.error().is_none());
     assert_eq!(recovered.group_chats[0].max_relay_hops, 3);
     assert_eq!(recovered.group_chats[1].max_relay_hops, 5);
+    let c = &recovered.group_chats[2];
+    assert_eq!(c.max_relay_hops, UNLIMITED_RELAY);
+    assert_eq!(c.commander_rounds, Some(3));
+    assert_eq!(c.messages[0].hop_depth, 300);
+    assert_eq!(c.messages[0].task.as_ref().unwrap().relay_hop_limit, Some(UNLIMITED_RELAY));
+    let mut serialized = serde_json::to_value(c).unwrap();
+    assert_eq!(serialized["maxRelayHops"], 0);
+    serialized.as_object_mut().unwrap().remove("maxRelayHops");
+    let legacy: GroupChatRecord = serde_json::from_value(serialized).unwrap();
+    assert_eq!(legacy.max_relay_hops, 2);
     assert!(recovered.group_chats.iter().all(|g| g.workflow_mode == GroupWorkflowMode::A2aRelay));
     let msg = serde_json::to_value(&recovered.group_chats[0]).unwrap();
     assert_eq!(msg["maxRelayHops"], 3);
