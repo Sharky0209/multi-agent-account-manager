@@ -25,3 +25,9 @@
 .sharky-task-open { font-weight: 650; white-space: nowrap; }
 .sharky-account-refresh { display: flex; gap: 6px; flex-wrap: wrap; overflow-wrap: anywhere; color: #ffb95d; font-size: 12px; line-height: 1.55; }
 .sharky-account-refresh button { flex-shrink: 0; cursor: pointer; color: #6fe7ee; background: transparent; border: 1px solid currentColor; padding: 2px 8px; }
+
+.sharky-batch-results { padding: 10px; overflow-y: auto; max-height: 40vh; border: 1px solid #335772; }
+.sharky-batch-results p { font-size: 12px; opacity: .85; }
+.sharky-batch-row { border-top: 1px solid #29435c; padding-block: 6px; overflow-wrap: anywhere; }
+.sharky-batch-row.ok { color: #6fe7ee; }
+.sharky-batch-row.error { color: #ffb95d; }

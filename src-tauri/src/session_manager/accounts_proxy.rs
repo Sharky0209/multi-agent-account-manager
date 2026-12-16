@@ -309,7 +309,10 @@ impl SessionManager {
       #[cfg(not(desktop))]
       let _ = win_cold_summary;
 
-      if created_key.provider_id.is_cue() {
+      if !switch_and_sync {
+        // Bulk import checks files and writes the isolated stores. Account
+        // status is refreshed separately, on the normal app schedule.
+      } else if created_key.provider_id.is_cue() {
         let _ = self.refresh_cue_account_status(app, &created_key.uuid).await;
       } else if created_key.provider_id.is_xiaodou() || created_key.provider_id.is_dot() {
         let _ = self

@@ -146,7 +146,7 @@ function parseBatchCookieItems(
     const clean = line.trim();
     if (!clean) return null;
     const dashIdx = clean.indexOf("----");
-    if (dashIdx > 0 && clean.slice(dashIdx + 4).includes("=")) {
+    if (dashIdx > 0 && !clean.slice(0, dashIdx).includes("=") && clean.slice(dashIdx + 4).includes("=")) {
       return {
         alias: clean.slice(0, dashIdx).trim(),
         rawCookies: clean.slice(dashIdx + 4).trim(),
@@ -8657,7 +8657,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       : null;
     const cookieInfo = currentAcc ? formatCookieExpiry(currentAcc) : null;
     const accountModal = modal;
-    const isBatch = hasProExtensions() && creating && Boolean(accountModal.batchMode);
+    const isBatch = creating && Boolean(accountModal.batchMode);
     const batchItems = isBatch
       ? parseBatchCookieItems(accountModal.batchTextDraft ?? "", accountModal.batchFiles ?? [])
       : [];
@@ -8686,7 +8686,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card">
           <div class="modal-title">${title}</div>
-          ${creating && hasProExtensions() ? `
+          ${creating ? `
             <div class="settings-tabs" role="tablist" style="margin-bottom:10px;">
               <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
               <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
@@ -8783,7 +8783,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${isBatch ? `
             <div class="cookie-import-section">
               <div class="setting-field-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
-                <label class="modal-desc" for="modal-batch-cookie-input" style="margin:0;">${tHtml("批量粘贴或导入多份 Cookie（每行 1 个账号，或用 --- 分隔 Netscape / JSON）")}</label>
+                <label class="modal-desc" for="modal-batch-cookie-input" style="margin:0;">${tHtml("导入自己的 Cookie（最多 100 份），每行一个账号，Netscape / JSON 可用 --- 分隔")}</label>
                 <div style="display:flex;gap:6px;flex-shrink:0;">
                   <input id="modal-batch-cookie-files" type="file" multiple accept=".json,.txt" style="display:none" />
                   <button id="modal-batch-file-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("选择多个文件")}</button>
@@ -8793,13 +8793,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <textarea id="modal-batch-cookie-input" class="modal-textarea compact-cookie-textarea" rows="5" placeholder="${tHtml("每行一条：a=1; b=2 或 备注----a=1; b=2\n多份 Netscape / JSON 可用独立行 --- 分隔，或直接点右上角批量选择多个 Cookie 文件")}" ${saving ? "disabled" : ""}>${escapeHtml(accountModal.batchTextDraft ?? "")}</textarea>
               <div class="modal-hint" id="modal-batch-count-hint">${tHtml("已识别 {0} 个待导入账号（将统一应用上方代理与时区设置，备注留空自动提取登录邮箱）", String(batchItems.length))}</div>
               ${accountModal.batchResult ? `
-                <div class="cookie-detail-box ${accountModal.batchResult.failed > 0 ? "warn" : "ok"}" style="margin-top:8px;flex-direction:column;align-items:flex-start;gap:4px;">
-                  <div><strong>${tHtml("导入结果：成功 {0} 个，失败 {1} 个", String(accountModal.batchResult.succeeded), String(accountModal.batchResult.failed))}</strong></div>
-                  ${accountModal.batchResult.results
-                    .filter((r) => !r.ok)
-                    .slice(0, 6)
-                    .map((r) => `<div style="font-size:11.5px;">#${r.index + 1} ${escapeHtml(r.alias)}：${escapeHtml(tBackend(r.error || "导入失败"))}</div>`)
-                    .join("")}
+                <div id="batch-results" class="sharky-batch-results" role="status">
+                  <strong>本地导入成功 ${accountModal.batchResult.succeeded} 个，失败 ${accountModal.batchResult.failed} 个</strong>
+                  <p>检查格式、域名、有效期、重复项和写入结果。在线状态由账号刷新确认。</p>
+                  ${accountModal.batchResult.results.map((r) => `<div class="sharky-batch-row ${r.ok ? "ok" : "error"}"><b>#${r.index + 1}</b> ${escapeHtml(r.alias || "未命名")} · ${r.ok ? "已写入" : escapeHtml(tBackend(r.error || "导入失败"))}</div>`).join("")}
                 </div>
               ` : ""}
             </div>
@@ -8821,7 +8818,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : accountModal.batchResult && !batchItems.length ? "完成" : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
           </div>
         </div>
       </div>
@@ -23073,6 +23070,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (currentModal.kind !== "add" || currentModal.saving) return;
     const files = Array.from((ev.currentTarget as HTMLInputElement).files ?? []);
     if (files.length === 0) return;
+    if (files.length + (currentModal.batchFiles?.length ?? 0) > 100 || files.some((f) => f.size > 2097152)) {
+      currentModal.error = "每次最多选择 100 份，每份不超过 2 MB。";
+      render();
+      return;
+    }
     const loaded: BatchCookieItemDraft[] = [];
     for (const f of files) {
       const text = await f.text();
@@ -23097,6 +23099,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelector<HTMLTextAreaElement>("#modal-batch-cookie-input")?.addEventListener("input", (ev) => {
     if (modal.kind !== "add") return;
+    document.querySelector("#batch-results")?.remove();
     modal.batchTextDraft = (ev.currentTarget as HTMLTextAreaElement).value;
     modal.batchResult = null;
     if (modal.error) {
@@ -24759,6 +24762,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           currentModal.batchTextDraft ?? "",
           currentModal.batchFiles ?? []
         );
+        if (!items.length && currentModal.batchResult) { await setModal({ kind: "none" }); return; }
         if (items.length === 0) {
           currentModal.error = t("请先粘贴批量 Cookie 或选择 Cookie 文件");
           render();
@@ -24774,10 +24778,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         currentModal.saving = true;
         render();
         const proxyViaRelay = supportsProxy && !proxyPoolId ? Boolean(currentModal.proxyViaRelayDraft) : undefined;
-        let done = false;
         try {
           const res = await invoke<BatchImportAccountsUiResult & { snapshot: ManagerSnapshot }>(
-            "plugin:pro|batch_import_accounts",
+            "batch_import_accounts",
             {
               providerId: currentModal.providerId,
               items,
@@ -24796,20 +24799,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             failed: res.failed,
             results: res.results,
           };
-          done = res.failed === 0;
+          currentModal.batchTextDraft = "";
+          currentModal.batchFiles = [];
         } catch (err) {
           currentModal.error = String(err);
         } finally {
           currentModal.saving = false;
           if (modal === currentModal) {
             render();
-            if (!done) {
-              document.querySelector("#modal-error-box")?.scrollIntoView({ block: "nearest" });
-            }
+            document.querySelector("#batch-results, #modal-error-box")?.scrollIntoView({ block: "nearest" });
           }
-        }
-        if (done && modal === currentModal) {
-          await setModal({ kind: "none" });
         }
         return;
       }

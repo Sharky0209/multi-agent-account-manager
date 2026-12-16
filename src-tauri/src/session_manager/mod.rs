@@ -65,6 +65,7 @@ use webview_scripts::*;
 mod account_refresh;
 mod accounts_proxy;
 mod auth_providers;
+mod batch;
 mod bridges_im;
 mod cloud_sync;
 mod direct_chat;

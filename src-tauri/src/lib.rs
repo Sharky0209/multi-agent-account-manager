@@ -3375,6 +3375,7 @@ pub fn run() {
       delete_group_relay_template,
       update_group_automation,
       trigger_group_daily_report,
+      batch_import_accounts,
       stop_group_relay,
       reset_group_thread_binding,
       get_site_adapters,

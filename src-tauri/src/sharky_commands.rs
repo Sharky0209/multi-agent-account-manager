@@ -156,3 +156,34 @@ async fn trigger_group_daily_report(
   }
   mgr.change_board(&app, group_id, BoardChange::Report).await
 }
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+async fn batch_import_accounts(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  provider_id: String,
+  items: Vec<storage::BatchAccountCookieItem>,
+  proxy_url: Option<String>,
+  timezone: Option<String>,
+  proxy_pool_id: Option<String>,
+  proxy_pool_node_id: Option<String>,
+  proxy_via_relay: Option<bool>,
+) -> Result<storage::BatchImportAccountsResult, String> {
+  if webview.label() != "manager" {
+    return Err("仅管理页可导入账号".into());
+  }
+  mgr
+    .batch_import(
+      &app,
+      &provider_id,
+      items,
+      proxy_url.as_deref(),
+      timezone.as_deref(),
+      proxy_pool_id.as_deref(),
+      proxy_pool_node_id.as_deref(),
+      proxy_via_relay,
+    )
+    .await
+}

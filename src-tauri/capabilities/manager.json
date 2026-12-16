@@ -172,6 +172,7 @@
     "allow-delete-group-relay-template",
     "allow-update-group-automation",
     "allow-trigger-group-daily-report",
+    "allow-batch-import-accounts",
     "allow-stop-group-relay"
   ]
 }
