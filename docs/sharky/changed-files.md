@@ -2,7 +2,7 @@
 
 [功能和截图](README.md) · [验证结果](verification.md) · [GitHub 对比](https://github.com/Sharky0209/multi-agent-account-manager/compare/d3a228e...main)
 
-依据 `git diff --name-status --no-renames d3a228e` 统计，共 199 个路径，新增 61、修改 126、移除 12。移除文件链接指向上游版本。
+依据 `git diff --name-status --no-renames d3a228e` 统计，共 204 个路径，新增 66、修改 126、移除 12。移除文件链接指向上游版本。
 
 | 变更 | 仓库路径 |
 | --- | --- |
@@ -25,6 +25,7 @@
 | 新增 | [`docs/sharky/screenshots/desktop-contacts.png`](../../docs/sharky/screenshots/desktop-contacts.png) |
 | 新增 | [`docs/sharky/screenshots/desktop-gateway.png`](../../docs/sharky/screenshots/desktop-gateway.png) |
 | 新增 | [`docs/sharky/screenshots/desktop-group.png`](../../docs/sharky/screenshots/desktop-group.png) |
+| 新增 | [`docs/sharky/screenshots/desktop-quote.png`](../../docs/sharky/screenshots/desktop-quote.png) |
 | 新增 | [`docs/sharky/screenshots/desktop-tools.png`](../../docs/sharky/screenshots/desktop-tools.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-contacts.png`](../../docs/sharky/screenshots/mobile-contacts.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-denver.png`](../../docs/sharky/screenshots/mobile-denver.png) |
@@ -37,8 +38,11 @@
 | 新增 | [`docs/sharky/screenshots/mobile-swipe.png`](../../docs/sharky/screenshots/mobile-swipe.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-tasks.png`](../../docs/sharky/screenshots/mobile-tasks.png) |
 | 新增 | [`docs/sharky/screenshots/mobile-unlimited.png`](../../docs/sharky/screenshots/mobile-unlimited.png) |
+| 新增 | [`docs/sharky/screenshots/native-3-hops.png`](../../docs/sharky/screenshots/native-3-hops.png) |
+| 新增 | [`docs/sharky/screenshots/native-unlimited.png`](../../docs/sharky/screenshots/native-unlimited.png) |
 | 新增 | [`docs/sharky/screenshots/small-group.png`](../../docs/sharky/screenshots/small-group.png) |
 | 新增 | [`docs/sharky/verification.md`](../../docs/sharky/verification.md) |
+| 新增 | [`docs/sharky/webkit-chat.csv`](../../docs/sharky/webkit-chat.csv) |
 | 新增 | [`docs/sharky/webkit-metrics.json`](../../docs/sharky/webkit-metrics.json) |
 | 修改 | [`index.html`](../../index.html) |
 | 修改 | [`package-lock.json`](../../package-lock.json) |
@@ -56,6 +60,7 @@
 | 修改 | [`scripts/build-ios-ipa.sh`](../../scripts/build-ios-ipa.sh) |
 | 新增 | [`scripts/check-sharky-assets.mjs`](../../scripts/check-sharky-assets.mjs) |
 | 新增 | [`scripts/fetch-zpix.mjs`](../../scripts/fetch-zpix.mjs) |
+| 新增 | [`scripts/sharky-desktop-e2e.py`](../../scripts/sharky-desktop-e2e.py) |
 | 新增 | [`scripts/sharky-smoke.mjs`](../../scripts/sharky-smoke.mjs) |
 | 修改 | [`scripts/sync-android-resources.mjs`](../../scripts/sync-android-resources.mjs) |
 | 修改 | [`src-tauri/Cargo.lock`](../../src-tauri/Cargo.lock) |

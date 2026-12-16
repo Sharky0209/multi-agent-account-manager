@@ -6,7 +6,7 @@
 
 ## 新界面
 
-截图来自本地构建的前端，使用测试账号、插画头像、模拟额度和本地消息。它们可用来检查布局与交互。头像来源、真实额度与代理出口仍须使用设备上的登录会话验证。
+下方手机截图使用本地构建的前端、测试账号、插画头像、模拟额度和本地消息。文末列出需要真实登录会话与设备的检查。
 
 | 群聊默认状态 | 右滑露出消息列表 | 任务卡抽屉 |
 | --- | --- | --- |
@@ -14,7 +14,13 @@
 
 - 手机端另有 [消息](screenshots/mobile-messages.png)、[联系人和额度重试](screenshots/mobile-contacts.png)、[Denver 未绑定节点](screenshots/mobile-denver.png)、[无限跳](screenshots/mobile-unlimited.png)、[小屏群聊](screenshots/small-group.png)、[单聊](screenshots/mobile-direct.png) 和 [我](screenshots/mobile-profile.png)。
 - 使用模拟的可视视口高度变化检查 [群聊输入](screenshots/mobile-group-keyboard.png) 和 [单聊输入](screenshots/mobile-direct-keyboard.png)。原生键盘工具条需要在 iPhone 上检查。
-- 桌面端查看 [群聊](screenshots/desktop-group.png)、[联系人](screenshots/desktop-contacts.png)、[扩展页签](screenshots/desktop-tools.png) 和 [本地网关](screenshots/desktop-gateway.png)。
+- 桌面端查看 [群聊](screenshots/desktop-group.png)、[联系人](screenshots/desktop-contacts.png)、[扩展页签](screenshots/desktop-tools.png)、[定向消息和引用](screenshots/desktop-quote.png) 和 [本地网关](screenshots/desktop-gateway.png)。
+
+### 桌面程序重启后的 A2A 实测
+
+[真实应用的 3 跳群](screenshots/native-3-hops.png) · [真实应用的无限跳群](screenshots/native-unlimited.png) · [本机测试脚本](../../scripts/sharky-desktop-e2e.py)
+
+这两张截图来自独立的 Linux Tauri 应用进程，前端通过正式命令读取 SQLite。三位 API 成员使用只监听本机的固定测试服务。3 跳群收到起步回复和 3 次交接，无限跳群完成 10 次交接。重启应用并来回切群后分别截图。真实 Dot 和 Muse 的服务响应仍需账号验收。
 
 ## 需求与代码
 
@@ -37,10 +43,10 @@
 | 13 Muse 对话抽屉 | 从原生账号网页左边缘起滑，主聊、旁聊列表随手展开。读取 `/api/session/list`，显示置顶和未读。优先同站深链，无深链时按会话定位页内入口。 | `protocol_muse/drawer.rs`、`sm/session_jump.js`、`SharkyDrawer.swift`、`SharkyDrawer.kt` |
 | 14 切号和刷新 | 原生账号网页顶栏右侧提供独立按钮。切号事件回到管理器的账号选择和切换流程。 | `AccountWebViewController.swift`、`AccountWebActivity.kt`、`AccountSessionCoordinator.kt`、`sm/webview_lifecycle.rs`、`src/main.ts` |
 | 15 快捷模板 | 保留 `/sum`、`/tr`、`/code`、`/polish`，新增派单、验收、根治、汇报、文案、查表、开奖、复盘、计划、风险、对比、标题。支持编辑和删除，迁移只补一次。 | `storage.rs`、`src/main.ts`、测试 `sharky_prompt_migration_respects_edited_and_deleted_commands` |
-| 16 各号官方头像 | Muse 读账号资料，额度失败仍可更新头像。Dot 按当前成员身份匹配头像。移动和桌面网页身份探针补充协议数据。按账号更新缓存，定时及手动刷新后同步消息、联系人、群消息、成员按钮和切号列表。缺图时才使用回退。 | `sm/account_refresh.rs`、`protocol_client.rs`、`protocol_dot.rs`、`sm/avatar.js`、`sm/webview_scripts.rs`、原生插件、`src/main.ts` |
+| 16 各号官方头像 | Muse 读账号资料，额度失败仍可更新头像。Dot 按当前成员身份匹配头像。移动和桌面网页身份探针补充协议数据。按账号更新缓存，定时及手动刷新后同步消息、联系人、群消息、成员按钮、独立代理行和切号列表。缺图时才使用回退。 | `sm/account_refresh.rs`、`protocol_client.rs`、`protocol_dot.rs`、`sm/avatar.js`、`sm/webview_scripts.rs`、原生插件、`src/main.ts` |
 | 17 F · Everest | 对应 Muse 账号锁定 `America/Denver`，显示 Denver。其他账号缺省 `Asia/Shanghai`，已有手动时区保留。单独代理或固定池节点由用户的加密备份提供。缺配置时禁止直连、换线和中继，改名保留专用约束。 | `storage.rs` 的 `apply_sharky_defaults`、`validate_dedicated_route`，`sm/accounts_proxy.rs`、`proxy_bridge.rs`、`sm/mod.rs` |
 | 18 移除入口 | 移除「我」页原社群和赞助入口、关联调用、权限、二维码和站点链接。 | `src/main.ts`、`src/locales/en.ts`、`lib.rs`、`src-tauri/capabilities/manager.json`、`website/`、`public/` |
-| 19 消息列表 | 在线账号行保持原操作范围，未加入删除入口。 | `src/main.ts`、`scripts/sharky-smoke.mjs` 的 `data-remove-uuid` 断言 |
+| 19 消息列表 | 手机和桌面的消息列表都只给明确退出登录的账号显示移除按钮。在线、低额度或临时线路异常时不显示。 | `src/main.ts`、`scripts/sharky-smoke.mjs` 的 `data-remove-uuid` 断言 |
 | 20 键盘 | iOS 对应用内 WKWebView 的输入附件做局部处理，移除 Done 工具条。单聊、群聊跟踪可视视口和高度变化，最新消息随输入区保持可见。 | `SharkyPages.swift`、`AccountSessionPlugin.swift`、`AccountWebViewController.swift`、[chatViewport.ts](../../src/chatViewport.ts)、`src/ocean.css` |
 | 21 Muse 群隔离 | 每组「群 ID + 账号」绑定独立旁聊。发送前记录会话和本轮用户节点。流式、历史恢复、审批和重试核验轮次。旧主聊链接或其他成员的绑定拒绝复用。 | [sharky_sessions.rs](../../src-tauri/src/protocol_muse/sharky_sessions.rs)、`protocol_muse.rs`、`sm/group_chat.rs` 的 `store_muse_group_turn`、`sm/group_execution.rs` |
 | 22 链式 A2A | 先选起步成员，一人回复后按 @ 逐跳交接。显示每跳状态，失败可重试，指定成员离线时明确失败。按群持久化跳数，指挥官轮数独立。 | `sm/group_execution.rs` 的 `select_a2a_relay_targets`、`sm/group_chat.rs` 的 `check_group_recipient`、`storage/database.rs`、`src/main.ts` |

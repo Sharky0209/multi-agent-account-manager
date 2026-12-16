@@ -4598,10 +4598,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
       html: `
         <div class="wx-chat-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${pinned ? "pinned" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}" ${canDragChatRow(pinned) ? `draggable="true"` : ""}>
           <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
-            ${(() => {
-              const av = resolveAccountAvatarUrl(acc);
-              return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
-            })()}
+            ${renderListAvatar(acc)}
             <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
             ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
           </div>
@@ -4615,7 +4612,11 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
-                <button class="wx-chat-del-btn ${presence.state === "offline" ? "always-show" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>
+                ${
+                  acc.authState === "logged_out"
+                    ? `<button class="wx-chat-del-btn always-show" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>`
+                    : ""
+                }
               </span>
             </div>
             ${renderSidebarQuotaStrip(acc, sidebarQuota)}
@@ -4833,10 +4834,7 @@ function renderDesktopContactsTab(
                             return `
                               <div class="wx-contact-row account-row ${active ? "active" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" ${canReorderAccs ? `draggable="true"` : ""}>
                                 <div class="wx-contact-avatar ${isAlertSub ? "warn" : ""}">
-                                  ${(() => {
-                                    const av = resolveAccountAvatarUrl(acc);
-                                    return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
-                                  })()}
+                                  ${renderListAvatar(acc)}
                                   ${renderPresencePip(presence)}
                                 </div>
                                 <div class="wx-contact-meta">
@@ -4995,6 +4993,16 @@ function renderDesktopContactsTab(
   `;
 }
 
+function proxyEndpointLabel(raw?: string | null): string {
+  if (!raw) return "";
+  // Credentials and query parameters belong in the account editor only.
+  try {
+    const url = new URL(raw.includes("://") ? raw : `http://${raw}`);
+    if (url.host && /^(https?|socks5h?):$/.test(url.protocol)) return url.host;
+  } catch { /* Template strings may not be complete URLs until they are resolved. */ }
+  return t("独立代理");
+}
+
 function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
   const pools = state.proxyPools ?? [];
   const q = query.trim().toLowerCase();
@@ -5078,10 +5086,10 @@ function renderDesktopPoolsTab(state: ManagerSnapshot, query: string): string {
                  .map(
                    (a) => `
                  <div class="wx-contact-row" data-provider-id="${escapeHtml(a.providerId)}" data-switch-uuid="${escapeHtml(a.uuid)}">
-                   <div class="wx-contact-avatar"><span>${escapeHtml(computeAvatarText(a))}</span></div>
+                   <div class="wx-contact-avatar">${renderListAvatar(a)}</div>
                    <div class="wx-contact-meta">
                      <div class="wx-contact-name">${escapeHtml(a.alias)}</div>
-                     <div class="wx-contact-sub">${escapeHtml(a.proxyUrl || "")}</div>
+                     <div class="wx-contact-sub">${escapeHtml(proxyEndpointLabel(a.proxyUrl))}</div>
                    </div>
                  </div>
                `
@@ -6245,6 +6253,13 @@ function resolveAccountAvatarUrl(
   if (acc?.avatarUrl) return acc.avatarUrl;
 
   return undefined;
+}
+
+function renderListAvatar(acc: AccountRecord): string {
+  const avatar = resolveAccountAvatarUrl(acc);
+  return avatar
+    ? `<img src="${escapeHtml(avatar)}" alt="" class="wx-avatar-img" draggable="false" />`
+    : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
 }
 
 function renderMemberAvatarNode(
@@ -11525,10 +11540,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       html: `
         <div class="wx-chat-row wx-mob-chat-row ${active ? "active" : ""} ${pinned ? "pinned" : ""} ${switching ? "switching" : ""} ${presence.state === "limited" ? "is-limited" : ""}" data-provider-id="${escapeHtml(acc.providerId)}" data-switch-uuid="${escapeHtml(acc.uuid)}" data-chat-entry-id="${escapeHtml(id)}" data-chat-pinned="${pinned ? "1" : "0"}">
           <div class="wx-chat-avatar ${isAlertSub ? "warn" : ""}">
-            ${(() => {
-              const av = resolveAccountAvatarUrl(acc);
-              return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" draggable="false" />` : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
-            })()}
+            ${renderListAvatar(acc)}
             <span class="wx-micro-badge">${renderProviderLogo(prov, "wx-micro-logo")}</span>
             ${unread > 0 ? renderUnreadBadgeHtml(unread) : renderPresencePip(presence)}
           </div>
@@ -11543,7 +11555,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
                 ${
-                  presence.state === "offline"
+                  acc.authState === "logged_out"
                     ? `<button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>`
                     : ""
                 }

@@ -62,7 +62,7 @@ function fixture({ platform, group }) {
   const messages = [
     message(0, -1, "今天把海岸观察手册的第一版定下来。重点看潮汐、安全和路线。"),
     message(1, 0, "整理了三段路线，北岸礁石区只在退潮时开放。@海盐 请核对时间。"),
-    message(2, 1, "时间表已核对，建议把北岸观察安排在上午，下午走栈道。@灯塔 请更新清单。"),
+    message(2, 1, "时间表已核对，建议把北岸观察安排在上午，下午走栈道。@鲸歌 请更新清单。"),
     message(3, 8, "清单已更新。出发前还要再核对一次天气，我把这一项放进了任务卡。"),
   ];
   for (const i of [2, 3]) {
@@ -103,6 +103,9 @@ function fixture({ platform, group }) {
   let publish;
   window.__testSnapshot = (event) => {
     if (event === "avatar") accounts[8].avatarUrl = picture(6);
+    if (event === "standalone") accounts[0].proxyUrl = location.origin + "/?hidden=sample";
+    if (event === "quote") messages.push({ ...message(8, -1, "请复查潮汐时刻表。"),
+      targets: [keys[1]], replyToId: messages[1].id });
     if (event === "template") groupChats[0].relayTemplates = [{
       id: "verify", name: "复核清单", description: "", createdAtMs: start, updatedAtMs: start,
       steps: [8, 0, 1].map(i => ({ member: keys[i], stagePrompt: "核对", expectedDeliverable: "清单" })),
@@ -387,12 +390,34 @@ try {
   const desktop = await open("windows", true, 1344, 864);
   assert.ok(await desktop.evaluate(() => document.fonts.check("24px Zpix", "Sharky")));
   await shot(desktop, "desktop-group");
+  for (const index of [0, 5, 8]) {
+    assert.equal(await desktop.locator(`.wx-chat-row[data-switch-uuid="sample-${index}"] [data-remove-uuid]`).count(), 0);
+  }
   const quota = desktop.locator('.wx-chat-row[data-switch-uuid="sample-0"] .wx-quota-text-wide');
   assert.equal(await quota.evaluate(n => n.scrollWidth <= n.clientWidth + 1), true);
   assert.match(await quota.innerText(), /日18% 周26%/);
   await checkProse(desktop, false);
+  await desktop.evaluate(() => window.__testSnapshot("quote"));
+  const bubble = desktop.locator('.group-msg.user[data-msg-id="m-8"] .group-bubble');
+  await bubble.waitFor();
+  for (const label of [".group-msg-targets", ".group-msg-quote-ref"]) {
+    const style = await bubble.locator(label).evaluate(n => {
+      const s = getComputedStyle(n);
+      return [s.color, s.opacity];
+    });
+    assert.deepEqual(style, ["rgb(11, 57, 78)", "1"]);
+  }
+  await shot(desktop, "desktop-quote");
+  await desktop.reload();
+  await desktop.waitForSelector("#group-chat-input");
   await desktop.locator('[data-desktop-tab="contacts"]').first().click();
   await shot(desktop, "desktop-contacts");
+  const portrait = await desktop.locator('[data-switch-uuid="sample-0"] .wx-avatar-img').first().getAttribute("src");
+  await desktop.evaluate(() => window.__testSnapshot("standalone"));
+  await desktop.locator('[data-desktop-tab="pools"]').first().click();
+  const standalone = desktop.locator('.wx-pool-standalone [data-switch-uuid="sample-0"]');
+  assert.equal(await standalone.locator(".wx-avatar-img").getAttribute("src"), portrait);
+  assert.equal(await standalone.locator(".wx-contact-sub").innerText(), new URL(base).host);
   await desktop.locator('[data-desktop-tab="sharky-tools"]').first().click();
   await shot(desktop, "desktop-tools");
   await desktop.locator('.sharky-tools-stage [data-sharky-tool="gateway"]').click();
@@ -401,7 +426,9 @@ try {
 
   const mobile = await open("ios", false, 393, 852);
   await shot(mobile, "mobile-messages");
-  assert.equal(await mobile.locator('.wx-mob-chat-row[data-switch-uuid="sample-0"] [data-remove-uuid]').count(), 0);
+  for (const index of [0, 5, 8]) {
+    assert.equal(await mobile.locator(`.wx-mob-chat-row[data-switch-uuid="sample-${index}"] [data-remove-uuid]`).count(), 0);
+  }
   const listAvatar = i => mobile.locator(`.wx-mob-chat-row[data-switch-uuid="sample-${i}"] .wx-avatar-img`);
   const savedPhotos = await Promise.all([0, 1, 8, 9].map(i => listAvatar(i).getAttribute("src")));
   assert.equal(new Set(savedPhotos).size, 4);
@@ -428,6 +455,7 @@ try {
   await shot(mobile, "mobile-denver");
   await mobile.locator('[data-mobile-tab="me"]').click();
   await shot(mobile, "mobile-profile");
+  assert.equal(await mobile.locator(".me-login-cta").evaluate(n => getComputedStyle(n).color), "rgb(4, 20, 33)");
   await mobile.locator('[data-mobile-tab="messages"]').click();
   await mobile.locator('[data-switch-uuid="sample-0"]').click();
   await mobile.waitForSelector("#cue-direct-input");

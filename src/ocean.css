@@ -49,7 +49,7 @@
 }
 :root {
   --pixel: Zpix, "PingFang SC", "Microsoft YaHei", sans-serif;
-  --prose: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --prose: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", sans-serif;
   --deep: #050609;
   --ocean: #081423;
   --sea: #0b1d30;
@@ -368,7 +368,12 @@
 #app .tz-pill { color: var(--mist); background: transparent; border: 1px solid var(--edge); }
 #app .tz-pill[title*="Denver"] { color: var(--sun); border-color: var(--rust); }
 #app :is(.wx-brand-tag.group, .wx-brand-tag.proto, .group-status-pill.done) { color: var(--kelp); background: #14997620; }
-#app :is(.wx-unread-badge, .count-badge) { color: #050609; background: #ffb95d; border-color: #ffb95d; }
+#app :is(.wx-unread-badge, .count-badge, .wx-badge-dot) { color: var(--dark-ink); background: #ffb95d; border-color: #ffb95d; }
+#app :is(.wx-presence-dot.offline, .wx-presence-dot.limited, .wx-tool-alert-dot) { background: #ff8c83; color: var(--dark-ink); }
+#app .wx-tool-chip.has-alert { color: var(--coral); }
+#app .wx-group-count { color: var(--mist); }
+#app .cu-perm-pill.warn { color: var(--sun); }
+#app .me-login-cta { color: var(--dark-ink); background: #6fe7ee; }
 #app :is(.quota-bar-track, .quota-bar-fill, .wx-quota-bar, .wx-quota-bar i) { border-radius: 0; }
 /* Keep daily and weekly figures visible in the original account column. */
 #app .wx-quota-strip { gap: 4px; }
@@ -424,6 +429,15 @@
   box-shadow: inset -2px 0 #32b5cb, 3px 3px 0 #0f5167;
 }
 #app .group-msg.user .group-bubble :is(p, span, strong, li) { color: inherit; }
+/* The outgoing bubble is bright in both themes, including @-targets and quotes. */
+#app .group-msg.user .group-bubble :is(.group-msg-targets, .group-msg-quote-ref) {
+  color: #0b394e;
+  opacity: 1;
+}
+#app .group-msg.user .group-bubble .group-msg-quote-ref {
+  border-color: #0c5065;
+  background: #ffffff35;
+}
 #app .group-msg .group-bubble::before, #app .group-msg .group-bubble::after { display: none; }
 #app .group-bubble :is(a, .mention, .group-mention-tag) { color: var(--ice); }
 #app .group-bubble pre { background: var(--ocean); color: var(--foam); border: 1px solid var(--line); border-radius: 2px; }
