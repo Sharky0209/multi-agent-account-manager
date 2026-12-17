@@ -5492,7 +5492,7 @@ function renderDesktopDetailDrawer(
     return `
       <aside class="wx-detail-drawer">
         ${closeHeader}
-        <div class="wx-drawer-body">
+        <div class="wx-drawer-body" data-task-board="${escapeHtml(group.id)}">
           <div id="group-live-status-slot">${renderGroupLiveStatusSlotHtml(state, group)}</div>
           <div class="wx-drawer-card">
             <div class="wx-drawer-title-row">
@@ -15477,6 +15477,8 @@ function render(): void {
   document.documentElement.dataset.platform = snapshot.platform;
   const sameModal = modal.kind !== "none" && modal.kind === lastRenderedModalKind;
   saveScrollPosition(sameModal);
+  const previousBoard = desktopDrawerOpen ? root.querySelector<HTMLElement>("[data-task-board]") : null;
+  const boardTop = previousBoard?.scrollTop;
 
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
@@ -15709,6 +15711,16 @@ function render(): void {
     syncDesktopLeftPaneWidthToBackend(false);
   }
 
+  // Keep a scrolled card in reach across assignments, streaming replies and
+  // background snapshots. A new group or a reopened drawer starts at the top.
+  if (desktopDrawerOpen) {
+    const board = root.querySelector<HTMLElement>("[data-task-board]");
+    if (board && boardTop != null && previousBoard?.dataset.taskBoard === board.dataset.taskBoard) {
+      board.scrollTop = boardTop;
+    } else {
+      board?.parentElement?.classList.add("board-entering");
+    }
+  }
   bindEvents(snapshot, provider);
   if (!isMobilePlatform(snapshot.platform)) {
     if (shouldAnimateModal && modal.kind !== "none") {

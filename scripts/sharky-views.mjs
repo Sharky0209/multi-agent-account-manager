@@ -1,5 +1,35 @@
 import assert from "node:assert/strict";
 
+// An overlay can still respond to programmatic changes when its last
+// controls have been pushed below the viewport. Check real hit targets.
+async function verifyTaskDrawer(chat) {
+  const toggle = chat.locator("#group-open-tasks-drawer-btn");
+  const stage = chat.locator(".group-messages");
+  const before = await stage.boundingBox();
+  await toggle.click();
+  const overlay = chat.locator(".sharky-board-overlay");
+  await overlay.waitFor();
+  const dimensions = await overlay.evaluate(panel => {
+    const shell = panel.parentElement.getBoundingClientRect();
+    const rect = panel.getBoundingClientRect();
+    const body = panel.querySelector(".wx-drawer-body");
+    body.scrollTop = body.scrollHeight;
+    const last = body.querySelector(".wx-drawer-actions button:last-child");
+    const b = last.getBoundingClientRect();
+    return {
+      fits: rect.top === shell.top && rect.bottom === shell.bottom,
+      canScroll: body.scrollTop > 0,
+      lastVisible: b.bottom <= shell.bottom && last.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2)),
+      noOverflow: body.scrollWidth <= body.clientWidth + 1,
+    };
+  });
+  assert.deepEqual(dimensions, { fits: true, canScroll: true, lastVisible: true, noOverflow: true });
+  assert.deepEqual(await stage.boundingBox(), before, "drawer must leave the chat layout intact");
+  await overlay.locator("#desktop-drawer-close-btn").click();
+  await overlay.waitFor({ state: "detached" });
+  assert.deepEqual(await stage.boundingBox(), before);
+}
+
 // Use a real viewport, not an extra overlay that can conceal the last row.
 // Only the two insets are simulated. The tested layout and controls ship.
 export async function verifyMobileViews(open, shot, platform) {
@@ -42,6 +72,15 @@ export async function verifyMobileViews(open, shot, platform) {
     const bad = await chat.locator(".group-auth-card,.group-error-box,.group-error-ops,.group-bubble,.group-input-row").evaluateAll(
       nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>[n.className,n.scrollWidth,n.clientWidth]));
     assert.deepEqual(bad,[], "overflow at "+width+" "+JSON.stringify(bad));
+    await verifyTaskDrawer(chat);
   }
+  await chat.locator("#group-open-tasks-drawer-btn").click();
+  await chat.locator('[data-board-tab="templates"]').click();
+  const modal = chat.locator(".group-knowledge-modal-card");
+  await modal.waitFor();
+  assert.ok(await modal.evaluate(el => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
+  }), "the template editor must open in front of the task drawer");
   await chat.close();
 }

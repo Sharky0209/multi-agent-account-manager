@@ -630,8 +630,13 @@ try {
   await shot(group, "mobile-tasks");
   assert.equal(await group.locator(".sharky-board-progress").getAttribute("value"), "1");
   assert.match(await group.locator(".wx-detail-drawer").innerText(), /已完成任务\s*1\s*\/\s*4/);
+  const board = group.locator(".sharky-board-overlay [data-task-board]");
+  assert.equal(await board.evaluate(el => el.scrollTop), 0);
+  await board.evaluate(el => { el.scrollTop = 265; });
   await group.locator('[data-task-card-status-id="card-3"]').selectOption("in_progress");
   await group.waitForSelector(".status-in_progress [data-task-owner=card-3]");
+  assert.equal(await board.evaluate(el => el.scrollTop), 265);
+  assert.equal(await group.locator(".sharky-board-overlay .board-entering").count(), 0);
   await group.locator('[data-task-owner="card-3"]').selectOption("muse::sample-2");
   await group.locator("#drawer-task-new-toggle-btn").click();
   await group.locator("#drawer-task-title-input").fill("校对手册");
