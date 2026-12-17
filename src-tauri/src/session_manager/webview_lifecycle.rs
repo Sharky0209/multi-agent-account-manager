@@ -4677,15 +4677,32 @@ impl SessionManager {
     key: AccountKey,
     view_instance_id: u64,
   ) {
-    self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
-    if key.provider_id.is_cue() {
-      self.stop_cue_realtime_listener(&key.uuid);
-    }
-    if key.provider_id.is_dot() {
-      self.cancel_dot_watchers_for_account(&key.uuid);
-    }
+    self
+      .apply_logged_out_state_guarded(None, app, key, view_instance_id)
+      .await;
+  }
+
+  pub(super) async fn apply_logged_out_state_guarded(
+    &self,
+    refresh: Option<account_refresh::RefreshTicket>,
+    app: &AppHandle,
+    key: AccountKey,
+    view_instance_id: u64,
+  ) {
     let snap_opt = {
       let mut locked = self.inner.lock().await;
+      if refresh.is_some_and(|r| !r.current(&locked, &key))
+        || !Self::is_view_instance_valid(&locked, &key, view_instance_id)
+      {
+        return;
+      }
+      self.invalidate_windows_protocol_cookie_cache(&base_account_key(&key));
+      if key.provider_id.is_cue() {
+        self.stop_cue_realtime_listener(&key.uuid);
+      }
+      if key.provider_id.is_dot() {
+        self.cancel_dot_watchers_for_account(&key.uuid);
+      }
       let state = Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id);
       // Cancelling all watchers must not strand other requests as "syncing".
       if key.provider_id.is_dot() && Self::is_view_instance_valid(&locked, &key, view_instance_id) {
@@ -5028,6 +5045,36 @@ impl SessionManager {
     quota_pct_opt: Option<u8>,
     quota_detail_opt: Option<QuotaDetail>,
   ) -> (bool, bool) {
+    self
+      .apply_detected_metadata_guarded(
+        None,
+        app,
+        key,
+        view_instance_id,
+        identity_opt,
+        soft_identity_opt,
+        avatar_opt,
+        quota_text_opt,
+        quota_pct_opt,
+        quota_detail_opt,
+      )
+      .await
+  }
+
+  #[allow(clippy::too_many_arguments)]
+  pub(super) async fn apply_detected_metadata_guarded(
+    self: &Arc<Self>,
+    refresh: Option<account_refresh::RefreshTicket>,
+    app: &AppHandle,
+    key: AccountKey,
+    view_instance_id: u64,
+    identity_opt: Option<String>,
+    soft_identity_opt: Option<String>,
+    avatar_opt: Option<String>,
+    quota_text_opt: Option<String>,
+    quota_pct_opt: Option<u8>,
+    quota_detail_opt: Option<QuotaDetail>,
+  ) -> (bool, bool) {
     let avatar_opt = if view_instance_id != 0
       && (key.provider_id.is_muse() || key.provider_id.is_hark())
       && avatar_opt.as_ref().is_some_and(|s| s.starts_with("https://"))
@@ -5050,6 +5097,9 @@ impl SessionManager {
     } else { avatar_opt };
     let (snap_opt, became_authenticated, needs_cookie_check, fg_title, should_push_auth) = {
       let mut locked = self.inner.lock().await;
+      if refresh.is_some_and(|r| !r.current(&locked, &key)) {
+        return (false, false);
+      }
       Self::apply_detected_metadata_locked(
         &mut locked,
         &key,

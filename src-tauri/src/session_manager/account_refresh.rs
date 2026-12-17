@@ -3,6 +3,55 @@ use crate::protocol_client::{account_avatar, ProtocolOutcome};
 use futures_util::StreamExt;
 use std::time::Duration;
 
+/// A backup or a proxy change can supersede a request without changing the
+/// stored login timestamp. Its old result must not clear the next request.
+#[derive(Clone, Copy)]
+pub(super) struct RefreshTicket {
+  id: Uuid,
+  auth: AuthState,
+  changed: u64,
+}
+
+impl RefreshTicket {
+  fn start(locked: &mut InnerState, key: &AccountKey) -> Result<Option<Self>, String> {
+    let account = locked
+      .store
+      .accounts
+      .iter()
+      .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
+      .ok_or_else(|| "找不到该账号".to_string())?;
+    let std::collections::hash_map::Entry::Vacant(slot) = locked.refreshing_accounts.entry(key.clone())
+    else {
+      return Ok(None);
+    };
+    let id = Uuid::new_v4();
+    slot.insert(id);
+    Ok(Some(Self {
+      id,
+      auth: account.auth_state,
+      changed: account.auth_updated_at_ms,
+    }))
+  }
+
+  pub(super) fn current(self, locked: &InnerState, key: &AccountKey) -> bool {
+    locked.refreshing_accounts.get(key) == Some(&self.id)
+      && locked.store.accounts.iter().any(|a| {
+        a.provider_id == key.provider_id
+          && a.uuid == key.uuid
+          && self.auth == a.auth_state
+          && self.changed == a.auth_updated_at_ms
+      })
+  }
+
+  fn finish(self, locked: &mut InnerState, key: &AccountKey) -> bool {
+    if locked.refreshing_accounts.get(key) != Some(&self.id) {
+      return false;
+    }
+    locked.refreshing_accounts.remove(key);
+    true
+  }
+}
+
 struct Status {
   name: Option<String>,
   avatar: Option<String>,
@@ -110,16 +159,9 @@ impl SessionManager {
     }
     let generation = {
       let mut locked = self.inner.lock().await;
-      let account = locked
-        .store
-        .accounts
-        .iter()
-        .find(|a| a.provider_id == key.provider_id && a.uuid == key.uuid)
-        .ok_or_else(|| "找不到该账号".to_string())?;
-      let generation = (account.auth_state, account.auth_updated_at_ms);
-      if !locked.refreshing_accounts.insert(key.clone()) {
+      let Some(generation) = RefreshTicket::start(&mut locked, &key)? else {
         return Ok(Self::snapshot_from_locked(&locked));
-      }
+      };
       locked.quota_errors.remove(&key);
       self.emit_snapshot(app, &Self::snapshot_from_locked(&locked));
       generation
@@ -134,25 +176,22 @@ impl SessionManager {
         "额度请求超时，请检查网络或代理后重试".into(),
       ))
     });
-    let current = {
+    {
       let mut locked = self.inner.lock().await;
-      locked.refreshing_accounts.remove(&key);
-      locked.store.accounts.iter().any(|a| {
-        a.provider_id == key.provider_id
-          && a.uuid == key.uuid
-          && (a.auth_state, a.auth_updated_at_ms) == generation
-      })
-    };
-    if !current {
-      self.emit_current_snapshot(app).await;
-      return Ok(self.get_snapshot().await);
+      if !generation.current(&locked, &key) {
+        generation.finish(&mut locked, &key);
+        let snap = Self::snapshot_from_locked(&locked);
+        self.emit_snapshot(app, &snap);
+        return Ok(snap);
+      }
     }
     let error = match result {
       Ok(st) => {
         #[cfg(mobile)]
         let probe = st.avatar.is_none() && (key.provider_id.is_hark() || key.provider_id.is_muse());
         self
-          .apply_detected_metadata(
+          .apply_detected_metadata_guarded(
+            Some(generation),
             app,
             key.clone(),
             0,
@@ -175,13 +214,18 @@ impl SessionManager {
         st.quota_error
       }
       Err(RefreshError::Login(reason)) => {
-        self.apply_logged_out_state(app, key.clone(), 0).await;
+        self
+          .apply_logged_out_state_guarded(Some(generation), app, key.clone(), 0)
+          .await;
         Some(reason)
       }
       Err(RefreshError::Request(reason)) => Some(reason),
     };
     let snap = {
       let mut locked = self.inner.lock().await;
+      if !generation.finish(&mut locked, &key) {
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
       if let Some(reason) = &error {
         locked
           .quota_errors
@@ -349,12 +393,46 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[tokio::test]
+  async fn old_refresh_cannot_clear_a_newer_import_or_route_check() {
+    let dir = std::env::temp_dir().join(format!("sharky-refresh-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+      let mgr = SessionManager::new(dir.clone());
+      let mut locked = mgr.inner.lock().await;
+      let key = AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: Uuid::new_v4().to_string(),
+      };
+      locked.store.accounts.push(
+        serde_json::from_value(serde_json::json!({
+          "providerId":"muse","uuid":key.uuid,"alias":"Test","createdAtMs":1,"authState":"unknown"
+        }))
+        .unwrap(),
+      );
+      let old = RefreshTicket::start(&mut locked, &key).unwrap().unwrap();
+      assert!(old.current(&locked, &key));
+      assert!(RefreshTicket::start(&mut locked, &key).unwrap().is_none());
+      SessionManager::clear_changed_route(&mut locked, &key);
+      let new = RefreshTicket::start(&mut locked, &key).unwrap().unwrap();
+      assert!(!old.current(&locked, &key));
+      assert!(!old.finish(&mut locked, &key));
+      assert!(new.current(&locked, &key));
+      locked.store.accounts.last_mut().unwrap().auth_state = AuthState::LoggedOut;
+      assert!(!new.current(&locked, &key));
+      assert!(new.finish(&mut locked, &key));
+      assert!(locked.refreshing_accounts.is_empty());
+    }
+    let _ = std::fs::remove_dir_all(dir);
+  }
+
   #[test]
   fn imported_profiles_are_checked_before_webview_login_and_skip_explicit_logout() {
     for provider in [
       ProviderId::muse(),
       ProviderId::hark(),
       ProviderId::dot(),
+      ProviderId::gemini(),
       ProviderId::cue(),
       ProviderId::xiaodou(),
     ] {

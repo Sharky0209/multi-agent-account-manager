@@ -2,6 +2,7 @@ use super::*;
 
 impl SessionManager {
   pub(super) fn clear_changed_route(locked: &mut InnerState, key: &AccountKey) {
+    locked.refreshing_accounts.remove(key);
     locked.account_page_errors.remove(key);
     locked.quota_errors.remove(key);
     if key.provider_id.is_muse() {

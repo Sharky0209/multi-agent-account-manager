@@ -1404,6 +1404,11 @@ impl SessionManager {
         ));
       }
 
+      // Invalidate before writing cookies so a slow login failure cannot
+      // cancel Dot watchers or sign out an account during restoration.
+      for key in &imported_keys {
+        locked.refreshing_accounts.remove(key);
+      }
       #[cfg(mobile)]
       self.invalidate_mobile_routes(app, &mut locked, &proxy_changed_keys).await?;
       for key in &proxy_changed_keys {
@@ -1503,6 +1508,12 @@ impl SessionManager {
       locked
         .recent_synced_cookie_keys
         .retain(|_, ts| sync_mark_ts.saturating_sub(*ts) <= 60_000);
+      // A previous request may still hold the old credentials, even if the
+      // imported auth timestamp and account ID are identical.
+      for key in imported_keys.iter().chain(&refreshed_keys) {
+        locked.refreshing_accounts.remove(key);
+        locked.quota_errors.remove(key);
+      }
       for key in &refreshed_keys {
         locked.account_page_errors.remove(key);
         locked
