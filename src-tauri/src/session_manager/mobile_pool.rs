@@ -45,9 +45,15 @@ impl MobilePool {
 }
 
 #[cfg(any(mobile, test))]
-fn switch_status(auth: AuthState, unbound: bool, error: bool) -> (&'static str, &'static str) {
+fn switch_status(
+  auth: AuthState,
+  expired: bool,
+  unbound: bool,
+  error: bool,
+) -> (&'static str, &'static str) {
   match auth {
     AuthState::LoggedOut => ("auth", "需重新登录"),
+    _ if expired => ("auth", "需重新登录"),
     _ if unbound => ("error", "需绑定节点"),
     _ if error => ("error", "连接异常"),
     AuthState::Authenticated => ("online", "在线"),
@@ -212,10 +218,25 @@ impl SessionManager {
           let Some(spec) = resolve_provider(&a.provider_id).filter(|s| s.info.enabled) else {
             continue;
           };
+          let route_failed = a.dedicated_proxy_required
+            && locked.quota_errors.get(&k).is_some_and(|reason| {
+              [
+                "专用节点",
+                "代理",
+                "阻止直连",
+                "节点不可用",
+                "连接失败",
+                "HTTP 502",
+                "proxy",
+              ]
+              .iter()
+              .any(|part| reason.contains(part))
+            });
           let (state, label) = switch_status(
             a.auth_state,
+            a.cookie_expires_at_ms.is_some_and(|ts| ts <= now_ms()),
             a.check_configured_route(&locked.store.proxy_pools).is_err(),
-            locked.account_page_errors.contains_key(&k),
+            route_failed || locked.account_page_errors.contains_key(&k),
           );
           let name = a
             .alias
@@ -356,14 +377,25 @@ mod tests {
   use super::*;
   #[test]
   fn switcher_never_marks_logged_out_or_unbound_online() {
-    assert_eq!(switch_status(AuthState::LoggedOut, false, true).0, "auth");
     assert_eq!(
-      switch_status(AuthState::Authenticated, true, false).0,
+      switch_status(AuthState::Authenticated, true, false, false).0,
+      "auth"
+    );
+    assert_eq!(
+      switch_status(AuthState::Authenticated, false, false, true).0,
       "error"
     );
-    assert_eq!(switch_status(AuthState::Unknown, false, false).0, "unknown");
+    assert_eq!(switch_status(AuthState::LoggedOut, false, false, true).0, "auth");
     assert_eq!(
-      switch_status(AuthState::Authenticated, false, false).0,
+      switch_status(AuthState::Authenticated, false, true, false).0,
+      "error"
+    );
+    assert_eq!(
+      switch_status(AuthState::Unknown, false, false, false).0,
+      "unknown"
+    );
+    assert_eq!(
+      switch_status(AuthState::Authenticated, false, false, false).0,
       "online"
     );
   }

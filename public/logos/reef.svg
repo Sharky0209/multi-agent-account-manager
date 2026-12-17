@@ -1,4 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1152" height="240" viewBox="0 0 384 80" shape-rendering="crispEdges">
+  <style>
+    @media (prefers-reduced-motion: no-preference) {
+      #shoal {animation: drift 12s steps(28,end) infinite}
+      #shoal-return {animation: drift 15s steps(28,end) -5s infinite reverse}
+      @keyframes drift {
+        0%,100% {transform:translate(0,0)}
+        38% {transform:translate(15px,-3px)}
+        65% {transform:translate(23px,0)}
+        83% {transform:translate(12px,2px)}
+      }
+    }
+  </style>
   <defs>
     <g id="plant" fill="#14526a">
       <path d="M6 0H8V7H10V12H8V19H6V24H8V33H5V25H3V21H1V16H0V12H2V14H4V18H6V13H7V8H5V4H6Z"/>
@@ -32,8 +44,12 @@
   <path fill="#0e4a60" d="M0 54H18V55H0ZM18 57H25V58H18ZM30 64H44V65H30ZM45 63H58V64H45ZM91 70H107V71H91ZM178 72H205V73H178ZM260 70H280V71H260ZM313 65H330V66H313ZM349 55H360V56H349ZM371 46H384V47H371Z"/>
   <use href="#sand" x="12" y="63"/><use href="#sand" x="78" y="72"/><use href="#sand" x="254" y="72"/><use href="#sand" x="337" y="65"/><use href="#sand" x="363" y="53"/>
   <use href="#ring" x="24" y="31"/><use href="#ring" x="28" y="21"/><use href="#ring" x="334" y="35"/><use href="#ring" transform="translate(330 26) scale(.7)"/>
-  <use href="#fish" x="52" y="29"/><use href="#fish" transform="translate(74 36) scale(.72)"/>
-  <use href="#fish" transform="translate(46 39) scale(.56)"/>
-  <use href="#fish" transform="translate(298 15) scale(-.95 .95)"/><use href="#fish" transform="translate(319 22) scale(-.62 .62)"/>
+  <g id="shoal">
+    <use href="#fish" x="52" y="29"/><use href="#fish" transform="translate(74 36) scale(.72)"/>
+    <use href="#fish" transform="translate(46 39) scale(.56)"/>
+  </g>
+  <g id="shoal-return">
+    <use href="#fish" transform="translate(298 15) scale(-.95 .95)"/><use href="#fish" transform="translate(319 22) scale(-.62 .62)"/>
+  </g>
   <path fill="#2e9da3" d="M31 15H32V16H31ZM23 40H24V41H23ZM328 22H329V23H328ZM337 42H338V43H337ZM75 25H76V26H75ZM276 20H277V21H276Z"/>
 </svg>

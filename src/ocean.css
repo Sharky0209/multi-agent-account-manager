@@ -832,7 +832,6 @@
 #app .wx-mobile .group-msg.user .group-bubble :is(.group-msg-targets, .group-msg-quote-ref, a) { color: var(--ice); }
 #app .wx-mobile .group-msg.user .group-bubble .group-msg-quote-ref { border-color: var(--aqua); background: #06495f2a; }
 #app .wx-mobile .chat-user-avatar { border-radius: 7px; box-shadow: 0 2px #d17628; }
-#app .wx-mobile .group-msg-text { line-height: 1.55; }
 #app .wx-mobile .group-provider-tag { font: 10px/1.3 var(--prose); color: var(--mist); background: #88adc822; }
 #app .wx-mobile .group-msg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
 #app .wx-mobile .group-msg-name { font: 600 13px/1.4 var(--prose); }

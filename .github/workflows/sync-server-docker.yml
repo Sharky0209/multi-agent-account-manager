@@ -2,7 +2,7 @@ name: Build Sync Server Docker
 
 on:
   push:
-    tags: ["v*"]
+    tags: ["v*", "!v*-sharky"]
   workflow_dispatch:
     inputs:
       version_tag:
