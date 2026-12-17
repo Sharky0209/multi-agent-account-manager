@@ -9,7 +9,9 @@ import assert from "node:assert/strict";
 import { verifyMobileViews } from "./sharky-views.mjs";
 import { verifySidebar, verifyDrawers } from "./sharky-drawers.mjs";
 
-function fixture({ platform, group, review }) {
+const version = JSON.parse(await readFile("package.json","utf8")).version;
+
+function fixture({ platform, group, review, version }) {
   const start = Date.now() - 14 * 60000;
   const providers = ["muse", "hark", "dot"].map((id, i) => {
     const name = ["Muse", "Hark", "Dot"][i];
@@ -199,7 +201,7 @@ function fixture({ platform, group, review }) {
         return structuredClone(state);
       }
       if (cmd.includes("group") || cmd.includes("account") || cmd.includes("modal")) return structuredClone(state);
-      if (cmd === "get_app_version") return "0.9.0";
+      if (cmd === "get_app_version") return version;
       if (cmd === "check_for_updates") return { hasUpdate: false };
       return null;
     },
@@ -220,7 +222,7 @@ async function open(platform, group, width, height, review = false) {
   page.setDefaultTimeout(3500);
   await page.route("**/*", r => r.request().url().startsWith(base) ? r.continue() : r.abort());
   page.on("pageerror", error => { console.error(error.message); errors.push(error); });
-  await page.addInitScript(fixture, { platform, group, review });
+  await page.addInitScript(fixture, { platform, group, review, version });
   await page.goto(base);
   await page.waitForSelector(group ? "#group-chat-input" : ".mobile-im-body");
   await page.evaluate(() => document.fonts.ready);

@@ -990,3 +990,34 @@ pub async fn open_external_url(app: &AppHandle, raw_url: &str) -> Result<(), Str
     crate::platform::mobile::open_external_url(app, parsed.as_str()).await
   }
 }
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn sharky_tag_upgrades_older_installs_without_looping_on_the_same_version() {
+    assert!(is_newer_version("0.9.0", "v0.9.2-sharky"));
+    assert!(is_newer_version("0.9.1", "v0.9.2-sharky"));
+    assert!(!is_newer_version("0.9.2", "v0.9.2-sharky"));
+    assert!(!is_newer_version("0.9.2", "v0.9.1"));
+  }
+
+  #[test]
+  fn sharky_release_selects_raw_installers_and_validates_their_digests() {
+    let names = ["latest.json", "SHA256SUMS.txt", "Sharky-unsigned.ipa", "Sharky_0.9.2_x64-setup.exe"];
+    let assets = names.map(|name| GithubAsset {
+      name: name.into(),
+      browser_download_url: format!("{RELEASES_PAGE_URL}/download/v0.9.2-sharky/{name}"),
+      size: 1234,
+      digest: Some(format!("sha256:{}", "c1".repeat(32))),
+    });
+    for (os, index) in [("windows", 3), ("ios", 2)] {
+      let asset = select_github_asset(&assets, os).unwrap();
+      assert_eq!(asset.name, names[index]);
+      assert!(validate_download_url(&asset.browser_download_url).is_ok());
+      assert_eq!(extract_sha256_digest(asset.digest.as_deref()), Some("c1".repeat(32)));
+    }
+    assert!(select_github_asset(&assets, "android").is_none());
+  }
+}
