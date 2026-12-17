@@ -175,6 +175,8 @@ impl SessionManager {
       "小豆"
     } else if provider_id.is_dot() {
       "Dot"
+    } else if provider_id.is_gemini() {
+      "Gemini"
     } else if provider_id.is_api() {
       "API"
     } else if provider_id.is_cli() {

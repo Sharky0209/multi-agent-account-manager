@@ -109,6 +109,7 @@ pub(super) fn confirmed_reply(
     let parent = v["reply_to_id"].as_str();
     let matches_parent = parent.is_some() && (parent == sent_id || parent == echoed_id);
     let correlated = same_request(v)
+      || sent_id.is_some_and(|s| v["id"].as_str() == Some(s))
       || matches_parent
       || echoed_req.is_some_and(|s| v["request_id"].as_str() == Some(s));
     if created > 0 && created.saturating_add(2000) < meta.submitted_at_ms && !correlated {
@@ -121,7 +122,13 @@ pub(super) fn confirmed_reply(
     {
       continue;
     }
-    if !correlated && (next_user || !anchored) {
+    // Some servers ignore `after` and return only an old assistant row.
+    // Without an echo, baseline, parent or timestamp, verify via the full
+    // page before handing an otherwise unidentifiable fragment to the UI.
+    let cursor_only = trusted_after && echo.is_none();
+    if !correlated
+      && (next_user || !anchored || (cursor_only && (created == 0 || meta.submitted_at_ms == 0)))
+    {
       continue;
     }
     candidates.push(v);
@@ -132,18 +139,17 @@ pub(super) fn confirmed_reply(
     && result.messages.is_empty()
     && !items.is_empty()
   {
-    result.diagnostic = Some(
-      if normalized.is_empty() {
-        "Dot 返回了无法解析的消息条目"
-      } else if !anchored {
-        "Dot 历史中未找到本轮请求或发送前的消息边界"
-      } else if next_user {
-        "本轮还没有匹配的回复，已排除后续轮次"
-      } else {
-        "Dot 还未返回本轮的新回复"
-      }
-      .into(),
-    );
+    // An empty but valid page at the right boundary means we are still
+    // waiting. Keep the pending receipt without reporting a failed read.
+    result.diagnostic = if normalized.is_empty() {
+      Some("Dot 返回了无法解析的消息条目".into())
+    } else if !anchored {
+      Some("Dot 历史中未找到本轮请求或发送前的消息边界".into())
+    } else if next_user {
+      Some("本轮还没有匹配的回复，已排除后续轮次".into())
+    } else {
+      None
+    };
   }
   result
 }
@@ -395,6 +401,33 @@ mod tests {
     assert_eq!(asb_reply(&history, &receipt).text, "right");
     receipt.sent_req_id.clear();
     assert!(asb_reply(&history, &receipt).text.is_empty());
+  }
+
+  #[test]
+  fn accepted_echo_without_a_reply_is_pending_not_a_failed_read() {
+    let rows = [
+      json!({"id":"base","role":"assistant","content":"old"}),
+      json!({"id":"replaced","request_id":"server","role":"user","content":"Hi"}),
+    ];
+    let pending = confirmed_reply(&rows, &meta(), false);
+    assert!(pending.messages.is_empty() && pending.diagnostic.is_none());
+    assert!(confirmed_reply(&[json!(null)], &meta(), false)
+      .diagnostic
+      .is_some());
+    let alien = [json!({"id":"other","role":"user","content":"other prompt"})];
+    assert!(confirmed_reply(&alien, &meta(), false).diagnostic.is_some());
+  }
+
+  #[test]
+  fn cursor_alone_cannot_claim_an_undated_reply_without_a_boundary() {
+    let row = json!({"id":"fragment","role":"assistant","content":"ambiguous"});
+    assert!(confirmed_reply(std::slice::from_ref(&row), &meta(), true)
+      .messages
+      .is_empty());
+    let echo = json!({"id":"sent","role":"user","content":"Hi"});
+    assert_eq!(confirmed_reply(&[echo, row], &meta(), false).text, "ambiguous");
+    let direct = json!({"id":"new","request_id":"local","role":"assistant","content":"ours"});
+    assert_eq!(confirmed_reply(&[direct], &meta(), true).text, "ours");
   }
 
   #[test]

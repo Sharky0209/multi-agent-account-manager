@@ -1156,7 +1156,7 @@ impl SessionManager {
     crate::providers::sync_custom_providers(&loaded.store.custom_providers);
     for acc in &mut loaded.store.accounts {
       startup_store_dirty |= acc.apply_sharky_defaults();
-      if acc.provider_id.is_dot() && !acc.lightweight_chat {
+      if (acc.provider_id.is_dot() || acc.provider_id.is_gemini()) && !acc.lightweight_chat {
         acc.lightweight_chat = true;
         startup_store_dirty = true;
       }
@@ -3920,9 +3920,8 @@ impl SessionManager {
           if locked.store.pending_cleanup.contains(&key) {
             return None;
           }
-          let proxy = Self::resolve_account_effective_proxy(&locked.store, a)
-            .ok()
-            .flatten();
+          // A failed route must not turn a background refresh into a direct request.
+          let proxy = Self::resolve_account_effective_proxy(&locked.store, a).ok()?;
           let pdir = locked.app_data_dir.join("profiles").join(&a.uuid);
           Some((key, proxy, pdir))
         })

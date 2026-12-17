@@ -80,11 +80,17 @@ impl ProviderId {
     self.is_api() || self.is_cli()
   }
 
-  pub fn is_builtin(&self) -> bool {
+  /// A built-in transport with a protocol send implementation, independent
+  /// of whether this particular account currently uses the web view.
+  pub fn supports_protocol_chat(&self) -> bool {
     matches!(
       self.as_str(),
-      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini" | "instinct" | "grok"
+      "muse" | "hark" | "cue" | "xiaodou" | "dot" | "gemini"
     )
+  }
+
+  pub fn is_builtin(&self) -> bool {
+    self.supports_protocol_chat() || matches!(self.as_str(), "instinct" | "grok")
   }
 
   pub fn is_custom(&self) -> bool {

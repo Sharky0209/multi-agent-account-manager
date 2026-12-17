@@ -50,7 +50,8 @@ struct ListenerState {
 
 fn valid_pool_member(raw: &str) -> bool {
   raw.split_once(':').is_some_and(|(pid, id)| {
-    matches!(pid, "muse" | "cue" | "dot" | "hark" | "xiaodou") && normalize_uuid(id).is_some()
+    ProviderId::parse(pid).is_some_and(|p| p.as_str() == pid && p.supports_protocol_chat())
+      && normalize_uuid(id).is_some()
   })
 }
 
@@ -634,6 +635,16 @@ mod tests {
       ..Default::default()
     }
   }
+  #[test]
+  fn gateway_accepts_gemini_but_never_external_or_web_only_accounts() {
+    let id = Uuid::new_v4();
+    assert!(valid_pool_member(&format!("gemini:{id}")));
+    for slug in ["api", "cli", "grok", "custom-web", "GEMINI"] {
+      assert!(!valid_pool_member(&format!("{slug}:{id}")));
+    }
+    assert!(!valid_pool_member("gemini:"));
+  }
+
   #[test]
   fn local_only_round_robin_failover_and_model_validation() {
     let mut cfg = config();

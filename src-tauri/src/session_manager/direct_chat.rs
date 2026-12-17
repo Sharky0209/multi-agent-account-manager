@@ -24,6 +24,33 @@ enum DirectOutcomeData {
   },
 }
 
+fn direct_provider(raw: &str) -> Result<ProviderId, String> {
+  let id = ProviderId::parse(raw).ok_or_else(|| "无效的服务标识".to_string())?;
+  if id.supports_protocol_chat() || id.is_external() {
+    Ok(id)
+  } else {
+    Err("该服务暂不支持原生协议单聊".to_string())
+  }
+}
+
+#[test]
+fn send_and_retry_share_the_protocol_provider_gate() {
+  for slug in ["gemini", "dot", "muse", "cue", "hark", "xiaodou", "api", "cli"] {
+    assert_eq!(direct_provider(slug).unwrap().as_str(), slug);
+  }
+  for slug in ["grok", "instinct", "custom-web", "", "unknown"] {
+    assert!(direct_provider(slug).is_err());
+  }
+  assert!(SessionManager::is_direct_thread_url(
+    &ProviderId::gemini(),
+    "gemini://c_chat/r_2/rc_3"
+  ));
+  assert!(!SessionManager::is_direct_thread_url(
+    &ProviderId::gemini(),
+    "https://example.org/chat"
+  ));
+}
+
 fn local_brain_display_name() -> &'static str {
   if cfg!(mobile) {
     "本机内置大脑"
@@ -1024,16 +1051,7 @@ impl SessionManager {
     raw_content: &str,
     attachments: Option<Vec<crate::protocol_client::DirectUploadAttachment>>,
   ) -> Result<ManagerSnapshot, String> {
-    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
-    if !provider_id.is_cue()
-      && !provider_id.is_hark()
-      && !provider_id.is_muse()
-      && !provider_id.is_xiaodou()
-      && !provider_id.is_dot()
-      && !provider_id.is_external()
-    {
-      return Err("该服务暂不支持原生协议单聊".to_string());
-    }
+    let provider_id = direct_provider(raw_provider)?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let content = raw_content.trim().chars().take(60000).collect::<String>();
     let atts = attachments.unwrap_or_default();
@@ -1944,6 +1962,7 @@ impl SessionManager {
                   let use_bound = if t_key.provider_id.is_hark()
                     || t_key.provider_id.is_cue()
                     || t_key.provider_id.is_dot()
+                    || t_key.provider_id.is_gemini()
                   {
                     bound_thread_url.as_deref()
                   } else {
@@ -2925,16 +2944,7 @@ impl SessionManager {
     raw_uuid: &str,
     msg_id: &str,
   ) -> Result<ManagerSnapshot, String> {
-    let provider_id = ProviderId::parse(raw_provider).ok_or_else(|| "无效的服务标识".to_string())?;
-    if !provider_id.is_cue()
-      && !provider_id.is_hark()
-      && !provider_id.is_muse()
-      && !provider_id.is_xiaodou()
-      && !provider_id.is_dot()
-      && !provider_id.is_external()
-    {
-      return Err("该服务暂不支持原生协议单聊".to_string());
-    }
+    let provider_id = direct_provider(raw_provider)?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     let key = AccountKey {
       provider_id: provider_id.clone(),

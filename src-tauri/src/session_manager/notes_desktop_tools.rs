@@ -14,7 +14,7 @@ enum TranslateCandidate {
 }
 
 fn supports_protocol_translation(pid: &ProviderId) -> bool {
-  pid.is_muse() || pid.is_hark() || pid.is_cue() || pid.is_xiaodou() || pid.is_dot() || pid.is_gemini()
+  pid.supports_protocol_chat()
 }
 
 fn provider_short_label(pid: &ProviderId) -> &'static str {

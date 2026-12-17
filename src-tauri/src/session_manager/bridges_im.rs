@@ -9,12 +9,7 @@ impl SessionManager {
       if acc.auth_state != AuthState::Authenticated {
         continue;
       }
-      if !(acc.provider_id.is_muse()
-        || acc.provider_id.is_hark()
-        || acc.provider_id.is_cue()
-        || acc.provider_id.is_dot()
-        || acc.provider_id.is_xiaodou())
-      {
+      if !acc.provider_id.supports_protocol_chat() {
         continue;
       }
       let provider_name = resolve_provider(&acc.provider_id)
