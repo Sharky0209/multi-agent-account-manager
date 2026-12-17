@@ -105,6 +105,9 @@ impl SessionManager {
         return Err(format!("账号「{}」已退出登录，不能加入群聊", acc.alias));
       }
       let already_member = allowed_existing.is_some_and(|ex| ex.contains(&key));
+      if !already_member {
+        acc.check_configured_route(&locked.store.proxy_pools)?;
+      }
       if !already_member && !Self::is_account_group_eligible(acc, now) {
         return Err(format!(
           "账号「{}」尚未完成有效登录（或登录态已过期）",
@@ -1518,8 +1521,12 @@ impl SessionManager {
     if !resolve_provider(&account.provider_id).is_some_and(|s| s.info.enabled) {
       return Err(blocked("此成员的平台不可用"));
     }
-    account.validate_dedicated_route().map_err(|e| blocked(&e))?;
-    if let Some(err) = locked.account_page_errors.get(&base_account_key(key)) { return Err(blocked(err)); }
+    account
+      .check_configured_route(&locked.store.proxy_pools)
+      .map_err(|e| blocked(&e))?;
+    if let Some(err) = locked.account_page_errors.get(&base_account_key(key)) {
+      return Err(blocked(err));
+    }
     Ok(())
   }
 

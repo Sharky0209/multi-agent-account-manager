@@ -559,6 +559,13 @@ try {
   assert.equal(await f.locator(".tz-pill").innerText(), "Denver");
   assert.match(await f.innerText(), /已阻止直连/);
   await shot(mobile, "mobile-denver");
+  await f.locator(".dedicated-route").click();
+  await mobile.waitForSelector(".dedicated-hint");
+  assert.match(await mobile.locator(".dedicated-hint").innerText(), /Denver/);
+  assert.equal(await mobile.locator("#modal-timezone-input").count(), 0);
+  await mobile.locator("#proxy-test-btn").click();
+  assert.equal(await mobile.evaluate(() => window.__sharkyCalls.some(c => c.cmd === "test_account_proxy")), false);
+  await mobile.locator("#modal-cancel-btn").click();
   await mobile.locator('[data-mobile-tab="me"]').click();
   await shot(mobile, "mobile-profile");
   assert.equal(await mobile.locator(".me-login-cta").evaluate(n => getComputedStyle(n).color), "rgb(4, 20, 33)");

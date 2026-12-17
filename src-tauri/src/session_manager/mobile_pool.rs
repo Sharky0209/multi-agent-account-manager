@@ -214,7 +214,7 @@ impl SessionManager {
           };
           let (state, label) = switch_status(
             a.auth_state,
-            a.validate_dedicated_route().is_err(),
+            a.check_configured_route(&locked.store.proxy_pools).is_err(),
             locked.account_page_errors.contains_key(&k),
           );
           let name = a

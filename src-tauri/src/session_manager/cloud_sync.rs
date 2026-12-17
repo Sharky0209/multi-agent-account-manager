@@ -681,7 +681,11 @@ impl SessionManager {
               existing.proxy_pool_id.clone(),
               existing.proxy_pool_node_id.clone(),
             );
-            if pool_id_valid.is_some() {
+            // Never discard a valid local pin in favour of a missing node
+            // from a backup made against an older subscription.
+            if pool_id_valid.is_some()
+              && (pool_node_id_valid.is_some() || !existing.dedicated_proxy_required)
+            {
               existing.proxy_pool_id = pool_id_valid;
               existing.proxy_pool_node_id = pool_node_id_valid;
               existing.proxy_url = None;
@@ -779,6 +783,37 @@ impl SessionManager {
           rec.apply_sharky_defaults();
           locked.store.accounts.push(rec);
           added_accounts += 1;
+        }
+      }
+
+      // Also applies to an accounts-only import when the pool already
+      // exists on this device, or a pools-only restore after the accounts.
+      for key in locked.store.restore_dedicated_bindings() {
+        if !proxy_changed_keys.contains(&key) {
+          proxy_changed_keys.push(key.clone());
+        }
+        imported_keys.push(key);
+      }
+      // If a pool was replaced with the same IDs but different node data,
+      // discard its cached WebView before resolving any new account requests.
+      for acc in &locked.store.accounts {
+        if !acc.dedicated_proxy_required {
+          continue;
+        }
+        let Some(pool_id) = acc.proxy_pool_id.as_deref() else {
+          continue;
+        };
+        let prev = previous.proxy_pools.iter().find(|p| p.id == pool_id);
+        let next = locked.store.proxy_pools.iter().find(|p| p.id == pool_id);
+        if prev != next {
+          let key = AccountKey {
+            provider_id: acc.provider_id.clone(),
+            uuid: acc.uuid.clone(),
+          };
+          if !proxy_changed_keys.contains(&key) {
+            proxy_changed_keys.push(key.clone());
+          }
+          imported_keys.push(key);
         }
       }
 
@@ -1372,6 +1407,7 @@ impl SessionManager {
       #[cfg(mobile)]
       self.invalidate_mobile_routes(app, &mut locked, &proxy_changed_keys).await?;
       for key in &proxy_changed_keys {
+        Self::clear_changed_route(&mut locked, key);
         if let Some(acc) = locked
           .store
           .accounts

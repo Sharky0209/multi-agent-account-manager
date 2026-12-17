@@ -1,6 +1,15 @@
 use super::*;
 
 impl SessionManager {
+  pub(super) fn clear_changed_route(locked: &mut InnerState, key: &AccountKey) {
+    locked.account_page_errors.remove(key);
+    locked.quota_errors.remove(key);
+    if key.provider_id.is_muse() {
+      crate::protocol_muse::invalidate_account_caches(&key.uuid);
+    }
+    crate::proxy_bridge::update_account_pool_route_if_present(&key.uuid, "", Vec::new(), None, false);
+  }
+
   pub async fn select_provider(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -176,7 +185,7 @@ impl SessionManager {
       }
     };
 
-    let (created_key, profile_dir) = {
+    let (created_key, profile_dir, uses_pool) = {
       let mut locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("请先处理 UUID 归属冲突后再新增账号".to_string());
@@ -235,6 +244,8 @@ impl SessionManager {
         active_cue_agent_uid: None,
       };
       new_record.apply_sharky_defaults();
+      new_record.repair_dedicated_binding(&locked.store.proxy_pools);
+      let uses_pool = new_record.proxy_pool_id.is_some();
       if new_record.proxy_pool_id.is_some() {
         if let Ok(Some(eff)) = Self::resolve_account_effective_proxy(&locked.store, &new_record) {
           proxy_raw = eff.to_string();
@@ -248,13 +259,13 @@ impl SessionManager {
       self.mark_store_dirty();
       locked.selected_provider_id = provider_id.clone();
       let dir = locked.app_data_dir.join("profiles").join(&uuid);
-      (AccountKey { provider_id, uuid }, dir)
+      (AccountKey { provider_id, uuid }, dir, uses_pool)
     };
 
-    let needs_singbox_sync = effective_via_relay || clean_pool_id.is_some();
+    let needs_singbox_sync = effective_via_relay || uses_pool;
     if needs_singbox_sync {
       let _ = self.sync_singbox_runtime(app).await;
-      if clean_pool_id.is_some() {
+      if uses_pool {
         let locked = self.inner.lock().await;
         if let Some(acc) = locked
           .store
@@ -391,6 +402,26 @@ impl SessionManager {
 
     let clean_pool_id = proxy_pool_id.map(str::trim).filter(|s| !s.is_empty());
     let clean_pref_node_id = proxy_pool_node_id.map(str::trim).filter(|s| !s.is_empty());
+    // A test must obey the same route policy as a normal browser session.
+    if let Some(uid) = account_uuid {
+      let locked = self.inner.lock().await;
+      if let Some(account) = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.provider_id == provider_id && a.uuid == uid && a.dedicated_proxy_required)
+      {
+        let mut proposed = account.clone();
+        proposed.proxy_pool_id = clean_pool_id.map(str::to_owned);
+        proposed.proxy_pool_node_id = clean_pref_node_id.map(str::to_owned);
+        proposed.proxy_url = Some(raw_proxy_url.trim().to_owned());
+        proposed.proxy_via_relay = proxy_via_relay.unwrap_or(false);
+        proposed.check_configured_route(&locked.store.proxy_pools)?;
+        if clean_pool_id.is_none() && platform::parse_account_proxy(raw_proxy_url)?.is_none() {
+          return Err("请先填写专用代理再测速，已阻止直连".into());
+        }
+      }
+    }
     let pool_probe = if let Some(pool_id) = clean_pool_id {
       let probe_uuid = account_uuid
         .map(str::trim)
@@ -681,6 +712,7 @@ impl SessionManager {
       updated.timezone = tz;
     }
     updated.apply_sharky_defaults();
+    updated.repair_dedicated_binding(&locked.store.proxy_pools);
     let proxy_changed = updated.dedicated_proxy_required != locked.store.accounts[index].dedicated_proxy_required
       || updated.proxy_url != locked.store.accounts[index].proxy_url
       || updated.proxy_via_relay != locked.store.accounts[index].proxy_via_relay
@@ -699,6 +731,13 @@ impl SessionManager {
       return Err(err);
     }
 
+    let refresh_key = AccountKey {
+      provider_id: provider_id.clone(),
+      uuid: uuid.clone(),
+    };
+    if proxy_changed {
+      Self::clear_changed_route(&mut locked, &refresh_key);
+    }
     #[cfg(mobile)]
     if proxy_changed || timezone_changed {
       let key = AccountKey { provider_id: provider_id.clone(), uuid: uuid.clone() };
@@ -750,7 +789,14 @@ impl SessionManager {
     let snap = Self::snapshot_from_locked(&locked);
     drop(locked);
     if proxy_changed {
-      let _ = self.sync_singbox_runtime(app).await;
+      if let Err(error) = self.sync_singbox_runtime(app).await {
+        let mut locked = self.inner.lock().await;
+        locked
+          .account_page_errors
+          .insert(refresh_key, format!("代理启动失败，已阻止直连：{error}"));
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
+      self.enqueue_account_refresh(app, vec![refresh_key]);
     }
     Ok(snap)
   }
@@ -764,7 +810,7 @@ impl SessionManager {
 
   #[allow(clippy::too_many_arguments)]
   pub async fn save_proxy_pool(
-    &self,
+    self: &Arc<Self>,
     app: &AppHandle,
     pool_id: Option<&str>,
     raw_name: &str,
@@ -813,7 +859,7 @@ impl SessionManager {
       .map(|k| (k.provider_id.clone(), k.uuid.clone()))
       .collect();
 
-    let (resolved_id, prev_pool, prev_account_bindings, prev_enable_ipv6, snap) = {
+    let (resolved_id, prev_pool, prev_account_bindings, prev_enable_ipv6, snap, dedicated_refresh) = {
       let mut locked = self.inner.lock().await;
       let resolved_id = pool_id
         .map(str::trim)
@@ -868,6 +914,7 @@ impl SessionManager {
 
       let mut affected_keys = Vec::new();
       let mut prev_account_bindings = Vec::new();
+      let mut dedicated_refresh = Vec::new();
       let pool_snapshot = locked
         .store
         .proxy_pools
@@ -885,7 +932,8 @@ impl SessionManager {
           .iter()
           .any(|n| n.enabled && n.id == node_id)
       };
-      for acc in &mut locked.store.accounts {
+      let store = &mut locked.store;
+      for acc in &mut store.accounts {
         let key_tuple = (acc.provider_id.clone(), acc.uuid.clone());
         let should_bind = target_set.contains(&key_tuple);
         let was_bound = acc.proxy_pool_id.as_deref() == Some(resolved_id.as_str());
@@ -896,6 +944,7 @@ impl SessionManager {
           acc.proxy_pool_node_id.clone(),
           acc.proxy_url.clone(),
           acc.timezone.clone(),
+          acc.proxy_via_relay,
         );
         let mut modified_fields = false;
         if should_bind {
@@ -911,7 +960,9 @@ impl SessionManager {
             modified_fields = true;
           } else if let Some(ref pinned_id) = acc.proxy_pool_node_id {
             if !node_exists_in_pool(pinned_id) {
-              acc.proxy_pool_node_id = None;
+              if !acc.dedicated_proxy_required {
+                acc.proxy_pool_node_id = None;
+              }
               changed = true;
               modified_fields = true;
             }
@@ -939,6 +990,21 @@ impl SessionManager {
             uuid: acc.uuid.clone(),
           });
         }
+        if acc.dedicated_proxy_required {
+          // Also repair a stale subscription ID on a pool-only update.
+          let restored = acc.repair_dedicated_binding(&store.proxy_pools);
+          modified_fields |= restored;
+          if restored || was_bound || should_bind {
+            let key = AccountKey {
+              provider_id: acc.provider_id.clone(),
+              uuid: acc.uuid.clone(),
+            };
+            if !affected_keys.contains(&key) {
+              affected_keys.push(key.clone());
+            }
+            dedicated_refresh.push(key);
+          }
+        }
         if modified_fields {
           prev_account_bindings.push(orig_binding);
         }
@@ -947,6 +1013,9 @@ impl SessionManager {
       locked.persist_metadata()?;
       self.mark_store_dirty();
 
+      for key in &affected_keys {
+        Self::clear_changed_route(&mut locked, key);
+      }
       let evict_urls: Vec<Option<Url>> = locked
         .store
         .accounts
@@ -982,6 +1051,7 @@ impl SessionManager {
         prev_account_bindings,
         prev_enable_ipv6,
         snap,
+        dedicated_refresh,
       )
     };
 
@@ -998,7 +1068,9 @@ impl SessionManager {
           locked.store.proxy_pools.retain(|p| p.id != resolved_id);
         }
         locked.store.settings.relay_proxy.enable_ipv6 = prev_enable_ipv6;
-        for (pid, uuid, old_pool_id, old_node_id, old_proxy_url, old_tz) in prev_account_bindings {
+        for (pid, uuid, old_pool_id, old_node_id, old_proxy_url, old_tz, old_relay) in
+          prev_account_bindings
+        {
           if let Some(acc) = locked
             .store
             .accounts
@@ -1009,6 +1081,7 @@ impl SessionManager {
             acc.proxy_pool_node_id = old_node_id;
             acc.proxy_url = old_proxy_url;
             acc.timezone = old_tz;
+            acc.proxy_via_relay = old_relay;
           }
         }
         locked.persist_or_notify(MessageWrites::Unchanged);
@@ -1025,6 +1098,7 @@ impl SessionManager {
     }
     #[cfg(mobile)]
     let _ = resolved_id;
+    self.enqueue_account_refresh(app, dedicated_refresh);
     Ok(snap)
   }
 
@@ -1136,6 +1210,9 @@ impl SessionManager {
             uuid: acc.uuid.clone(),
           });
         }
+      }
+      for key in &affected_keys {
+        Self::clear_changed_route(&mut locked, key);
       }
       locked.persist_metadata()?;
       self.mark_store_dirty();

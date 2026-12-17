@@ -1180,6 +1180,7 @@ impl SessionManager {
         }
       }
     }
+    startup_store_dirty |= !loaded.store.restore_dedicated_bindings().is_empty();
     if startup_store_dirty && loaded.storage.error().is_none() {
       if let Err(error) = loaded.storage.save(&mut loaded.store, MessageWrites::Unchanged) {
         loaded.startup_notice = Some(error);
@@ -2293,7 +2294,7 @@ impl SessionManager {
     // An unbound dedicated account cannot be online, even before its first
     // quota refresh or before the user opens the page.
     for account in locked.store.accounts.iter().filter(|a| a.dedicated_proxy_required) {
-      if let Err(message) = account.validate_dedicated_route() {
+      if let Err(message) = account.check_configured_route(&locked.store.proxy_pools) {
         if !account_errors.iter().any(|e| e.uuid == account.uuid && e.provider_id == account.provider_id) {
           account_errors.push(AccountPageError {
             provider_id: account.provider_id.clone(), uuid: account.uuid.clone(), message,
@@ -2493,7 +2494,7 @@ impl SessionManager {
     store: &AccountsStoreFile,
     account: &AccountRecord,
   ) -> Result<Option<Url>, String> {
-    account.validate_dedicated_route()?;
+    account.check_configured_route(&store.proxy_pools)?;
     if let Some(pool_id) = account.proxy_pool_id.as_deref() {
       if let Some((_, candidates, active_idx, pinned, dynamic_rotating)) =
         Self::resolve_account_pool_route_candidates(
@@ -2590,7 +2591,7 @@ impl SessionManager {
       .iter()
       .filter(|a| a.proxy_pool_id.as_deref() == Some(pool_id))
     {
-      if acc.validate_dedicated_route().is_err() {
+      if acc.check_configured_route(&store.proxy_pools).is_err() {
         crate::proxy_bridge::update_account_pool_route_if_present(
           &acc.uuid, pool_id, Vec::new(), None, false,
         );

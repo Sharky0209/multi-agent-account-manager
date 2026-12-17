@@ -9,6 +9,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 mod database;
+mod dedicated;
 pub use database::{AccountStorage, MessageWrites};
 pub const STORE_VERSION: u32 = 2;
 

@@ -3634,6 +3634,23 @@ function missingDedicatedRoute(acc: AccountRecord): boolean {
     (acc.proxyPoolId ? !acc.proxyPoolNodeId : !acc.proxyUrl)));
 }
 
+function dedicatedRouteProblem(state: ManagerSnapshot, acc: AccountRecord): string {
+  if (!acc.dedicatedProxyRequired) return "";
+  const pageError = findAccountPageError(state, acc);
+  const quotaError = state.quotaErrors?.find(e => isSameKey(e, acc))?.message;
+  const issue = [pageError, quotaError].find(message => message && /专用节点|代理|阻止直连|节点不可用|连接失败|HTTP 502|proxy/i.test(message));
+  return issue || (missingDedicatedRoute(acc) ? t("未绑定专用节点，已阻止直连") : "");
+}
+
+function routeButton(acc: AccountRecord, label: string): string {
+  return `<button class="mini-btn dedicated-route" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button" aria-label="${escapeHtml(t("配置 {0} 的专用节点", acc.alias))}">${escapeHtml(label)}</button>`;
+}
+
+function messagePreview(state: ManagerSnapshot, acc: AccountRecord, preview: string, tone: string): string {
+  if (!dedicatedRouteProblem(state, acc)) return `<span class="wx-chat-preview ${tone}">${escapeHtml(preview)}</span>`;
+  return `<span class="wx-chat-preview warn">${tHtml("专用节点不可用")}</span>${routeButton(acc, t("配置节点"))}`;
+}
+
 function resolveAccountPresence(
   state: ManagerSnapshot,
   acc: AccountRecord
@@ -3657,8 +3674,8 @@ function resolveAccountPresence(
       resetText: "",
     };
   }
-  if (missingDedicatedRoute(acc)) {
-    return { state: "offline", label: t("未绑定专用节点，已阻止直连"), resetText: "" };
+  if (dedicatedRouteProblem(state, acc)) {
+    return { state: "offline", label: t("专用节点不可用，已阻止直连"), resetText: "" };
   }
   if (acc.authState === "logged_out" || Boolean(pageError) ||
       (typeof acc.cookieExpiresAtMs === "number" && acc.cookieExpiresAtMs <= Date.now())) {
@@ -4756,7 +4773,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
-              <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
+              ${messagePreview(state, acc, preview, presence.state === "limited" ? "limited" : isAlertSub ? "warn" : "")}
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
                 ${
@@ -8840,6 +8857,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const selectedPool = accountModal.proxyPoolIdDraft
       ? pools.find((pl) => pl.id === accountModal.proxyPoolIdDraft) ?? null
       : null;
+    const dedicated = Boolean(currentAcc?.dedicatedProxyRequired);
     const hasSessionTemplate = selectedPool
       ? selectedPool.proxies.some((p) => /\{session\}|%7bsession%7d/i.test(p))
       : /\{session\}|%7bsession%7d/i.test(modal.proxyDraft);
@@ -8868,11 +8886,15 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
           ` : ""}
           ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
+          ${dedicated ? `<div class="dedicated-hint">
+            <strong>Denver · ${tHtml("专用节点")}</strong>
+            <span>${tHtml("可导入包含代理的加密备份，或选择固定节点、填写独立代理。保存前可测速查 IP，断线不会直连。")}</span>
+          </div>` : ""}
           ${supportsProxy ? `
             ${pools.length > 0 ? `
               <label class="modal-desc" for="modal-proxy-pool-select">${tHtml("代理方式（绑定代理池或使用独立代理）")}</label>
               <select id="modal-proxy-pool-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
-                <option value="" ${!selectedPool ? "selected" : ""}>${tHtml("不使用代理池（独立代理 / 系统直连）")}</option>
+                <option value="" ${!selectedPool ? "selected" : ""}>${dedicated ? tHtml("使用独立代理") : tHtml("不使用代理池（独立代理 / 系统直连）")}</option>
                 ${pools
                   .map(
                     (pl) =>
@@ -8884,10 +8906,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             ${
               selectedPool
                 ? `
-                  <label class="modal-desc" for="modal-proxy-pool-node-select">${tHtml("池内指定节点（可选，默认按账号自动分散）")}</label>
+                  <label class="modal-desc" for="modal-proxy-pool-node-select">${dedicated ? tHtml("固定节点") : tHtml("池内指定节点（可选，默认按账号自动分散）")}</label>
                   <div class="proxy-input-row">
                     <select id="modal-proxy-pool-node-select" class="modal-input modal-select" ${saving || proxyTesting ? "disabled" : ""}>
-                      <option value="" ${!accountModal.proxyPoolNodeIdDraft ? "selected" : ""}>${tHtml("自动分配（故障自动切换）")}</option>
+                      <option value="" ${!accountModal.proxyPoolNodeIdDraft ? "selected" : ""}>${dedicated ? tHtml("请选择固定节点") : tHtml("自动分配（故障自动切换）")}</option>
                       ${poolNodeOptions
                         .map(
                           (opt) =>
@@ -8895,19 +8917,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         )
                         .join("")}
                     </select>
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
+                    ${!dedicated && !creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
                 `
                 : `
-                  <label class="modal-desc" for="modal-proxy-input">${tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
+                  <label class="modal-desc" for="modal-proxy-input">${dedicated ? tHtml("专用代理（HTTP / HTTPS / SOCKS5）") : tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
                   <div class="proxy-input-row">
                     <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-                    ${!creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
+                    ${!dedicated && !creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
                   ${
-                    !isMobilePlatform(state.platform)
+                    !dedicated && !isMobilePlatform(state.platform)
                       ? `
                         <label class="modal-check-row">
                           <input id="modal-proxy-via-relay-toggle" class="setting-checkbox" type="checkbox" ${modal.proxyViaRelayDraft ? "checked" : ""} ${saving || proxyTesting ? "disabled" : ""} />
@@ -8929,7 +8951,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             }
             ${testRes ? `<div id="proxy-test-result" class="proxy-test-box ${testRes.ok ? "ok" : "err"}">${escapeHtml(testRes.message)}</div>` : ""}
             <div class="modal-hint">${
-              selectedPool
+              dedicated ? tHtml("仅保存在本地及你选择导出的加密备份中。") : selectedPool
                 ? tHtml("固定节点后该账号优先走所选节点；若全部池节点挂掉则拦截直连。点击「测速查IP」可实时验证命中节点与出口 IP。")
                 : tHtml(
                     "仅作用于内嵌页面与协议直连（外部浏览器与更新检查不走此代理）；支持 Resin 粘性模板 {0}、{1}、{2}。",
@@ -8939,7 +8961,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   )
             }</div>
           ` : ""}
-          <label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
+          ${dedicated ? `<div class="modal-hint">America/Denver · ${tHtml("自动适配夏令时")}</div>` : `<label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
           <div class="preset-chips">
             ${TIMEZONE_PRESETS.map(
@@ -8947,7 +8969,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
             ).join("")}
           </div>
-          <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>
+          <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>`}
           ${!creating && (currentAcc?.providerId === "hark" || currentAcc?.providerId === "muse") ? `
             <label class="modal-check-row">
               <input id="modal-lightweight-toggle" class="setting-checkbox" type="checkbox" ${modal.lightweightChat ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -11354,15 +11376,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
 function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): string {
   if (isCustomProviderId(acc.providerId)) return "";
-  const needsProxy = missingDedicatedRoute(acc);
-  const error = needsProxy ? t("未绑定专用节点，已阻止直连。请导入加密备份或编辑账号。")
-    : state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
+  const route = dedicatedRouteProblem(state, acc);
+  if (route) {
+    return `<div class="sharky-account-refresh failed" role="status">
+      <span>${escapeHtml(tBackend(route))}</span>
+      ${routeButton(acc, t("配置专用节点"))}
+      ${missingDedicatedRoute(acc) ? "" : `<button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}" type="button">${tHtml("重试")}</button>`}
+    </div>`;
+  }
+  const error = state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
   const pending = state.refreshingAccounts?.some((item) => isSameKey(item, acc));
   if (acc.authState === "logged_out" && !error) return "";
   const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
   const desc = error ? tBackend(error) : pending ? t("同步头像和额度") : "";
   return `<div class="sharky-account-refresh ${error ? "failed" : ""}" role="status">
-    ${desc ? `<span>${escapeHtml(desc)}${error && !needsProxy && acc.quotaDetail && !findAccountPageError(state, acc) ? tHtml("（显示上次结果）") : ""}</span>` : ""}
+    ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail && !findAccountPageError(state, acc) ? tHtml("（显示上次结果）") : ""}</span>` : ""}
     <button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}"
       type="button" title="${tHtml("刷新头像和额度")}" aria-label="${escapeHtml(t("刷新 {0} 的头像和额度", acc.alias))}" ${pending ? "disabled" : ""}>${escapeHtml(label)}</button>
   </div>`;
@@ -11769,7 +11797,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
-              ${compactQuota ? renderSidebarQuotaStrip(acc, sidebarQuota) : `<span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>`}
+              ${compactQuota ? renderSidebarQuotaStrip(acc, sidebarQuota) : messagePreview(state, acc, preview, presence.state === "limited" ? "limited" : isAlertSub ? "warn" : "")}
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
                 ${
@@ -22384,7 +22412,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           account: acc,
           draft: acc.autoAlias ? "" : acc.alias,
           proxyDraft: acc.proxyUrl ?? "",
-          proxyViaRelayDraft: Boolean(acc.proxyViaRelay),
+          proxyViaRelayDraft: !acc.dedicatedProxyRequired && Boolean(acc.proxyViaRelay),
           proxyPoolIdDraft: acc.proxyPoolId ?? "",
           proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
           timezoneDraft: acc.timezone ?? "",
@@ -22593,7 +22621,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       const acc = state.accounts.find((a) => a.providerId === targetPid && a.uuid === uuid);
-      if (!acc || acc.lightweightChat) return;
+      if (!acc || acc.lightweightChat || dedicatedRouteProblem(state, acc)) return;
       const isActive =
         state.activeAccount?.providerId === targetPid && state.activeAccount?.uuid === uuid;
       const isWarm = state.warmAccounts.some(
@@ -22620,6 +22648,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const uuid = row.dataset.switchUuid;
       if (!uuid) return;
       const targetPid = resolveElementProviderId(row, provider.id);
+      const unavailable = row.querySelector<HTMLButtonElement>(".dedicated-route");
+      if (unavailable) { unavailable.click(); return; }
       await openAccountSession(targetPid, uuid);
     });
   });
@@ -22910,6 +22940,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const currentModal = modal;
     if (currentModal.kind !== "add" && currentModal.kind !== "rename") return;
     if (currentModal.saving || currentModal.proxyTesting) return;
+    if (currentModal.kind === "rename" && currentModal.account.dedicatedProxyRequired &&
+        !(currentModal.proxyPoolIdDraft ? currentModal.proxyPoolNodeIdDraft.trim() : currentModal.proxyDraft.trim())) {
+      currentModal.error = t("请先选择固定节点或填写独立代理，已阻止直连");
+      render();
+      return;
+    }
     const pid =
       currentModal.kind === "add" ? currentModal.providerId : currentModal.account.providerId;
     currentModal.proxyTesting = true;

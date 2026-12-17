@@ -29,6 +29,88 @@
     }
   }
 
+
+  // These fixtures exercise selectors and metadata only. They do not contain
+  // connection data and cannot cause the tests to contact a proxy.
+  fn preset_fixture() -> AccountsStoreFile {
+    let mut f = make_test_account(
+      ProviderId::muse(),
+      &Uuid::new_v4().to_string(),
+      "Muse F · Everest",
+    );
+    f.apply_sharky_defaults();
+    let mut a = make_test_account(ProviderId::muse(), &Uuid::new_v4().to_string(), "Muse A");
+    a.apply_sharky_defaults();
+    let mut store = AccountsStoreFile::default();
+    store.accounts = vec![f, a];
+    let mut pool: ProxyPool =
+      serde_json::from_value(serde_json::json!({"id":"lot","name":"蓝快"})).unwrap();
+    pool.subscription_nodes.push(SubscriptionNode {
+      id: "here".into(),
+      name: "🇺🇸 美国 15Z".into(),
+      protocol: String::new(),
+      server: String::new(),
+      port: 0,
+      outbound: serde_json::Value::Null,
+      enabled: true,
+    });
+    store.proxy_pools.push(pool);
+    store
+  }
+
+  #[test]
+  fn everest_recovers_new_subscription_ids_and_honors_explicit_pins() {
+    let mut store = preset_fixture();
+    assert_eq!(store.restore_dedicated_bindings().len(), 1);
+    assert!(store.restore_dedicated_bindings().is_empty());
+    let f = &store.accounts[0];
+    assert_eq!(f.timezone.as_deref(), Some("America/Denver"));
+    assert_eq!(f.proxy_pool_id.as_deref(), Some("lot"));
+    assert_eq!(f.proxy_pool_node_id.as_deref(), Some("here"));
+    assert!(f.check_configured_route(&store.proxy_pools).is_ok());
+    assert!(store.accounts[1].proxy_pool_id.is_none());
+    assert_eq!(store.accounts[1].timezone.as_deref(), Some("Asia/Shanghai"));
+    store.proxy_pools[0].subscription_nodes[0].id = "new-id".into();
+    assert_eq!(store.restore_dedicated_bindings().len(), 1);
+    assert_eq!(store.accounts[0].proxy_pool_node_id.as_deref(), Some("new-id"));
+    let mut explicit = store.proxy_pools[0].subscription_nodes[0].clone();
+    explicit.id = "explicit".into();
+    explicit.name = "Chosen in account settings".into();
+    store.proxy_pools[0].subscription_nodes.push(explicit);
+    store.accounts[0].proxy_pool_node_id = Some("explicit".into());
+    assert!(store.restore_dedicated_bindings().is_empty());
+    assert_eq!(store.accounts[0].proxy_pool_node_id.as_deref(), Some("explicit"));
+    store.proxy_pools[0].subscription_nodes[1].enabled = false;
+    assert!(store.restore_dedicated_bindings().is_empty());
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &store.accounts[0]).is_err());
+  }
+
+  #[test]
+  fn everest_never_selects_an_ambiguous_disabled_or_unavailable_route() {
+    let mut store = preset_fixture();
+    let mut other = store.proxy_pools[0].clone();
+    other.id = "other".into();
+    store.proxy_pools.push(other);
+    assert!(store.restore_dedicated_bindings().is_empty());
+    assert!(store.accounts[0]
+      .check_configured_route(&store.proxy_pools)
+      .unwrap_err()
+      .contains("多个"));
+    store.proxy_pools.pop();
+    store.proxy_pools[0].subscription_nodes[0].enabled = false;
+    assert!(store.restore_dedicated_bindings().is_empty());
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &store.accounts[0]).is_err());
+    store.proxy_pools[0].subscription_nodes[0].enabled = true;
+    store.restore_dedicated_bindings();
+    // No runtime route exists. Neither a different node nor direct is allowed.
+    assert!(SessionManager::resolve_account_effective_proxy(&store, &store.accounts[0]).is_err());
+    assert!(
+      SessionManager::resolve_account_effective_proxy(&store, &store.accounts[1])
+        .unwrap()
+        .is_none()
+    );
+  }
+
   #[test]
   fn everest_route_survives_rename_and_never_uses_an_unpinned_pool() {
     let mut f = make_test_account(ProviderId::muse(), &Uuid::new_v4().to_string(), "Muse F · Everest");
