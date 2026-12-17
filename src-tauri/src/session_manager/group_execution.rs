@@ -502,7 +502,7 @@ impl SessionManager {
             .await;
         }
         if member_key.provider_id.is_dot()
-          && (reply.text.trim().is_empty() || !dot_complete
+          && ((reply.text.trim().is_empty() && reply.media.is_empty()) || !dot_complete
             || (await_dispatch
               && (!dot_complete || !crate::group_orchestrator::has_complete_dispatch(&reply.text))))
         {
@@ -702,6 +702,7 @@ impl SessionManager {
         };
         let definite_dot_unsubmitted = member_key.provider_id.is_dot()
           && !dot_receipt_has_id
+          && !reason.starts_with("Dot 回复查询失败")
           && (reason.contains("HTTP 4")
             || reason.contains("HTTP 5")
             || reason.contains("风控")

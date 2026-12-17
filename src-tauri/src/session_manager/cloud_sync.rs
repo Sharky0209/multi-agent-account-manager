@@ -1601,6 +1601,7 @@ impl SessionManager {
       }
     }
 
+    self.resume_pending_dot_watchers(app).await;
     let final_snap = self.get_snapshot().await;
 
     Ok(ImportSyncBundleResponse {

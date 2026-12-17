@@ -1291,22 +1291,22 @@ impl SessionManager {
         let processed = {
           let mut out = Vec::with_capacity(snap.messages.len());
           for m in snap.messages {
-            if seen_texts.get(&m.id).is_some_and(|prev| prev == &m.text) {
-              continue;
-            }
-            let raw_text = m.text.clone();
-            let (clean_text, _) = mgr
+            // Late attachments frequently arrive without any change in text.
+            let fingerprint = format!("{}\0{}",m.text,m.media.iter()
+              .map(|part|part.url.split('?').next().unwrap_or("")).collect::<Vec<_>>().join("\0"));
+            if seen_texts.get(&m.id) == Some(&fingerprint) {continue;}
+            let (clean_text, media) = mgr
               .process_reply_text_and_media(
                 m.text,
-                Vec::new(),
+                m.media,
                 &key.provider_id,
                 proxy_url.as_ref(),
                 &cookie_header,
               )
               .await;
-            seen_texts.insert(m.id.clone(), raw_text);
-            if !clean_text.trim().is_empty() {
-              out.push((m.id, clean_text, m.created_at_ms));
+            seen_texts.insert(m.id.clone(), fingerprint);
+            if !clean_text.trim().is_empty() || !media.is_empty() {
+              out.push((m.id, clean_text, m.created_at_ms, media));
             }
           }
           out
@@ -1327,7 +1327,7 @@ impl SessionManager {
             } else {
               let mut mutated = false;
               let mut sync_meta: Option<String> = chat.thread_url.clone();
-              for (rid, clean_text, created_ms) in processed {
+              for (rid, clean_text, created_ms, media) in processed {
                 let is_init = initial_id_set.contains(&rid);
                 if is_init && !single_initial {
                   continue;
@@ -1337,8 +1337,11 @@ impl SessionManager {
                   .iter_mut()
                   .find(|lm| lm.remote_id.as_deref() == Some(rid.as_str()))
                 {
-                  if clean_text.trim().chars().count() > existing.content.trim().chars().count() {
-                    existing.content = clean_text.clone();
+                  let longer = clean_text.trim().chars().count() > existing.content.trim().chars().count();
+                  let attachments = media.len() > existing.media.len();
+                  if longer || attachments {
+                    if longer {existing.content = clean_text.clone();}
+                    if attachments {existing.media = media;}
                     mutated = true;
                     any_new_or_grown = true;
                     updated_action_msgs.push((existing.id.clone(), clean_text.clone()));
@@ -1375,7 +1378,7 @@ impl SessionManager {
                   stage_label: None,
                   hop_depth: 0,
                   auto_routed_channel: None,
-                  media: Vec::new(),
+                  media,
                   pending_approval: None,
                   remote_id: Some(rid),
                   note_actions: Vec::new(),
@@ -1613,22 +1616,22 @@ impl SessionManager {
         let processed = {
           let mut out = Vec::with_capacity(snap.messages.len());
           for m in snap.messages {
-            if seen_texts.get(&m.id).is_some_and(|prev| prev == &m.text) {
-              continue;
-            }
-            let raw_text = m.text.clone();
-            let (clean_text, _) = mgr
+            // Late attachments frequently arrive without any change in text.
+            let fingerprint = format!("{}\0{}",m.text,m.media.iter()
+              .map(|part|part.url.split('?').next().unwrap_or("")).collect::<Vec<_>>().join("\0"));
+            if seen_texts.get(&m.id) == Some(&fingerprint) {continue;}
+            let (clean_text, media) = mgr
               .process_reply_text_and_media(
                 m.text,
-                Vec::new(),
+                m.media,
                 &member_key.provider_id,
                 proxy_url.as_ref(),
                 &cookie_header,
               )
               .await;
-            seen_texts.insert(m.id.clone(), raw_text);
-            if !clean_text.trim().is_empty() {
-              out.push((m.id, clean_text, m.created_at_ms));
+            seen_texts.insert(m.id.clone(), fingerprint);
+            if !clean_text.trim().is_empty() || !media.is_empty() {
+              out.push((m.id, clean_text, m.created_at_ms, media));
             }
           }
           out
@@ -1639,7 +1642,7 @@ impl SessionManager {
           if *cancel_rx.borrow() { break; }
           // Keep updates for this turn's follow-up rows, but ignore replies
           // that another turn or group has already claimed for the account.
-          let processed = processed.into_iter().filter(|(rid, _, _)| {
+          let processed = processed.into_iter().filter(|(rid, _, _, _)| {
             let own = locked.store.group_chats.iter().find(|g| g.id == group_id)
               .is_some_and(|g| g.messages.iter().any(|m|
                 m.reply_to_id.as_ref() == Some(&initial_msg_id) &&
@@ -1656,7 +1659,7 @@ impl SessionManager {
               should_stop = true;
             } else {
               let mut mutated = false;
-              for (rid, clean_text, created_ms) in processed {
+              for (rid, clean_text, created_ms, media) in processed {
                 let is_init = initial_id_set.contains(&rid);
                 if is_init && !single_initial {
                   continue;
@@ -1667,8 +1670,11 @@ impl SessionManager {
                   .find(|gm| gm.remote_id.as_deref() == Some(rid.as_str()) &&
                     (gm.id == initial_msg_id || gm.reply_to_id.as_deref() == Some(initial_msg_id.as_str())))
                 {
-                  if clean_text.trim().chars().count() > existing.content.trim().chars().count() {
-                    existing.content = clean_text.clone();
+                  let longer = clean_text.trim().chars().count() > existing.content.trim().chars().count();
+                  let attachments = media.len() > existing.media.len();
+                  if longer || attachments {
+                    if longer {existing.content = clean_text.clone();}
+                    if attachments {existing.media = media;}
                     mutated = true;
                     any_new_or_grown = true;
                     updated_action_msgs.push((existing.id.clone(), clean_text));
@@ -1704,7 +1710,7 @@ impl SessionManager {
                   stage_label: None,
                   hop_depth,
                   auto_routed_channel: None,
-                  media: Vec::new(),
+                  media,
                   pending_approval: None,
                   remote_id: Some(rid),
                   note_actions: Vec::new(),

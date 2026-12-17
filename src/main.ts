@@ -14765,7 +14765,7 @@ function renderGroupMessagesHtml(
                       : msg.status === "needs_auth"
                         ? `<span class="group-status-pill warn">${tHtml("需重新登录")}</span>`
                         : msg.status === "error"
-                          ? `<span class="group-status-pill err">${stopped ? tHtml("已停止") : unconfirmed ? tHtml("提交待确认") : tHtml("发送受阻")}</span>`
+                          ? `<span class="group-status-pill err">${stopped ? tHtml("已停止") : unconfirmed ? (msg.task?.dotWatchExpired ? tHtml("未确认回复") : tHtml("提交待确认")) : tHtml("发送受阻")}</span>`
                           : msg.task?.kind === "a2a_relay" ? `<span class="group-status-pill done">已完成</span>` : "";
             const stagePill = msg.stageLabel
               ? `<span class="group-stage-pill">${escapeHtml(msg.stageLabel)}${msg.task?.relayHopLimit != null && (msg.hopDepth || 0) > 0 ? ` · ${msg.hopDepth}/${msg.task.relayHopLimit === 0 ? "无限" : msg.task.relayHopLimit}` : ""}</span>`

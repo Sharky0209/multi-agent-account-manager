@@ -2694,6 +2694,7 @@ impl SessionManager {
       locked.notice = Some(notice_msg.to_string());
       Self::snapshot_from_locked(&locked)
     };
+    self.recover_pending_dots(app, Some(uuid)).await;
     self.emit_snapshot(app, &snap);
     Ok(snap)
   }

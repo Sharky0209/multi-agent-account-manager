@@ -2757,7 +2757,11 @@ impl SessionManager {
   /// Retry reads only. The receipt lives in SQLite, so app restarts do not
   /// require the user to send the message again.
   pub(super) fn watch_pending_dot(
-    self: &Arc<Self>, app: &AppHandle, group: &str, msg: &str, uuid: &str,
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group: &str,
+    msg: &str,
+    uuid: &str,
   ) {
     let key = format!("group:{group}:{msg}:{uuid}");
     let (tx, mut rx) = tokio::sync::watch::channel(false);
@@ -2777,54 +2781,228 @@ impl SessionManager {
           _ = rx.changed() => break,
           _ = tokio::time::sleep(std::time::Duration::from_secs(if attempts <= 12 { 3 } else { 10 })) => {}
         }
-        if *rx.borrow() { break; }
+        if *rx.borrow() {
+          break;
+        }
         // Recovery atomically claims the original task and resumes its workflow.
         // It replaces our registry entry with the incremental follow-up watcher.
-        if mgr.recover_unconfirmed_group_reply(&app, &gid, &mid).await.is_ok() {
+        match mgr.recover_unconfirmed_group_reply(&app, &gid, &mid).await {
+          Ok(_) => {
+            pending = false;
+            break;
+          }
+          Err(error) => {
+            if *rx.borrow() {
+              break;
+            }
+            mgr.report_dot_watch(&app, &gid, &mid, &error, false).await;
+          }
+        }
+        let locked = mgr.inner.lock().await;
+        let active = locked
+          .store
+          .group_chats
+          .iter()
+          .find(|g| g.id == gid)
+          .and_then(|g| g.messages.iter().find(|m| m.id == mid))
+          .is_some_and(|m| {
+            m.status == GroupReplyStatus::Error
+              && m.error.as_deref() != Some("已手动停止接力")
+              && m
+                .task
+                .as_ref()
+                .is_some_and(|t| t.submission_unconfirmed && t.dot_receipt.is_some())
+          });
+        if !active {
           pending = false;
           break;
         }
-        let locked = mgr.inner.lock().await;
-        let active = locked.store.group_chats.iter().find(|g| g.id == gid)
-          .and_then(|g| g.messages.iter().find(|m| m.id == mid))
-          .is_some_and(|m| m.status == GroupReplyStatus::Error
-            && m.error.as_deref() != Some("已手动停止接力")
-            && m.task.as_ref().is_some_and(|t| t.submission_unconfirmed && t.dot_receipt.is_some()));
-        if !active { pending = false; break; }
       }
       if pending && tokio::time::Instant::now() >= end {
         let mut locked = mgr.inner.lock().await;
-        if !*rx.borrow() && locked.store.group_chats.iter_mut().find(|g| g.id == gid)
-          .and_then(|g| g.messages.iter_mut().find(|m| m.id == mid))
-          .is_some_and(Self::expire_dot_watch)
+        if !*rx.borrow()
+          && locked
+            .store
+            .group_chats
+            .iter_mut()
+            .find(|g| g.id == gid)
+            .and_then(|g| g.messages.iter_mut().find(|m| m.id == mid))
+            .is_some_and(Self::expire_dot_watch)
         {
-          if let Err(err) = locked.persist_message(&mid) { locked.notice = Some(err); }
+          if let Err(err) = locked.persist_message(&mid) {
+            locked.notice = Some(err);
+          }
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
           mgr.emit_snapshot(&app, &snap);
         }
       }
       if let Ok(mut map) = mgr.dot_followup_watchers.lock() {
-        if map.get(&key).is_some_and(|(_, current)| current.same_channel(&tx)) {
+        if map
+          .get(&key)
+          .is_some_and(|(_, current)| current.same_channel(&tx))
+        {
           map.remove(&key);
         }
       }
     });
   }
 
+  pub(super) fn dot_watch_detail(message: &mut GroupChatMessage, reason: &str, expired: bool) -> bool {
+    let Some(task) = message.task.as_mut() else {
+      return false;
+    };
+    if !task.submission_unconfirmed
+      || message.status != GroupReplyStatus::Error
+      || message.error.as_deref() == Some("已手动停止接力")
+    {
+      return false;
+    }
+    // Keep the original POST/connection failure even when a read fails too.
+    // Replace, rather than grow, the subsequent diagnostic on each poll.
+    let original = message
+      .error
+      .as_deref()
+      .unwrap_or("")
+      .split("\n同步：")
+      .next()
+      .unwrap_or("");
+    let mut text = if original.contains("POST") || original.contains("传输") {
+      format!("{original}\n同步：")
+    } else {
+      String::new()
+    };
+    text.push_str(reason);
+    if expired && task.dot_receipt.is_some() {
+      text.push_str("。可点「同步回复」继续查询，不会重发");
+    }
+    if message.error.as_deref() == Some(text.as_str()) && task.dot_watch_expired == expired {
+      return false;
+    }
+    message.error = Some(text);
+    message.status = GroupReplyStatus::Error;
+    task.dot_watch_expired = expired;
+    true
+  }
+
+  async fn report_dot_watch(&self, app: &AppHandle, gid: &str, mid: &str, reason: &str, expired: bool) {
+    let mut locked = self.inner.lock().await;
+    if locked
+      .store
+      .group_chats
+      .iter_mut()
+      .find(|g| g.id == gid)
+      .and_then(|g| g.messages.iter_mut().find(|m| m.id == mid))
+      .is_some_and(|m| Self::dot_watch_detail(m, reason, expired))
+    {
+      if let Err(e) = locked.persist_message(mid) {
+        locked.notice = Some(e);
+      }
+      let snap = Self::snapshot_from_locked(&locked);
+      drop(locked);
+      self.emit_snapshot(app, &snap);
+    }
+  }
+
   pub(super) async fn resume_pending_dot_watchers(self: &Arc<Self>, app: &AppHandle) {
-    let locked = self.inner.lock().await;
-    for group in &locked.store.group_chats {
-      for msg in &group.messages {
-        if msg.status != GroupReplyStatus::Error || msg.error.as_deref() == Some("已手动停止接力")
-          || now_ms().saturating_sub(msg.created_at_ms) > 24 * 60 * 60 * 1000
-          || !msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed && task.dot_receipt.is_some() && !task.dot_watch_expired)
-        { continue; }
-        if let Some(sender) = msg.sender.as_ref().filter(|sender| sender.provider_id.is_dot()) {
-          self.watch_pending_dot(app, &group.id, &msg.id, &sender.uuid);
+    self.recover_pending_dots(app,None).await;
+  }
+
+  pub(super) async fn recover_pending_dots(self: &Arc<Self>, app: &AppHandle, only: Option<&str>) {
+    let mut old = Vec::new();
+    let mut untracked = Vec::new();
+    {
+      let locked = self.inner.lock().await;
+      for group in &locked.store.group_chats {
+        for msg in &group.messages {
+          let Some(sender) = msg
+            .sender
+            .as_ref()
+            .filter(|s| s.provider_id.is_dot() && only.is_none_or(|uid| uid == s.uuid))
+          else {
+            continue;
+          };
+          let Some(task) = msg.task.as_deref().filter(|t| t.submission_unconfirmed) else {
+            continue;
+          };
+          if !matches!(msg.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+            || msg.error.as_deref() == Some("已手动停止接力")
+          {
+            continue;
+          }
+          let logged_in = locked.store.accounts.iter().any(|a| {
+            a.uuid == sender.uuid && a.provider_id.is_dot() && a.auth_state == AuthState::Authenticated
+          });
+          if msg.status == GroupReplyStatus::NeedsAuth && !logged_in {
+            continue;
+          }
+          let Some(r) = task.dot_receipt.as_ref().filter(|r| {
+            !r.room_id.trim().is_empty()
+              || r.asb_thread_id.as_ref().is_some_and(|s| !s.trim().is_empty())
+          }) else {
+            untracked.push((group.id.clone(), msg.id.clone()));
+            continue;
+          };
+          let watcher_key = format!("group:{}:{}:{}", group.id, msg.id, sender.uuid);
+          if self
+            .dot_followup_watchers
+            .lock()
+            .ok()
+            .is_some_and(|m| m.contains_key(&watcher_key))
+          {
+            continue;
+          }
+          let age = now_ms().saturating_sub(r.submitted_at_ms.max(msg.created_at_ms));
+          if task.dot_watch_expired || age > 86_400_000 || msg.status == GroupReplyStatus::NeedsAuth {
+            old.push((group.id.clone(), msg.id.clone()));
+          } else {
+            self.watch_pending_dot(app, &group.id, &msg.id, &sender.uuid);
+          }
         }
       }
     }
+    for (gid, mid) in untracked {
+      self
+        .report_dot_watch(
+          app,
+          &gid,
+          &mid,
+          "旧消息缺少原请求标识，无法安全匹配。请到该账号查看",
+          true,
+        )
+        .await;
+    }
+    if old.is_empty() {
+      return;
+    }
+    // A late reply may still be in the original room after expiry. Perform
+    // one bounded read on startup/import. Never relaunch an old workflow.
+    let (mgr, app) = (Arc::clone(self), app.clone());
+    tauri::async_runtime::spawn(async move {
+      use futures_util::StreamExt;
+      futures_util::stream::iter(old)
+        .for_each_concurrent(2, |(gid, mid)| {
+          let (mgr, app) = (Arc::clone(&mgr), app.clone());
+          async move {
+            if let Err(err) = mgr.recover_original_turn(&app, &gid, &mid, false).await {
+              let auth = mgr
+                .inner
+                .lock()
+                .await
+                .store
+                .group_chats
+                .iter()
+                .find(|g| g.id == gid)
+                .and_then(|g| g.messages.iter().find(|m| m.id == mid))
+                .is_some_and(|m| m.status == GroupReplyStatus::NeedsAuth);
+              if !auth {
+                mgr.report_dot_watch(&app, &gid, &mid, &err, true).await;
+              }
+            }
+          }
+        })
+        .await;
+    });
   }
 
   async fn recover_unconfirmed_group_reply(
@@ -2833,18 +3011,39 @@ impl SessionManager {
     group_id: &str,
     msg_id: &str,
   ) -> Result<Option<ManagerSnapshot>, String> {
+    self.recover_original_turn(app, group_id, msg_id, true).await
+  }
+
+  async fn recover_original_turn(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: &str,
+    msg_id: &str,
+    resume: bool,
+  ) -> Result<Option<ManagerSnapshot>, String> {
     let stop_version = self.group_stop_version(group_id);
     let recovery = {
       let locked = self.inner.lock().await;
       if !locked.conflicts.is_empty() {
         return Err("存在 UUID 归属冲突，请先处理冲突后再同步".to_string());
       }
-      locked.store.group_chats.iter().find(|group| group.id == group_id)
+      locked
+        .store
+        .group_chats
+        .iter()
+        .find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter().find(|message| message.id == msg_id))
-        .filter(|message| matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
-          && message.error.as_deref() != Some("已手动停止接力"))
+        .filter(|message| {
+          matches!(
+            message.status,
+            GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+          ) && message.error.as_deref() != Some("已手动停止接力")
+        })
         .and_then(|message| {
-          let task = message.task.as_deref().filter(|task| task.submission_unconfirmed)?;
+          let task = message
+            .task
+            .as_deref()
+            .filter(|task| task.submission_unconfirmed)?;
           let member = message.sender.as_ref()?;
           Some((task.clone(), member.clone(), locked.app_data_dir.clone()))
         })
@@ -2859,16 +3058,36 @@ impl SessionManager {
         .ok_or_else(|| "找不到原任务账号".to_string())?;
       Self::resolve_account_effective_proxy(&locked.store, account)?
     };
-    let cookie = self.read_protocol_cookie_header_for_key(app, &base_key).await.unwrap_or_default();
+    let profile_dir = app_data_dir.join("profiles").join(&base_key.uuid);
+    let cookie =
+      if member.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile_dir) {
+        String::new()
+      } else {
+        tokio::time::timeout(
+          std::time::Duration::from_secs(8),
+          self.read_protocol_cookie_header_for_key(app, &base_key),
+        )
+        .await
+        .map_err(|_| "读取账号登录信息超时，请稍后重试")?
+        .map_err(|_| "读取账号登录信息失败，请重新打开账号")?
+      };
     if member.provider_id.is_muse() {
-      let receipt = task.muse_receipt.as_ref()
+      let receipt = task
+        .muse_receipt
+        .as_ref()
         .ok_or_else(|| "旧消息缺少独立会话标识，已阻止读取主会话".to_string())?;
       let _guard = self.lock_muse_turn(&base_key).await;
       let text = crate::protocol_muse::recover_group_reply(proxy.as_ref(), &cookie, receipt).await?;
       {
         let mut locked = self.inner.lock().await;
-        if self.group_stop_version(group_id) != stop_version { return Ok(None); }
-        let msg = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+        if self.group_stop_version(group_id) != stop_version {
+          return Ok(None);
+        }
+        let msg = locked
+          .store
+          .group_chats
+          .iter_mut()
+          .find(|g| g.id == group_id)
           .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
           .ok_or_else(|| "原任务已失效".to_string())?;
         if msg.task.as_deref() != Some(&task)
@@ -2879,74 +3098,158 @@ impl SessionManager {
         msg.status = GroupReplyStatus::Streaming;
       }
       drop(_guard);
-      if self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::Done,
-        Some(text), Some(None), true).await {
-        self.resume_group_workflow_after_recovery(app, group_id, msg_id).await;
+      if self
+        .update_group_message_state(
+          app,
+          group_id,
+          msg_id,
+          GroupReplyStatus::Done,
+          Some(text),
+          Some(None),
+          true,
+        )
+        .await
+      {
+        self
+          .resume_group_workflow_after_recovery(app, group_id, msg_id)
+          .await;
       }
       return Ok(Some(self.get_snapshot().await));
     }
     let Some(receipt) = task.dot_receipt.as_ref().filter(|_| member.provider_id.is_dot()) else {
       return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
     };
-    let response = crate::protocol_dot::poll_room_dot_messages(
-      &app_data_dir.join("profiles").join(&base_key.uuid), proxy.as_ref(), &cookie, receipt,
-    ).await;
-    if self.group_stop_version(group_id) != stop_version { return Ok(None); }
+    let response = tokio::time::timeout(
+      std::time::Duration::from_secs(38),
+      crate::protocol_dot::poll_room_dot_messages(&profile_dir, proxy.as_ref(), &cookie, receipt),
+    )
+    .await
+    .map_err(|_| "查询 Dot 原请求超时，请检查网络或账号代理")?;
+    if self.group_stop_version(group_id) != stop_version {
+      return Ok(None);
+    }
     let response = match response {
       crate::protocol_client::ProtocolOutcome::Ok(reply) => reply,
       crate::protocol_client::ProtocolOutcome::NeedsAuth(err) => {
         self.apply_logged_out_state(app, base_key, 0).await;
-        self.update_group_message_state(app, group_id, msg_id, GroupReplyStatus::NeedsAuth,
-          None, Some(Some(err.clone())), true).await;
+        self
+          .update_group_message_state(
+            app,
+            group_id,
+            msg_id,
+            GroupReplyStatus::NeedsAuth,
+            None,
+            Some(Some(err.clone())),
+            true,
+          )
+          .await;
         return Err(err);
       }
       crate::protocol_client::ProtocolOutcome::FallbackWebView(err) => return Err(err),
       crate::protocol_client::ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
     };
-    if response.in_progress || response.text.trim().is_empty()
-      || (task.await_dispatch && !crate::group_orchestrator::has_complete_dispatch(&response.text))
-    {
-      return Err("原请求尚未返回完整结果，请稍后再同步".to_string());
+    if response.in_progress {
+      return Err("Dot 正在生成本轮回复".into());
     }
-    let text = Self::clean_extracted_reply_text(&response.text);
-    if text.trim().is_empty() {
-      return Err("原请求尚未返回完整结果，请稍后再同步".to_string());
+    if response.text.trim().is_empty() && response.media.is_empty() {
+      return Err(
+        response
+          .diagnostic
+          .unwrap_or_else(|| "Dot 房间尚未返回本轮回复".into()),
+      );
+    }
+    let incomplete_plan =
+      task.await_dispatch && !crate::group_orchestrator::has_complete_dispatch(&response.text);
+    if incomplete_plan && response.text.contains("```dispatch") {
+      return Err("Dot 的派单代码块尚未完整，继续等待本轮结果".into());
+    }
+    let (text, media) = self
+      .process_reply_text_and_media(
+        response.text,
+        response.media,
+        &member.provider_id,
+        proxy.as_ref(),
+        &cookie,
+      )
+      .await;
+    if text.trim().is_empty() && media.is_empty() {
+      return Err("Dot 本轮消息没有可显示的正文或附件".into());
     }
     let hop_depth = {
       let mut locked = self.inner.lock().await;
-      if self.group_stop_version(group_id) != stop_version { return Ok(None); }
+      if self.group_stop_version(group_id) != stop_version {
+        return Ok(None);
+      }
       let ids = response.messages.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
       if Self::dot_reply_claimed_elsewhere(&locked.store.group_chats, &member, msg_id, &ids) {
         return Err("此回复已由其他请求认领，继续等待本轮结果".to_string());
       }
-      let message = locked.store.group_chats.iter_mut().find(|group| group.id == group_id)
+      let message = locked
+        .store
+        .group_chats
+        .iter_mut()
+        .find(|group| group.id == group_id)
         .and_then(|group| group.messages.iter_mut().find(|message| message.id == msg_id))
         .ok_or_else(|| "未找到原任务".to_string())?;
       if message.task.as_deref() != Some(&task)
-        || !matches!(message.status, GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth)
+        || !matches!(
+          message.status,
+          GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+        )
       {
         return Ok(Some(Self::snapshot_from_locked(&locked)));
       }
-      if ids.len() == 1 { message.remote_id = Some(ids[0].clone()); }
-      if let Some(task) = message.task.as_mut() { task.claimed_dot_ids = ids; }
+      if ids.len() == 1 {
+        message.remote_id = Some(ids[0].clone());
+      }
+      if let Some(task) = message.task.as_mut() {
+        task.claimed_dot_ids = ids;
+      }
+      if !media.is_empty() {
+        message.media = media;
+      }
       message.status = GroupReplyStatus::Streaming;
       message.hop_depth
     };
-    if !self.update_group_message_state(
-      app, group_id, msg_id, GroupReplyStatus::Done, Some(text), Some(None), true,
-    ).await {
+    if !self
+      .update_group_message_state(
+        app,
+        group_id,
+        msg_id,
+        GroupReplyStatus::Done,
+        Some(text),
+        Some(None),
+        true,
+      )
+      .await
+    {
       return Err("未能保存本轮回复".into());
     }
-    if !task.await_dispatch && receipt.asb_thread_id.is_none() {
+    if resume && !task.await_dispatch && receipt.asb_thread_id.is_none() {
       let mut receipt = receipt.clone();
       receipt.initial_remote_ids = response.messages.into_iter().map(|message| message.id).collect();
-      let profile_dir = app_data_dir.join("profiles").join(&base_key.uuid);
       self.spawn_group_dot_followup_watcher(
-        app, group_id.to_string(), member, base_key.uuid, msg_id.to_string(),
-        task.user_msg_id, task.prompt, profile_dir, proxy, cookie, hop_depth, receipt,
+        app,
+        group_id.to_string(),
+        member,
+        base_key.uuid,
+        msg_id.to_string(),
+        task.user_msg_id,
+        task.prompt,
+        profile_dir,
+        proxy,
+        cookie,
+        hop_depth,
+        receipt,
       );
     }
-    self.resume_group_workflow_after_recovery(app, group_id, msg_id).await;
+    // A text-only final answer is visible even if no dispatch block arrived.
+    // It cannot authorize an implicit dispatch or continuation.
+    if resume && !incomplete_plan {
+      self
+        .resume_group_workflow_after_recovery(app, group_id, msg_id)
+        .await;
+    }
     Ok(Some(self.get_snapshot().await))
   }
 

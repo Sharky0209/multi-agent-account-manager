@@ -2449,6 +2449,28 @@
   }
 
   #[test]
+  fn dot_watch_reports_read_failures_without_repeating_or_erasing_post_reason() {
+    let mut msg: GroupChatMessage = serde_json::from_value(serde_json::json!({
+      "id":"a","role":"assistant","error":"Dot 消息 POST 失败：连接超时","task":{
+        "userMsgId":"u","prompt":"Hi","submissionUnconfirmed":true,
+        "dotReceipt":crate::protocol_dot::DotFollowupMeta::default()
+      }
+    })).unwrap();
+    msg.status = GroupReplyStatus::Error;
+    assert!(SessionManager::dot_watch_detail(&mut msg,"HTTP 502",false));
+    assert!(!SessionManager::dot_watch_detail(&mut msg,"HTTP 502",false));
+    assert!(SessionManager::dot_watch_detail(&mut msg,"HTTP 429",true));
+    let reason=msg.error.as_deref().unwrap();
+    assert!(reason.contains("连接超时") && reason.contains("HTTP 429") && !reason.contains("502"));
+    assert!(msg.task.as_ref().is_some_and(|t|t.dot_watch_expired));
+    msg.error=Some("已手动停止接力".into());
+    assert!(!SessionManager::dot_watch_detail(&mut msg,"过时的回调",false));
+    msg.status=GroupReplyStatus::Done;
+    msg.error=None;
+    assert!(!SessionManager::dot_watch_detail(&mut msg,"过时的回调",false));
+  }
+
+  #[test]
   fn dot_group_claims_all_parts_across_groups_but_not_other_accounts() {
     let key = AccountKey { provider_id: ProviderId::dot(), uuid: "mine".into() };
     let other = AccountKey { provider_id: ProviderId::dot(), uuid: "other".into() };

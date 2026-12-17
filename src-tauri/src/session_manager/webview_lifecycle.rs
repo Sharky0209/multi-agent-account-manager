@@ -4686,7 +4686,42 @@ impl SessionManager {
     }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
-      Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
+      let state = Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id);
+      // Cancelling all watchers must not strand other requests as "syncing".
+      if key.provider_id.is_dot() && Self::is_view_instance_valid(&locked, &key, view_instance_id) {
+        let mut changed = Vec::new();
+        for msg in locked
+          .store
+          .group_chats
+          .iter_mut()
+          .flat_map(|group| group.messages.iter_mut())
+        {
+          if msg.sender.as_ref() == Some(&key)
+            && msg.status == GroupReplyStatus::Error
+            && msg.error.as_deref() != Some("已手动停止接力")
+            && msg
+              .task
+              .as_deref()
+              .is_some_and(|task| task.submission_unconfirmed && task.dot_receipt.is_some())
+          {
+            msg.status = GroupReplyStatus::NeedsAuth;
+            msg.error = Some("Dot 登录已过期，重新授权后将查询原请求".into());
+            changed.push(msg.id.clone());
+          }
+        }
+        if changed.is_empty() {
+          state
+        } else {
+          for mid in changed {
+            if let Err(e) = locked.persist_message(&mid) {
+              locked.notice = Some(e);
+            }
+          }
+          Some(Self::snapshot_from_locked(&locked))
+        }
+      } else {
+        state
+      }
     };
 
     if let Some(snap) = snap_opt {

@@ -12,68 +12,92 @@ pub(super) fn confirmed_reply(
   meta: &DotFollowupMeta,
   after_query: bool,
 ) -> RoomReplySnapshot {
-  let mut rows: Vec<&Value> = items.iter().collect();
-  if let (Some(first), Some(last)) = (rows.first(), rows.last()) {
-    let (a, b) = (
-      parse_dot_item_created_at_ms(first),
-      parse_dot_item_created_at_ms(last),
-    );
-    if a > 0 && b > 0 && a > b {
-      rows.reverse();
-    }
-  }
-  let is_user = |v: &Value| is_dot_room_user(v, &meta.dot_member_user_ids);
+  let normalized: Vec<Value> = items.iter().filter_map(room::normalized).collect();
+  let mut rows: Vec<&Value> = normalized.iter().collect();
   let is_old = |v: &Value| {
     v["id"]
       .as_str()
-      .is_some_and(|id| meta.baseline_msg_ids.contains(id))
+      .is_some_and(|s| meta.baseline_msg_ids.contains(s))
   };
   let same_request =
     |v: &Value| !meta.sent_req_id.is_empty() && v["request_id"].as_str() == Some(&meta.sent_req_id);
-  let sent = rows.iter().position(|v| {
+  let is_user = |v: &Value| {
+    is_dot_room_user(v, &meta.dot_member_user_ids)
+      || (room::role(v).is_empty() && room::matches_echo(v, meta))
+  };
+  let sent_id = meta.sent_msg_id.as_deref().filter(|s| !s.is_empty());
+  let is_sent = |v: &Value| {
     !is_old(v)
-      && (meta
-        .sent_msg_id
-        .as_deref()
-        .is_some_and(|s| v["id"].as_str() == Some(s))
-        || (is_user(v) && same_request(v)))
-  });
+      && ((is_user(v) && same_request(v))
+        || (sent_id.is_some_and(|s| v["id"].as_str() == Some(s))
+          && (is_user(v)
+            || (room::role(v).is_empty()
+              && !v["generation"].is_object()
+              && !v["raw_messages"].is_array()
+              && !v["sender_aeon_id"].is_string()))))
+  };
+  let times = rows
+    .iter()
+    .map(|v| parse_dot_item_created_at_ms(v))
+    .filter(|t| *t > 0)
+    .collect::<Vec<_>>();
+  let newest_first = match (times.first(), times.last()) {
+    (Some(a), Some(b)) if a != b => a > b,
+    _ => {
+      // Timestamps may be rounded to a second or absent. Only a known
+      // prompt/ID in front of the old boundary warrants reversing order.
+      let anchor = rows
+        .iter()
+        .position(|v| is_sent(v) || (is_user(v) && !is_old(v) && room::matches_echo(v, meta)));
+      let old = rows.iter().position(|v| is_old(v));
+      matches!((anchor,old), (Some(a),Some(b)) if a<b)
+    }
+  };
+  if newest_first {
+    rows.reverse();
+  }
+  let sent = rows.iter().position(|v| is_sent(v));
   let boundary = rows.iter().rposition(|v| is_old(v));
-  // A server can accept an unknown ?after= cursor and return a normal page.
-  // If it contains our baseline, that cursor is not evidence of ordering.
-  let trusted_after = after_query && meta.sent_msg_id.is_some() && boundary.is_none();
+  let trusted_after = after_query && sent_id.is_some() && boundary.is_none();
   let mut start = sent.or(boundary).map_or(0, |i| i + 1);
   let mut anchored = sent.is_some() || trusted_after || boundary.is_some();
+  let mut echo = sent;
   if sent.is_none() {
     if let Some(i) = rows[start..]
       .iter()
       .position(|v| is_user(v))
       .map(|i| i + start)
     {
-      let echo = rows[i]
-        .pointer("/content/text")
-        .and_then(Value::as_str)
-        .or_else(|| rows[i]["content"].as_str());
       let created = parse_dot_item_created_at_ms(rows[i]);
       let timed = meta.submitted_at_ms > 0
         && created > 0
         && created.saturating_add(2000) >= meta.submitted_at_ms;
-      if echo.is_some_and(|text| fingerprint(text) == meta.prompt_digest)
+      if room::matches_echo(rows[i], meta)
         && (anchored || timed)
         && (created == 0 || meta.submitted_at_ms == 0 || timed)
       {
         start = i + 1;
+        echo = Some(i);
         anchored = true;
-      } else if !trusted_after {
-        // Ambiguous turn. Do not attach an orphan response before a foreign
-        // user message merely because it appeared after the last known ID.
+      } else if !trusted_after
+        || (start..i).any(|n| {
+          // A server that ignored the cursor can return an old, undated
+          // fragment before an unrelated user. Fall back to the full page.
+          let t = parse_dot_item_created_at_ms(rows[n]);
+          t == 0 || t.saturating_add(2000) < meta.submitted_at_ms
+        })
+      {
         anchored = false;
       }
     }
   }
+  let echoed_id = echo.and_then(|i| rows[i]["id"].as_str());
+  let echoed_req = echo
+    .and_then(|i| rows[i]["request_id"].as_str())
+    .filter(|s| !s.is_empty());
   let mut candidates = Vec::new();
   let mut next_user = false;
-  for v in rows.into_iter().skip(start) {
+  for v in rows.iter().skip(start).copied() {
     if is_old(v) {
       continue;
     }
@@ -82,16 +106,46 @@ pub(super) fn confirmed_reply(
       continue;
     }
     let created = parse_dot_item_created_at_ms(v);
-    if !same_request(v)
-      && (next_user
-        || !anchored
-        || (created != 0 && created.saturating_add(2000) < meta.submitted_at_ms))
+    let parent = v["reply_to_id"].as_str();
+    let matches_parent = parent.is_some() && (parent == sent_id || parent == echoed_id);
+    let correlated = same_request(v)
+      || matches_parent
+      || echoed_req.is_some_and(|s| v["request_id"].as_str() == Some(s));
+    if created > 0 && created.saturating_add(2000) < meta.submitted_at_ms && !correlated {
+      continue;
+    }
+    if parent.is_some()
+      && !matches_parent
+      && !same_request(v)
+      && (v["reply_to_message_id"].is_string() || v["in_reply_to"].is_string())
     {
+      continue;
+    }
+    if !correlated && (next_user || !anchored) {
       continue;
     }
     candidates.push(v);
   }
-  collect_room_reply(candidates, meta)
+  let mut result = collect_room_reply(candidates, meta);
+  if result.diagnostic.is_none()
+    && !result.in_progress
+    && result.messages.is_empty()
+    && !items.is_empty()
+  {
+    result.diagnostic = Some(
+      if normalized.is_empty() {
+        "Dot 返回了无法解析的消息条目"
+      } else if !anchored {
+        "Dot 历史中未找到本轮请求或发送前的消息边界"
+      } else if next_user {
+        "本轮还没有匹配的回复，已排除后续轮次"
+      } else {
+        "Dot 还未返回本轮的新回复"
+      }
+      .into(),
+    );
+  }
+  result
 }
 
 /// Shared by foreground polling, manual retry and both follow-up watchers.
@@ -103,6 +157,14 @@ pub(super) async fn read_room_reply(
   session: &DotSessionInfo,
   meta: &DotFollowupMeta,
 ) -> ProtocolOutcome<RoomReplySnapshot> {
+  if meta.room_id.is_empty()
+    || !meta
+      .room_id
+      .bytes()
+      .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+  {
+    return ProtocolOutcome::FallbackWebView("Dot 原请求缺少有效房间标识".into());
+  }
   let path = format!("/messaging/rooms/{}/messages", meta.room_id);
   let mut cursor_failure = None;
   for after in [true, false] {
@@ -129,12 +191,15 @@ pub(super) async fn read_room_reply(
         ProtocolOutcome::FallbackWebView(e) => return ProtocolOutcome::FallbackWebView(e),
         ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
       };
-    let items = page
-      .get("items")
-      .unwrap_or(&page)
-      .as_array()
-      .map(Vec::as_slice)
-      .unwrap_or_default();
+    let Some(items) = room::list(&page) else {
+      let detail =
+        room::auth_or_error_detail(&page).unwrap_or_else(|| "返回格式缺少消息列表".into());
+      if after {
+        cursor_failure = Some(detail);
+        continue;
+      }
+      return ProtocolOutcome::FallbackWebView(format!("Dot 消息查询失败：{detail}"));
+    };
     // Groups, the local gateway and direct chats must all stop at the next
     // user message, including when the server ignores the cursor.
     let snap = confirmed_reply(items, meta, after);
@@ -146,11 +211,18 @@ pub(super) async fn read_room_reply(
         return ProtocolOutcome::FallbackWebView(reason);
       }
     }
+    if !after {
+      return ProtocolOutcome::Ok(snap);
+    }
   }
   ProtocolOutcome::Ok(RoomReplySnapshot::default())
 }
 
 pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnapshot {
+  let value = value
+    .get("result")
+    .or_else(|| value.get("data"))
+    .unwrap_or(value);
   let thread = value.get("thread").unwrap_or(value);
   let turns = &thread["turns"];
   let Some(rows) = turns.get("values").unwrap_or(turns).as_array() else {
@@ -163,15 +235,50 @@ pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnaps
       .is_some_and(|id| turn["id"].as_str() == Some(id))
       || (!meta.sent_req_id.is_empty()
         && (turn["clientUserMessageId"].as_str() == Some(&meta.sent_req_id)
-          || turn["client_user_message_id"].as_str() == Some(&meta.sent_req_id)))
+          || turn["client_user_message_id"].as_str() == Some(&meta.sent_req_id)
+          || turn["items"]
+            .get("values")
+            .unwrap_or(&turn["items"])
+            .as_array()
+            .is_some_and(|items| {
+              items.iter().any(|item| {
+                [
+                  "/userMessage/clientUserMessageId",
+                  "/user_message/client_user_message_id",
+                  "/userMessage/id",
+                ]
+                .iter()
+                .any(|k| item.pointer(k).and_then(Value::as_str) == Some(&meta.sent_req_id))
+              })
+            })))
   }) else {
     return RoomReplySnapshot::default();
   };
+  if matches!(
+    turn["status"].as_str(),
+    Some("failed" | "cancelled" | "error")
+  ) {
+    return RoomReplySnapshot {
+      diagnostic: Some(format!(
+        "Dot 生成失败：{}",
+        room::auth_or_error_detail(turn).unwrap_or_else(|| "服务端已终止该轮".into())
+      )),
+      ..Default::default()
+    };
+  }
   let messages = parse_read_thread_messages(&serde_json::json!({"turns":[turn]}))
     .into_iter()
     .filter(|msg| msg.role == "assistant")
     .map(|msg| DotRoomMessage {
-      id: msg.id,
+      id: if msg.id.starts_with("dot-a-") {
+        format!(
+          "asb-{}-{}",
+          turn["id"].as_str().unwrap_or(&meta.sent_req_id),
+          msg.id
+        )
+      } else {
+        msg.id
+      },
       text: msg.content,
       created_at_ms: msg.created_at_ms,
       media: Vec::new(),
@@ -187,6 +294,7 @@ pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnaps
     Some("in_progress" | "inProgress" | "running" | "pending")
   );
   RoomReplySnapshot {
+    diagnostic: None,
     messages,
     text,
     in_progress,
@@ -290,11 +398,104 @@ mod tests {
   }
 
   #[test]
+  fn ignored_cursor_cannot_adopt_an_undated_fragment_before_another_user() {
+    let rows = vec![
+      json!({"id":"old","role":"assistant","content":"stale"}),
+      json!({"id":"other","role":"user","content":"unrelated"}),
+      json!({"id":"reply","role":"assistant","content":"not ours"}),
+    ];
+    assert!(confirmed_reply(&rows, &meta(), true).text.is_empty());
+    let legitimate = vec![
+      json!({"id":"valid","role":"assistant","content":"right","created_at":2001}),
+      rows[1].clone(),
+      rows[2].clone(),
+    ];
+    assert_eq!(confirmed_reply(&legitimate, &meta(), true).text, "right");
+  }
+
+  #[test]
   fn asb_claims_exact_turn_only() {
     let value = json!({"thread":{"turns":[
       {"id":"sent","items":[{"agentMessage":{"text":"right"}}]},
       {"id":"later","items":[{"agentMessage":{"text":"wrong"}}]}
     ]}});
     assert_eq!(asb_reply(&value, &meta()).text, "right");
+  }
+
+  #[test]
+  fn roleless_matching_request_empty_raw_and_split_parts_are_not_silenced() {
+    let page = json!({"data":{"messages":{"items":[
+      {"messageId":"base","author":{"role":"assistant"},"content":"prior"},
+      {"message":{"id":"sent","author":{"role":"user"},"content":{"parts":["Hi"]}}},
+      {"message_id":"new","requestId":"local","rawMessages":[],
+       "generation":{"status":"completed"},"content":{"parts":["第一段",{"text":"第二段"}]}},
+      {"message_id":"new","requestId":"local","generation":{"status":"completed"},"content":"duplicate"},
+      {"id":"prior-request","role":"assistant","reply_to_message_id":"other","content":"not ours"},
+      {"id":"hidden","role":"assistant","raw_messages":[{"channel":"analysis","author":{"role":"assistant"},"content":{"text":"private"}}],"content":"never render"},
+      {"id":"next","author":{"role":"user"},"content":"later"},
+      {"id":"later","role":"assistant","content":"different turn"}
+    ]}}});
+    let rows = room::list(&page).unwrap();
+    let result = confirmed_reply(rows, &meta(), false);
+    assert_eq!(result.text, "第一段\n第二段");
+    assert_eq!(result.messages.len(), 1);
+    assert_eq!(
+      room::ack_id(&json!({"id":"transaction","data":{"message":{"id":"sent"}}})).unwrap(),
+      "sent"
+    );
+    assert_eq!(
+      room::baseline(&rows[..2]),
+      HashSet::from(["base".into(), "sent".into()])
+    );
+  }
+
+  #[test]
+  fn no_timestamps_reversed_rewritten_ids_and_attachment_only() {
+    let rows = vec![
+      json!({"message":{"id":84,"role":"assistant","content":"secondary"}}),
+      json!({"message":{"id":83,"role":"assistant","raw_messages":[],"attachments":[{"id":"file-test-image","mime_type":"image/png","name":"drawing.png"}]}}),
+      json!({"message":{"id":82,"role":"user","requestId":"server","content":{"parts":[{"text":"Hi"}]}}}),
+      json!({"id":"base","content":"old","role":"assistant"}),
+    ];
+    let result = confirmed_reply(&rows, &meta(), false);
+    assert_eq!(result.text, "secondary");
+    assert_eq!(result.messages.len(), 2);
+    assert_eq!(result.messages[0].id, "83");
+    assert_eq!(result.media.len(), 1);
+  }
+
+  #[test]
+  fn redirected_ack_and_visible_reply_with_matching_id_are_not_consumed_as_echo() {
+    let rows = vec![
+      json!({"id":"base","role":"assistant","content":"old"}),
+      json!({"id":"sent","request_id":"local","role":"assistant","content":"accepted"}),
+    ];
+    assert_eq!(confirmed_reply(&rows, &meta(), false).text, "accepted");
+    let failed = vec![
+      json!({"id":"failed","role":"assistant","request_id":"local",
+      "generation":{"status":"failed","error":{"message":"server unavailable"}}}),
+    ];
+    let result = confirmed_reply(&failed, &meta(), false);
+    assert!(result.text.is_empty());
+    assert!(result.diagnostic.unwrap().contains("server unavailable"));
+  }
+
+  #[test]
+  fn accepts_legacy_receipt_and_handles_timezone_offsets() {
+    let receipt: DotFollowupMeta =
+      serde_json::from_value(json!({"roomId":"sample","sentReqId":"abc"})).unwrap();
+    assert_eq!(receipt.room_id, "sample");
+    assert!(receipt.sent_msg_id.is_none());
+    assert_eq!(
+      parse_dot_item_created_at_ms(&json!({"created_at":"2026-12-16T16:00:00.750-07:00"})),
+      parse_dot_item_created_at_ms(&json!({"created_at":"2026-12-16T23:00:00.750Z"}))
+    );
+    assert_eq!(
+      parse_dot_item_created_at_ms(&json!({"created_at_ms":"2000123"})),
+      2000123
+    );
+    assert!(
+      room::auth_or_error_detail(&json!({"message":"Bad https://example.invalid/path"})).is_none()
+    );
   }
 }
