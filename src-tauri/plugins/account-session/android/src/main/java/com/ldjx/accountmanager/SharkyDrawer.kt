@@ -28,6 +28,73 @@ internal class SharkyDrawer(
     private val account: () -> AndroidAccountSessionSpec?,
     private val page: () -> WebView?,
 ) {
+// BEGIN SHARKY MUSE PROBE
+private val museSidebarProbe =
+    "/* UI only. Evaluated in the current main-frame official page, never during auth. */" +
+    "\n((action) => {" +
+    "\n  if (self !== top || location.protocol !== \"https:\" ||" +
+    "\n      ![\"muse.ai\", \"www.muse.ai\"].includes(location.hostname) ||" +
+    "\n      /(?:^|\\/)(?:log-?in|sign-?in|oauth|auth|verify|challenge)(?:\\/|\$)/i.test(location.pathname) ||" +
+    "\n      document.querySelector('input[type=\"password\"],[aria-modal=\"true\"]')) return \"blocked\";" +
+    "\n  const onScreen = (node) => {" +
+    "\n    if (!node || node.closest('[hidden],[inert],[aria-hidden=\"true\"]')) return false;" +
+    "\n    const rect = node.getBoundingClientRect();" +
+    "\n    if (Math.min(rect.right, innerWidth) - Math.max(rect.left, 0) < 12 ||" +
+    "\n        Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) < 12) return false;" +
+    "\n    for (let n = node; n; n = n.parentElement) {" +
+    "\n      const style = getComputedStyle(n);" +
+    "\n      if (style.display === \"none\" || style.visibility !== \"visible\" ||" +
+    "\n          Number(style.opacity) < 0.1) return false;" +
+    "\n    }" +
+    "\n    return true;" +
+    "\n  };" +
+    "\n  // Never click a generic “conversation” button (e.g. New conversation)," +
+    "\n  // arbitrary icon, or form submit. The native caller only permits one tap." +
+    "\n  const labels = new Set([" +
+    "\n    \"sidebar\", \"open sidebar\", \"show sidebar\", \"toggle sidebar\", \"conversation list\", \"show conversations\"," +
+    "\n    \"chat history\", \"show chat history\", \"侧边栏\", \"打开侧边栏\", \"展开侧边栏\", \"切换侧边栏\", \"对话列表\"," +
+    "\n    \"打开对话列表\", \"展开对话列表\", \"会话列表\", \"打开会话列表\", \"展开会话列表\"," +
+    "\n  ]);" +
+    "\n  const knownControl = new Set([\"open-sidebar-button\", \"sidebar-toggle\"]);" +
+    "\n  const controls = Array.from(document.querySelectorAll(\"button[aria-controls],button[aria-label],button[data-testid]\"))" +
+    "\n    .filter(button => !button.disabled && button.getAttribute(\"aria-disabled\") !== \"true\" &&" +
+    "\n      !(button.type === \"submit\" && button.form) &&" +
+    "\n      (labels.has((button.getAttribute(\"aria-label\") || \"\").trim().toLowerCase()) ||" +
+    "\n       knownControl.has(button.dataset.testid || \"\")));" +
+    "\n  const panels = new Set(document.querySelectorAll(" +
+    "\n    '[data-testid=\"conversation-sidebar\"],[data-testid=\"session-sidebar\"],[data-testid=\"chat-sidebar\"]'" +
+    "\n  ));" +
+    "\n  for (const button of controls) {" +
+    "\n    if (button.getAttribute(\"aria-expanded\") === \"false\") continue;" +
+    "\n    const id = (button.getAttribute(\"aria-controls\") || \"\").trim();" +
+    "\n    const linked = id && !/\\s/.test(id) && document.getElementById(id);" +
+    "\n    if (linked && (linked.matches('nav,aside,[role=\"navigation\"],[role=\"complementary\"]') ||" +
+    "\n        linked.querySelector('nav,[role=\"navigation\"],[data-session-id],[data-thread-id]'))) panels.add(linked);" +
+    "\n  }" +
+    "\n  const visible = [...panels].filter(panel => {" +
+    "\n    if (!onScreen(panel)) return false;" +
+    "\n    const rect = panel.getBoundingClientRect();" +
+    "\n    const width = Math.min(rect.right, innerWidth) - Math.max(rect.left, 0);" +
+    "\n    if (width < Math.max(72, Math.min(rect.width * 0.8, innerWidth * 0.8))) return false;" +
+    "\n    const list = panel.querySelectorAll('a[href],button,[data-session-id],[data-thread-id],[role=\"listitem\"]');" +
+    "\n    return [...list].some(row => onScreen(row));" +
+    "\n  });" +
+    "\n  if (visible.length === 1) return \"visible\";" +
+    "\n  if (visible.length > 1) return \"ambiguous\";" +
+    "\n  if (action !== \"open\") return \"unavailable\";" +
+    "\n  const candidates = controls.filter(button => {" +
+    "\n    if (!onScreen(button)) return false;" +
+    "\n    const rect = button.getBoundingClientRect();" +
+    "\n    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);" +
+    "\n    return hit && button.contains(hit);" +
+    "\n  }).filter(button =>" +
+    "\n    button.getAttribute(\"aria-expanded\") !== \"true\" &&" +
+    "\n    !/close|collapse|hide|关闭|收起/i.test(button.getAttribute(\"aria-label\") || \"\"));" +
+    "\n  if (candidates.length !== 1) return candidates.length ? \"ambiguous\" : \"unavailable\";" +
+    "\n  candidates[0].click();" +
+    "\n  return \"pending\"; // A click is never success. Native polls actual panel geometry." +
+    "\n})(__SHARKY_ACTION__)"
+// END SHARKY MUSE PROBE
     private val context = host.context
     val pixelFont = runCatching { Typeface.createFromAsset(context.assets, "zpix.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
     private val scale = context.resources.displayMetrics.density
@@ -257,21 +324,49 @@ internal class SharkyDrawer(
         }
     }
 
+    // Strict embedded probe (scripts/sharky-muse-sidebar.js): a click is
+    // never success; only a truly visible official panel counts.
+    private fun probe(action: String, done: (String) -> Unit) {
+        val web = page() ?: return done("unavailable")
+        val js = museSidebarProbe.replace("__SHARKY_ACTION__", "\"$action\"")
+        web.evaluateJavascript(js) { result ->
+            if (!disposed && page() === web) {
+                done(result?.trim('"') ?: "unavailable")
+            }
+        }
+    }
+
+    private fun verifyMuse(id: Long, attempts: Int) {
+        if (!probing || request != id) return
+        probe("read") { state ->
+            if (probing && request == id) {
+                if (state == "visible") { probing = false; mode = "" }
+                else drive("visible") { visible ->
+                    if (probing && request == id) {
+                        when {
+                            visible == 1 -> { probing = false; mode = "" }
+                            attempts > 0 -> host.postDelayed({ verifyMuse(id, attempts - 1) }, 150L)
+                            else -> fallback(id)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun finishMuse(id: Long, remaining: Int) {
         if (!probing || request != id) return
         drive("finish") { status ->
             if (probing && request == id) {
                 when {
-                    status == 1 -> host.postDelayed({
-                        if (probing && request == id) drive("visible") { visible ->
-                            if (probing && request == id) {
-                                if (visible == 1) { probing = false; mode = "" }
-                                else fallback(id)
-                            }
-                        }
-                    }, 200L)
+                    status == 1 -> host.postDelayed({ verifyMuse(id, 6) }, 200L)
                     status == 0 && remaining > 0 -> host.postDelayed({ finishMuse(id, remaining - 1) }, 50L)
-                    else -> fallback(id)
+                    else -> probe("open") { state ->
+                        if (probing && request == id) {
+                            if (state == "visible" || state == "pending") verifyMuse(id, 8)
+                            else fallback(id)
+                        }
+                    }
                 }
             }
         }
@@ -301,7 +396,7 @@ internal class SharkyDrawer(
             val id = request
             if (open) {
                 finishMuse(id, 8)
-                host.postDelayed({ fallback(id) }, 950L)
+                host.postDelayed({ fallback(id) }, 2800L)
             } else reset()
             return
         }

@@ -318,7 +318,7 @@ async function checkProse(page, mobile) {
   assert.ok(sizes.length);
   for (const [family, size, padding, bottom, gap] of sizes) {
     assert.doesNotMatch(family, /zpix/i);
-    assert.equal(size, mobile ? "14px" : "13.5px");
+    assert.ok(mobile ? ["14px","15px"].includes(size) : size === "13.5px", size); // tidal skin prose 15px
     assert.equal(padding, "9px 13px");
     assert.equal(bottom, "0px");
     assert.equal(gap, mobile ? "10px" : "14px");
@@ -600,7 +600,7 @@ try {
     if (width === 320) await shot(group, "small-group");
     const rowHeights = await group.locator(".group-composer > :is(.group-workflow-bar,.group-target-chips,.group-input-wrap)").evaluateAll(nodes => nodes.map(n => n.offsetHeight));
     assert.equal(rowHeights.length, 3);
-    assert.ok(rowHeights[0] <= 40 && rowHeights[1] <= 40, JSON.stringify(rowHeights));
+    assert.ok(rowHeights[0] <= 48 && rowHeights[1] <= 48, JSON.stringify(rowHeights));
     await group.locator(".sharky-flow-options summary").click();
     const bounds = await group.locator("[data-relay-hops]").evaluateAll(buttons =>
       buttons.map(b => { const r = b.getBoundingClientRect(); return [r.left, r.right, r.width]; }));

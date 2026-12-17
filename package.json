@@ -1,7 +1,7 @@
 {
   "name": "multi-agent-account-manager",
   "private": true,
-  "version": "0.9.2",
+  "version": "0.9.3",
   "homepage": "https://github.com/Sharky0209/multi-agent-account-manager",
   "type": "module",
   "scripts": {
