@@ -130,7 +130,7 @@
 }
 #app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-workflow-bar { min-height: var(--s-touch); gap: 3px; }
 #app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-target-chips {
-  gap: 4px; min-height: var(--s-touch); padding-block: 0; border-block: 1px solid var(--s-line);
+  gap: 4px; min-height: var(--s-touch); box-sizing: border-box; padding-block: 0; border-block: 1px solid var(--s-line);
 }
 #app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.workflow-mode-btn, .group-target-chip, .sharky-flow-options > summary) {
   min-height: var(--s-touch); box-shadow: none; color: var(--s-muted); font-size: 11px;
@@ -154,3 +154,4 @@
 @media (prefers-reduced-motion: reduce) {
   #app [data-skin="sharky-v92"] :is(button, .wx-mob-chat-row) { transition: none; }
 }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-target-chips .group-target-chip { min-height: calc(var(--s-touch) - 2px); }
