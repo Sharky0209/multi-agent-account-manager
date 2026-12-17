@@ -138,7 +138,7 @@ pub(super) async fn read_room_reply(
     // Groups, the local gateway and direct chats must all stop at the next
     // user message, including when the server ignores the cursor.
     let snap = confirmed_reply(items, meta, after);
-    if !snap.text.is_empty() || snap.in_progress {
+    if !snap.text.is_empty() || !snap.media.is_empty() || snap.in_progress {
       return ProtocolOutcome::Ok(snap);
     }
     if !after && items.is_empty() {
@@ -174,6 +174,7 @@ pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnaps
       id: msg.id,
       text: msg.content,
       created_at_ms: msg.created_at_ms,
+      media: Vec::new(),
     })
     .collect::<Vec<_>>();
   let text = messages
@@ -189,6 +190,7 @@ pub(super) fn asb_reply(value: &Value, meta: &DotFollowupMeta) -> RoomReplySnaps
     messages,
     text,
     in_progress,
+    media: Vec::new(),
   }
 }
 

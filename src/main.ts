@@ -560,6 +560,7 @@ type ModalMode =
       kind: "settings";
       tab: SettingsTab;
       minimizeToTray: boolean;
+      preventSleep: boolean;
       globalShortcut: string;
       autoApprove: boolean;
       isolateSameProxyKeepAlive: boolean;
@@ -604,6 +605,7 @@ type ModalMode =
       kind: "sync";
       tab: "lan" | "webdav" | "file";
       includeProxy: boolean;
+      includeFullConfig: boolean;
       selectedAccountKeys: string[];
       accountPickerExpanded: boolean;
       relayEnabled: boolean;
@@ -615,10 +617,11 @@ type ModalMode =
       lanPullPassDraft: string;
       lanPullBusy?: boolean;
       lanScanBusy?: boolean;
+      cloudMode: "official" | "self_hosted" | "webdav";
       cloudProvider: CloudSyncProvider;
       cloudDraftsByProvider?: Partial<
         Record<
-          CloudSyncProvider,
+          "official" | CloudSyncProvider,
           {
             url: string;
             username: string;
@@ -646,6 +649,7 @@ type ModalMode =
       cloudAutoPullOnResume: boolean;
       webdavAutoIntervalMins: number;
       webdavAutoIncludeProxy: boolean;
+      webdavAutoIncludeFullConfig: boolean;
       selfHostedAuthMode: "login" | "register";
       selfHostedPassDraft: string;
       selfHostedInviteDraft: string;
@@ -1541,6 +1545,8 @@ let cueShowTokenPaste = false;
 let cueDirectSending = false;
 let dotCallbackDraft = "";
 let dotShowManualPaste = false;
+let geminiCookieDraft = "";
+let geminiShowCookiePaste = false;
 type XiaodouQrState = {
   uuid: string;
   token: string;
@@ -1709,6 +1715,7 @@ const PROVIDER_LOGOS: Record<string, ProviderLogoSpec> = {
   cue: { src: "/logos/cue.png", fullBleed: true },
   xiaodou: { src: "/logos/xiaodou.png", fullBleed: true },
   dot: { src: "/logos/dot.png", fullBleed: false },
+  gemini: { src: "/logos/gemini.svg", fullBleed: true },
 };
 
 const UNSUPPORTED_BUILTIN_PROVIDER_IDS = new Set(["grok", "instinct"]);
@@ -2153,6 +2160,7 @@ let nativeLanguageUpdate = Promise.resolve();
 
 function syncNativeLanguage(): Promise<void> {
   const language = getLanguage();
+  document.title = t("Sharky");
   nativeLanguageUpdate = nativeLanguageUpdate
     .then(() => invoke<void>("set_app_language", { language }))
     .catch(() => {});
@@ -2443,7 +2451,10 @@ const DESKTOP_SPLIT_SOCIAL_KEY = "maam_desktop_split_social_v1";
 const DESKTOP_SPLIT_VIEW_MODE_KEY = "maam_desktop_split_view_mode_v1";
 const DESKTOP_SPLIT_WIDTH_KEY = "maam_desktop_split_width_v1";
 const DESKTOP_SPLIT_SOCIAL_LIST_KEY = "maam_desktop_split_social_list_v1";
+const DESKTOP_SOCIAL_SWITCH_MODE_KEY = "maam_desktop_social_switch_mode_v1";
+const DESKTOP_SOCIAL_ENABLED_KEY = "maam_desktop_social_enabled_v1";
 const SYNC_INCLUDE_PROXY_KEY = "maam_sync_include_proxy";
+const SYNC_INCLUDE_FULL_CONFIG_KEY = "maam_sync_include_full_config_v1";
 const DESKTOP_RAIL_DEFAULT_W = 60;
 const DESKTOP_RAIL_MIN_W = 52;
 const DESKTOP_RAIL_MAX_W = 124;
@@ -2976,6 +2987,73 @@ let desktopSplitSocialListVisible = (() => {
   return typeof window !== "undefined" ? window.innerWidth >= 1120 : true;
 })();
 let desktopSplitSocialSearchQuery = "";
+type DesktopSocialSwitchMode = "split" | "rail";
+let desktopSocialEnabled = (() => {
+  try {
+    return localStorage.getItem(DESKTOP_SOCIAL_ENABLED_KEY) === "1";
+  } catch {
+    return false;
+  }
+})();
+let desktopSocialSwitchMode: DesktopSocialSwitchMode = (() => {
+  try {
+    return localStorage.getItem(DESKTOP_SOCIAL_SWITCH_MODE_KEY) === "rail" ? "rail" : "split";
+  } catch {
+    return "split";
+  }
+})();
+function setDesktopSocialEnabled(enabled: boolean): void {
+  if (desktopSocialEnabled === enabled) return;
+  desktopSocialEnabled = enabled;
+  try {
+    localStorage.setItem(DESKTOP_SOCIAL_ENABLED_KEY, enabled ? "1" : "0");
+  } catch {}
+  const rawSplitTab = findRawSplitExtensionTab();
+  if (!enabled) {
+    if (rawSplitTab && desktopTab === rawSplitTab.id) {
+      changeDesktopTab("chats");
+    }
+  } else if (desktopSocialSwitchMode === "split" && snapshot && isDesktopSplitSocialActive()) {
+    rawSplitTab?.onSplitActivate?.(buildDesktopExtensionContext(snapshot));
+  }
+  desktopRailAiPage = 0;
+  lastSyncedDesktopLayoutKey = "";
+  syncDesktopOverlayActive();
+  rerenderPreservingScroll();
+  syncDesktopLeftPaneWidthToBackend(true);
+}
+function setDesktopSocialSwitchMode(next: DesktopSocialSwitchMode): void {
+  if (desktopSocialSwitchMode === next) return;
+  desktopSocialSwitchMode = next;
+  try {
+    localStorage.setItem(DESKTOP_SOCIAL_SWITCH_MODE_KEY, next);
+  } catch {}
+  const splitTab = findSplitExtensionTab();
+  if (next === "rail") {
+    if (splitTab && desktopTab === "chats" && desktopSplitViewMode === "right") {
+      changeDesktopTab(splitTab.id);
+      if (snapshot) {
+        splitTab.onSelect?.(buildDesktopExtensionContext(snapshot));
+      }
+    }
+  } else {
+    if (splitTab && desktopTab === splitTab.id) {
+      changeDesktopTab("chats");
+      if (desktopSplitViewMode === "left") {
+        desktopSplitViewMode = "both";
+        saveDesktopSplitSocialState();
+      }
+    }
+    if (snapshot && splitTab && isDesktopSplitSocialActive()) {
+      splitTab.onSplitActivate?.(buildDesktopExtensionContext(snapshot));
+    }
+  }
+  desktopRailAiPage = 0;
+  lastSyncedDesktopLayoutKey = "";
+  syncDesktopOverlayActive();
+  rerenderPreservingScroll();
+  syncDesktopLeftPaneWidthToBackend(true);
+}
 function saveDesktopSplitSocialState(): void {
   try {
     localStorage.setItem(DESKTOP_SPLIT_VIEW_MODE_KEY, desktopSplitViewMode);
@@ -2992,12 +3070,22 @@ function changeDesktopTab(next: DesktopTab): void {
   }
 }
 
-function findSplitExtensionTab() {
+function findRawSplitExtensionTab() {
   return getDesktopExtensionTabs().find((tab) => typeof tab.renderSplitStage === "function");
+}
+
+function findSplitExtensionTab() {
+  return desktopSocialEnabled ? findRawSplitExtensionTab() : undefined;
+}
+
+function findRailExtensionTab() {
+  if (!desktopSocialEnabled) return undefined;
+  return getDesktopExtensionTabs().find((tab) => typeof tab.renderRailItems === "function");
 }
 
 function isDesktopSplitWorkspaceActive(): boolean {
   if (!snapshot || isMobilePlatform(snapshot.platform)) return false;
+  if (desktopSocialSwitchMode === "rail") return false;
   const splitTab = findSplitExtensionTab();
   if (!splitTab || desktopTab === splitTab.id || findDesktopExtensionTab(desktopTab)?.fullWidthStage) {
     return false;
@@ -3150,8 +3238,10 @@ function computeDockNavAvailableHeight(selector = ".wx-left-rail.lg-dock-rail"):
   const rail = document.querySelector<HTMLElement>(selector);
   if (rail && rail.clientHeight > 120) {
     const footer = rail.querySelector<HTMLElement>(".wx-rail-footer");
-    const domain = rail.querySelector<HTMLElement>(".lg-dock-domain-switch");
-    const used = (footer?.offsetHeight ?? (isRight ? 186 : 236)) + (domain ? domain.offsetHeight + 8 : 0) + 28;
+    const domain = rail.querySelector<HTMLElement>(
+      ".lg-dock-domain-stack, .lg-dock-domain-switch, .wx-rail-dock-toggle"
+    );
+    const used = (footer?.offsetHeight ?? (isRight ? 194 : 236)) + (domain ? domain.offsetHeight + 8 : 0) + 40;
     const avail = Math.max(96, rail.clientHeight - used);
     if (isRight) lastSplitRightNavAvailHeight = avail;
     else lastDockNavAvailHeight = avail;
@@ -3159,7 +3249,7 @@ function computeDockNavAvailableHeight(selector = ".wx-left-rail.lg-dock-rail"):
   }
   if (isRight && lastSplitRightNavAvailHeight > 96) return lastSplitRightNavAvailHeight;
   if (!isRight && lastDockNavAvailHeight > 96) return lastDockNavAvailHeight;
-  return Math.max(120, window.innerHeight - 300);
+  return Math.max(96, window.innerHeight - (isRight ? 360 : 340));
 }
 
 let lastSyncedDesktopOverlayActive = false;
@@ -3173,9 +3263,7 @@ function unreadKeyForExtensionTarget(target: ExtensionUnreadTarget): string {
 function patchDesktopUnreadBadgesInDom(state: ManagerSnapshot | null): void {
   if (!state || isMobilePlatform(state.platform)) return;
   const splitActive = isDesktopSplitWorkspaceActive();
-  const railExtTab = getDesktopExtensionTabs().find(
-    (tab) => typeof tab.renderRailItems === "function"
-  );
+  const railExtTab = findRailExtensionTab();
   if (!splitActive && railExtTab && desktopTab === railExtTab.id) return;
   const unreadTotal = totalUnreadCount();
   const aiPills = buildChatPlatformFilterPills(state);
@@ -3308,7 +3396,7 @@ function canShowDesktopDrawer(): boolean {
         })()
       : 76
     : 0;
-  return desktopDrawerOpen && window.innerWidth - getDesktopLeftPaneWidth() - splitExtra >= 620;
+  return desktopDrawerOpen && window.innerWidth - getDesktopLeftPaneWidth() - splitExtra >= 605;
 }
 
 async function setDesktopDrawerOpen(open: boolean): Promise<void> {
@@ -3945,7 +4033,9 @@ function renderGroupAvatarGrid(
                 ? "xiaodou"
                 : pid === "dot"
                   ? "dot"
-                  : pid === "api" || pid === "cli"
+                  : pid === "gemini"
+                    ? "cue"
+                    : pid === "api" || pid === "cli"
                   ? "ext"
                   : "default";
       return `<span class="wx-gg-cell ${tone}">${escapeHtml(ch.toUpperCase())}</span>`;
@@ -3969,6 +4059,16 @@ function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_ho
 function loadSavedIncludeProxy(fallback: boolean): boolean {
   try {
     const raw = localStorage.getItem(SYNC_INCLUDE_PROXY_KEY);
+    if (raw === "1") return true;
+    if (raw === "0") return false;
+  } catch {
+  }
+  return fallback;
+}
+
+function loadSavedIncludeFullConfig(fallback: boolean): boolean {
+  try {
+    const raw = localStorage.getItem(SYNC_INCLUDE_FULL_CONFIG_KEY);
     if (raw === "1") return true;
     if (raw === "0") return false;
   } catch {
@@ -4039,9 +4139,7 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
 
   const extCtx = buildDesktopExtensionContext(state);
   const splitActive = isDesktopSplitWorkspaceActive();
-  const railExtTab = getDesktopExtensionTabs().find(
-    (tab) => typeof tab.renderRailItems === "function"
-  );
+  const railExtTab = findRailExtensionTab();
   const showingExtRail = Boolean(!splitActive && railExtTab && desktopTab === railExtTab.id);
 
   const navAriaLabel = showingExtRail
@@ -4101,12 +4199,20 @@ function renderDesktopLeftRail(state: ManagerSnapshot): string {
   const extDomainIconSvg =
     railExtTab?.railIconSvg ||
     `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.6 9h16.8M3.6 15h16.8"/><path d="M12 3a13.5 13.5 0 0 1 0 18M12 3a13.5 13.5 0 0 0 0 18"/></svg>`;
+  const splitDockIconSvg = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="12" y1="4" x2="12" y2="20"/><polyline points="15 10 17 12 15 14"/><polyline points="9 10 7 12 9 14"/></svg>`;
+  const splitDockBtnHtml =
+    window.innerWidth >= 880
+      ? `<button class="wx-rail-dock-toggle" data-toggle-social-rail-dock="split" title="${tHtml("拆分到两侧（左 AI / 右社交）")}" aria-label="${tHtml("拆分到两侧")}" type="button">${splitDockIconSvg}</button>`
+      : "";
   const domainSwitchHtml =
     railExtTab && !splitActive
       ? `
-      <div class="lg-dock-domain-switch" role="tablist" aria-label="${tHtml("工作区切换")}">
-        <button class="lg-dock-domain-btn ${!showingExtRail ? "active" : ""}" data-dock-domain="ai" title="${tHtml("AI 助手")}" aria-label="${tHtml("AI 助手")}" type="button">${aiDomainIconSvg}</button>
-        <button class="lg-dock-domain-btn ${showingExtRail ? "active" : ""}" data-dock-domain="${escapeHtml(railExtTab.id)}" title="${escapeHtml(railExtTab.label(extCtx))}" aria-label="${escapeHtml(railExtTab.label(extCtx))}" type="button">${extDomainIconSvg}</button>
+      <div class="lg-dock-domain-stack">
+        <div class="lg-dock-domain-switch" role="tablist" aria-label="${tHtml("工作区切换")}">
+          <button class="lg-dock-domain-btn ${!showingExtRail ? "active" : ""}" data-dock-domain="ai" title="${tHtml("AI 助手")}" aria-label="${tHtml("AI 助手")}" type="button">${aiDomainIconSvg}</button>
+          <button class="lg-dock-domain-btn ${showingExtRail ? "active" : ""}" data-dock-domain="${escapeHtml(railExtTab.id)}" title="${escapeHtml(railExtTab.label(extCtx))}" aria-label="${escapeHtml(railExtTab.label(extCtx))}" type="button">${extDomainIconSvg}</button>
+        </div>
+        ${splitDockBtnHtml}
       </div>
     `
       : "";
@@ -4213,9 +4319,11 @@ function renderDesktopSplitRightRail(
   const navAriaLabel =
     socialExtTab.railAriaLabel?.(splitExtCtx) || socialExtTab.label(splitExtCtx);
   const expandIcon = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" y1="3" x2="14" y2="10"/><line x1="3" y1="21" x2="10" y2="14"/></svg>`;
+  const mergeLeftIcon = `<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="9" y1="4" x2="9" y2="20"/><polyline points="16 9 13 12 16 15"/></svg>`;
   const rightVisible = isDesktopSplitRightVisible();
   return `
     <aside class="wx-rail wx-split-right-rail lg-dock-rail" data-wx-drag="1">
+      <button class="wx-rail-dock-toggle" data-toggle-social-rail-dock="rail" title="${tHtml("收归到左侧栏（合并双侧栏）")}" aria-label="${tHtml("收归到左侧栏")}" type="button">${mergeLeftIcon}</button>
       <nav class="wx-rail-nav" aria-label="${escapeHtml(navAriaLabel)}">
         ${visibleEntries.map((e) => e.html).join("")}
       </nav>
@@ -4274,10 +4382,11 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
   const winControls = renderWindowsCaptionControls(state.platform);
 
   const extCtx = buildDesktopExtensionContext(state);
-  const extTabs = getDesktopExtensionTabs();
+  const rawSplitTab = findRawSplitExtensionTab();
+  const extTabs = getDesktopExtensionTabs().filter((tab) => tab.id !== rawSplitTab?.id);
   const splitExtTab = findSplitExtensionTab();
   const activeExtTab = findDesktopExtensionTab(desktopTab);
-  const splitModeControlHtml = !splitExtTab || activeExtTab?.fullWidthStage
+  const splitModeControlHtml = !splitExtTab || activeExtTab?.fullWidthStage || desktopSocialSwitchMode === "rail"
     ? ""
     : desktopTab === splitExtTab.id
       ? `<button class="lg-topbar-chip" data-split-view-mode="both" title="${tHtml("回到左右分屏")}" type="button">${tHtml("分屏")}</button>`
@@ -4285,13 +4394,13 @@ function renderDesktopTopCapsuleBar(state: ManagerSnapshot): string {
         <div class="glass-seg-pill wx-split-mode-seg" role="group" aria-label="${tHtml("分屏布局")}">
           <button class="glass-seg-btn ${desktopSplitViewMode === "left" ? "active" : ""}" data-split-view-mode="left" title="${tHtml("仅看左侧 AI（收起右侧）")}" type="button">${tHtml("助手")}</button>
           <button class="glass-seg-btn ${desktopSplitViewMode === "both" ? "active" : ""}" data-split-view-mode="both" title="${tHtml("左右分屏并行")}" type="button">${tHtml("分屏")}</button>
-          <button class="glass-seg-btn ${desktopSplitViewMode === "right" ? "active" : ""}" data-split-view-mode="right" title="${tHtml("仅看右侧内容（收起左侧）")}" type="button">${escapeHtml(splitExtTab.railLabel?.(extCtx) ?? splitExtTab.label(extCtx))}</button>
+          <button class="glass-seg-btn ${desktopSplitViewMode === "right" ? "active" : ""}" data-split-view-mode="right" title="${tHtml("仅看右侧内容（收起左侧）")}" type="button">${escapeHtml(t(splitExtTab.railLabel?.(extCtx) ?? splitExtTab.label(extCtx)))}</button>
         </div>
       `;
   const extTabsHtml = extTabs
     .map(
       (tab) =>
-        `<button class="lg-topbar-chip ${desktopTab === tab.id ? "active" : ""}" data-desktop-tab="${escapeHtml(tab.id)}" type="button">${escapeHtml(tab.label(extCtx))}</button>`
+        `<button class="lg-topbar-chip ${desktopTab === tab.id ? "active" : ""}" data-desktop-tab="${escapeHtml(tab.id)}" type="button">${escapeHtml(t(tab.label(extCtx)))}</button>`
     )
     .join("");
 
@@ -4482,7 +4591,7 @@ function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" 
   const pills = variant === "mobile" ? rawPills.filter((p) => !isUnsupportedProviderId(p.id, state)) : rawPills;
   const activeId = resolveEffectiveChatFilter(pills);
   return `
-    <div class="wx-chat-filter-bar ${variant === "mobile" ? "is-mobile" : ""}" role="tablist">
+    <div class="wx-chat-filter-bar ${variant === "mobile" ? "is-mobile" : ""}" ${variant === "mobile" ? `data-lg-lens-axis="x"` : ""} role="tablist">
       ${pills
         .map((p) => {
           const unsupported = isUnsupportedProviderId(p.id, state);
@@ -5217,7 +5326,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
   }
   const placeholder =
     extTab && extCtx
-      ? extTab.searchPlaceholder(extCtx)
+      ? t(extTab.searchPlaceholder(extCtx))
       : desktopTab === "chats"
         ? t("搜索会话、AI 或群聊...")
         : desktopTab === "contacts"
@@ -5228,7 +5337,7 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
 
   let plusTitle = t("快速新建");
   if (extTab && extCtx) {
-    plusTitle = extTab.plusTitle(extCtx);
+    plusTitle = t(extTab.plusTitle(extCtx));
   } else if (desktopTab === "notes") {
     plusTitle = t("新建笔记");
   } else if (desktopTab === "pools") {
@@ -5429,7 +5538,7 @@ function renderDesktopDetailDrawer(
                     <span class="wx-drawer-grid-avatar">
                       ${(() => {
                         const av = resolveAccountAvatarUrl(accRec);
-                        return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" />` : `<span>${escapeHtml(ch.toUpperCase())}</span>`;
+                        return av ? `<img src="${escapeHtml(av)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(ch.toUpperCase())}" />` : `<span>${escapeHtml(ch.toUpperCase())}</span>`;
                       })()}
                       ${mPresence ? renderPresencePip(mPresence) : ""}
                     </span>
@@ -5530,7 +5639,7 @@ function renderDesktopDetailDrawer(
             <span class="wx-drawer-name" title="${escapeHtml(localizeAccountAlias(acc.alias))}">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
             <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
           </div>
-          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
+          <div class="wx-drawer-kv"><span>${tHtml("运行模式")}</span><strong>${acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini" ? t("⚡ 纯原生协议") : lightweight ? t("⚡ 轻量原生协议") : t("网页隔离模式")}</strong></div>
           <div class="wx-drawer-kv"><span>${tHtml("账号状态")}</span><strong class="${presence.state === "offline" || presence.state === "limited" ? "text-warn" : ""}" title="${escapeHtml(`${presence.label}${presence.resetText ? ` (${presence.resetText})` : ""}`)}">${escapeHtml(presence.label)}${presence.resetText ? ` (${escapeHtml(presence.resetText)})` : ""}</strong></div>
           ${cookieExp ? `<div class="wx-drawer-kv"><span>Cookie</span><strong class="${cookieExp.tone === "critical" || cookieExp.tone === "expired" ? "text-warn" : ""}" title="${escapeHtml(cookieExp.tooltip)}">${escapeHtml(cookieExp.shortText)}</strong></div>` : ""}
         </div>
@@ -5585,6 +5694,13 @@ function renderDesktopDetailDrawer(
               ? `<button id="dot-browser-login-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新授权登录")}</button>
                  <button id="dot-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("粘贴回调 / Token")}</button>
                  <button id="dot-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
+              : ""
+          }
+          ${
+            acc.providerId === "gemini"
+              ? `<button id="gemini-open-browser-btn" class="wx-drawer-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("在外部浏览器打开")}</button>
+                 <button id="gemini-toggle-paste-btn" class="wx-drawer-btn" type="button">${tHtml("导入 / 更新 Cookie")}</button>
+                 <button id="gemini-logout-btn" class="wx-drawer-btn danger" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出当前账号")}</button>`
               : ""
           }
           <button class="wx-drawer-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button>
@@ -5895,6 +6011,7 @@ const BRAIN_PROTOCOL_PROVIDERS: ReadonlySet<ProviderId> = new Set([
   "cue",
   "xiaodou",
   "dot",
+  "gemini",
 ]);
 
 function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnapshot): string {
@@ -5903,6 +6020,7 @@ function getBrainProviderShortLabel(providerId: ProviderId, state?: ManagerSnaps
   if (providerId === "cue") return "Cue";
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
+  if (providerId === "gemini") return "Gemini";
   const prov = state?.providers.find((p) => p.id === providerId);
   return prov ? localizeProviderShortName(prov) : providerId;
 }
@@ -6296,7 +6414,7 @@ function resolveAccountAvatarUrl(
 function renderListAvatar(acc: AccountRecord): string {
   const avatar = resolveAccountAvatarUrl(acc);
   return avatar
-    ? `<img src="${escapeHtml(avatar)}" alt="" class="wx-avatar-img" draggable="false" />`
+    ? `<img src="${escapeHtml(avatar)}" alt="" class="wx-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" draggable="false" />`
     : `<span>${escapeHtml(computeAvatarText(acc))}</span>`;
 }
 
@@ -6313,11 +6431,11 @@ function renderMemberAvatarNode(
     return `<div class="avatar ${extCls} ${escapeHtml(extraClass)}">${badge}</div>`;
   }
   const avUrl = resolveAccountAvatarUrl(acc);
-  if (avUrl) {
-    return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`;
-  }
   const cls = acc ? acc.providerId : "custom";
   const initial = Array.from((acc?.alias || fallbackName).trim())[0]?.toUpperCase() || "#";
+  if (avUrl) {
+    return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="avatar-photo" alt="" draggable="false" data-avatar-fallback="${escapeHtml(initial)}" /></div>`;
+  }
   return `<div class="avatar ${cls} ${escapeHtml(extraClass)}">${escapeHtml(initial)}</div>`;
 }
 
@@ -7565,7 +7683,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                               ? t("小豆")
                               : acc.providerId === "dot"
                                 ? "Dot"
-                                : acc.providerId;
+                                : acc.providerId === "gemini"
+                                  ? "Gemini"
+                                  : acc.providerId;
                     const isCustom = isCustomProviderId(acc.providerId);
                     const authLabel = isCustom
                       ? t("免校验")
@@ -7688,11 +7808,25 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             </div>
           </details>
         `;
-              const officialAcct =
-                shouldShowOfficialSyncPanel(state) && state.cloudAccount?.loggedIn
-                  ? state.cloudAccount
-                  : null;
-              if (officialAcct) {
+              const hasOfficial = Boolean(
+                state.cloudAccount?.loggedIn && state.cloudAccount.isOfficial
+              );
+              const officialAcct = hasOfficial ? state.cloudAccount : null;
+              const providerTabsHtml = hasOfficial
+                ? `
+            <div class="cloud-provider-tabs">
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "official" ? "active" : ""}" data-cloud-mode="official" type="button" ${busyAny ? "disabled" : ""}>${tHtml("官方云同步")}</button>
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "webdav" ? "active" : ""}" data-cloud-mode="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "self_hosted" ? "active" : ""}" data-cloud-mode="self_hosted" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自建同步服务")}</button>
+            </div>
+        `
+                : `
+            <div class="cloud-provider-tabs">
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "self_hosted" ? "active" : ""}" data-cloud-mode="self_hosted" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自建同步服务")}</button>
+              <button class="cloud-provider-tab ${syncModal.cloudMode === "webdav" ? "active" : ""}" data-cloud-mode="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
+            </div>
+        `;
+              if (syncModal.cloudMode === "official" && officialAcct) {
                 const shStatus = state.selfHostedSyncStatus;
                 const linkedToOfficial =
                   state.settings.webdav?.provider === "self_hosted" &&
@@ -7719,6 +7853,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   ((state.settings.webdav?.syncPassphrase ?? "").trim().length >= 4);
                 return `
           <div class="sync-section">
+            ${providerTabsHtml}
             <div class="self-hosted-status-card">
               <div class="self-hosted-status-head">
                 <div>
@@ -7743,6 +7878,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 <div class="sync-ops-row">
                   <button id="sync-sh-pull-events-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.selfHostedPullEventsBusy ? t("同步中...") : t("立即同步")}</button>
                   <button id="sync-webdav-push-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? t("上传中...") : t("上传快照")}</button>
+                  <button id="sync-webdav-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPullBusy ? t("拉取中...") : t("拉取全量快照")}</button>
                 </div>
               `
                   : ""
@@ -7756,6 +7892,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <input id="sync-sh-realtime" type="checkbox" ${modal.selfHostedRealtimeEnabled ? "checked" : ""} ${busyAny ? "disabled" : ""} />
               <span>${tHtml("开启官方实时同步（消息 / 笔记 / 账号 / 加密附件）")}</span>
             </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-full" type="checkbox" ${modal.webdavAutoIncludeFullConfig ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("后台自动备份包含全量配置（Cookie + 内置大脑 + MCP + 网关 / IM + 代理池）")}</span>
+            </label>
             <div class="sync-inline-row">
               <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("设置端到端加密口令（至少 4 位，本机加密不传服务端）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
               <button id="sync-webdav-auto-save-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavAutoSaving ? t("保存中...") : syncActive ? t("保存设置") : t("开启官方同步")}</button>
@@ -7764,13 +7904,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ${linkedToOfficial ? qrDetailsHtml(tHtml("跨设备一键绑定（二维码 / 配置串）"), false) : ""}
         `;
               }
-              const providerTabsHtml = `
-            <div class="cloud-provider-tabs">
-              <button class="cloud-provider-tab ${modal.cloudProvider === "self_hosted" ? "active" : ""}" data-cloud-provider="self_hosted" type="button" ${busyAny ? "disabled" : ""}>${tHtml("自建同步服务")}</button>
-              <button class="cloud-provider-tab ${modal.cloudProvider === "webdav" ? "active" : ""}" data-cloud-provider="webdav" type="button" ${busyAny ? "disabled" : ""}>WebDAV</button>
-            </div>
-        `;
-              if (modal.cloudProvider === "self_hosted") {
+              if (syncModal.cloudMode === "self_hosted") {
                 const shLoggedIn =
                   state.settings.webdav?.provider === "self_hosted" &&
                   Boolean(state.settings.webdav?.authToken);
@@ -7835,6 +7969,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="sync-ops-row">
                 <button id="sync-sh-pull-events-btn" class="btn primary" type="button" ${busyAny ? "disabled" : ""}>${modal.selfHostedPullEventsBusy ? t("同步中...") : t("立即同步")}</button>
                 <button id="sync-webdav-push-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPushBusy ? t("上传中...") : t("上传快照")}</button>
+                <button id="sync-webdav-pull-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.webdavPullBusy ? t("拉取中...") : t("拉取全量快照")}</button>
                 <button id="sync-sh-devices-btn" class="btn" type="button" ${busyAny ? "disabled" : ""}>${modal.selfHostedDevicesBusy ? t("加载中...") : t("已登录设备")}</button>
                 <button id="sync-sh-logout-btn" class="btn danger" type="button" ${busyAny ? "disabled" : ""}>${modal.selfHostedLogoutBusy ? t("退出中...") : t("退出账号")}</button>
               </div>
@@ -7847,6 +7982,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <label class="sync-relay-toggle">
               <input id="sync-sh-realtime" type="checkbox" ${modal.selfHostedRealtimeEnabled ? "checked" : ""} ${busyAny ? "disabled" : ""} />
               <span>${tHtml("开启 WebSocket 毫秒级实时推拉（消息 / 笔记 / 账号 / 附件）")}</span>
+            </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-full" type="checkbox" ${modal.webdavAutoIncludeFullConfig ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("后台自动备份包含全量配置（Cookie + 内置大脑 + MCP + 网关 / IM + 代理池）")}</span>
             </label>
             <div class="sync-inline-row">
               <input id="sync-webdav-sync-pass" class="modal-input" type="password" maxlength="128" placeholder="${tHtml("端到端加密口令（至少 4 位，本机加密不传服务端）")}" value="${escapeHtml(modal.webdavSyncPassDraft)}" autocomplete="off" ${busyAny ? "disabled" : ""} />
@@ -7931,6 +8070,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <input id="sync-webdav-auto-proxy" type="checkbox" ${modal.webdavAutoIncludeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
               <span>${tHtml("自动同步中包含代理与代理池配置")}</span>
             </label>
+            <label class="sync-relay-toggle">
+              <input id="sync-webdav-auto-full" type="checkbox" ${modal.webdavAutoIncludeFullConfig ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+              <span>${tHtml("自动同步中包含全量配置（内置大脑 / MCP / 网关 / IM / 应用设置）")}</span>
+            </label>
             <div class="sync-inline-row">
               <label class="modal-desc" for="sync-webdav-auto-interval">${tHtml("定时同步间隔（分钟）")}</label>
               <select id="sync-webdav-auto-interval" class="modal-input webdav-interval-select" ${busyAny ? "disabled" : ""}>
@@ -7997,14 +8140,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <button id="sync-tab-file" class="sync-tab-btn ${modal.tab === "file" ? "active" : ""}" type="button" ${busyAny ? "disabled" : ""}>${tHtml("加密备份文件")}</button>
           </div>
           <label class="sync-relay-toggle">
-            <input id="sync-include-proxy-toggle" type="checkbox" ${modal.includeProxy ? "checked" : ""} ${busyAny ? "disabled" : ""} />
-            <span>${tHtml("同步 / 导出时包含账号代理与代理池配置（默认关闭，跨设备建议关闭）")}</span>
+            <input id="sync-full-config-toggle" type="checkbox" ${modal.includeFullConfig ? "checked" : ""} ${busyAny ? "disabled" : ""} />
+            <span>${tHtml("一键全量备份 / 恢复（总开关：Cookie 登录态 + 内置大脑 + MCP + 网关 / IM + 代理池 + 应用设置）")}</span>
+          </label>
+          <label class="sync-relay-toggle">
+            <input id="sync-include-proxy-toggle" type="checkbox" ${(modal.includeProxy || modal.includeFullConfig) ? "checked" : ""} ${(busyAny || modal.includeFullConfig) ? "disabled" : ""} />
+            <span>${modal.includeFullConfig ? tHtml("已由全量总开关自动包含账号代理与代理池配置") : tHtml("同步 / 导出时包含账号代理与代理池配置（默认关闭，跨设备建议关闭）")}</span>
           </label>
           ${syncAccountPickerHtml}
           ${tabBody}
           ${
             summary
-              ? `<div class="sync-summary-box">${tHtml("同步成功：新增 {0} 个账号，更新 {1} 个账号，写入 {2} 个登录态{3}{4}{5}", summary.addedAccounts, summary.updatedAccounts, summary.importedCookieAccounts, summary.mergedGroups > 0 ? t("，合并 {0} 个群聊", summary.mergedGroups) : "", (summary.mergedProxyPools ?? 0) > 0 ? t("，合并 {0} 个代理池", summary.mergedProxyPools ?? 0) : "", summary.skippedCookieAccounts > 0 ? t("（{0} 个 Cookie 写入跳过）", summary.skippedCookieAccounts) : "")}</div>`
+              ? `<div class="sync-summary-box">${tHtml("同步成功：新增 {0} 个账号，更新 {1} 个账号，写入 {2} 个登录态{3}{4}{5}{6}", summary.addedAccounts, summary.updatedAccounts, summary.importedCookieAccounts, summary.mergedGroups > 0 ? t("，合并 {0} 个群聊", summary.mergedGroups) : "", (summary.mergedProxyPools ?? 0) > 0 ? t("，合并 {0} 个代理池", summary.mergedProxyPools ?? 0) : "", summary.restoredAppConfig ? t("，已恢复全量配置{0}", (summary.mergedMcpServers ?? 0) > 0 ? t("（含 {0} 个 MCP）", summary.mergedMcpServers ?? 0) : "") : "", summary.skippedCookieAccounts > 0 ? t("（{0} 个 Cookie 写入跳过）", summary.skippedCookieAccounts) : "")}</div>`
               : ""
           }
           ${modal.copyHint ? `<div class="modal-hint">${escapeHtml(tBackend(modal.copyHint))}</div>` : ""}
@@ -8127,13 +8274,14 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         ${(() => {
           if (modal.translationEngine !== "muse_side_chat") return "";
           const selectedUuids = modal.translationMuseUuids;
-          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot"]);
+          const protoProviders = new Set(["muse", "hark", "cue", "xiaodou", "dot", "gemini"]);
           const providerTagMap: Record<string, string> = {
             muse: "Muse",
             hark: "Hark",
             cue: "Cue",
             xiaodou: t("小豆"),
             dot: "Dot",
+            gemini: "Gemini",
           };
           const items: Array<{ id: string; tag: string; label: string }> = [];
           for (const a of state.accounts) {
@@ -8183,6 +8331,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <label class="setting-row" for="modal-tray-checkbox">
         <span class="setting-label">${tHtml("关闭主窗口时最小化到系统托盘")}</span>
         <input id="modal-tray-checkbox" class="setting-checkbox" type="checkbox" ${modal.minimizeToTray ? "checked" : ""} ${saving ? "disabled" : ""} />
+      </label>
+      <label class="setting-row" for="modal-prevent-sleep-checkbox">
+        <span class="setting-label">${tHtml("防止电脑休眠（运行期间保持系统唤醒）")}</span>
+        <input id="modal-prevent-sleep-checkbox" class="setting-checkbox" type="checkbox" ${modal.preventSleep ? "checked" : ""} ${saving ? "disabled" : ""} />
       </label>
       <div class="setting-field">
         <div class="setting-field-head">
@@ -8525,6 +8677,29 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           </div>
         </div>
       </div>
+      ${!isMobile && findRawSplitExtensionTab() ? `
+      <div class="appearance-section">
+        <label class="setting-row" style="padding:0;" for="appearance-social-enabled">
+          <div>
+            <div class="appearance-title">${tHtml("启用社交账号功能")}</div>
+            <div class="appearance-sub">${tHtml("开启后展示社交侧栏、指纹容器与协议接入入口；关闭可保持界面简洁")}</div>
+          </div>
+          <input id="appearance-social-enabled" class="setting-checkbox" type="checkbox" ${desktopSocialEnabled ? "checked" : ""} />
+        </label>
+        ${desktopSocialEnabled ? `
+        <div class="appearance-row-head" style="padding-top:10px;border-top:1px solid var(--wx-border);margin-top:8px;">
+          <div>
+            <div class="appearance-title">${tHtml("侧栏停靠位置")}</div>
+            <div class="appearance-sub">${tHtml("两侧分栏在宽屏默认并排显示；收归左侧栏将在左侧导航栏顶部切换，也可在侧栏顶部一键互切")}</div>
+          </div>
+          <div class="appearance-seg" role="group">
+            <button class="appearance-seg-btn ${desktopSocialSwitchMode === "split" ? "active" : ""}" data-appearance-social-switch="split" type="button">${tHtml("两侧分栏")}</button>
+            <button class="appearance-seg-btn ${desktopSocialSwitchMode === "rail" ? "active" : ""}" data-appearance-social-switch="rail" type="button">${tHtml("收归左侧栏")}</button>
+          </div>
+        </div>
+        ` : ""}
+      </div>
+      ` : ""}
       <div class="appearance-section">
         <label class="setting-row" style="padding:0;" for="appearance-reduce-motion">
           <div>
@@ -12199,7 +12374,7 @@ function renderDesktopControlFloatingBar(): string {
 
 function usesNativeDirectStage(acc: AccountRecord | undefined): boolean {
   if (!acc) return false;
-  if (acc.providerId === "cue" || acc.providerId === "dot") return true;
+  if (acc.providerId === "cue" || acc.providerId === "dot" || acc.providerId === "gemini") return true;
   if (acc.providerId === "xiaodou") {
     return Boolean(acc.lightweightChat) || isMobilePlatform(snapshot?.platform);
   }
@@ -12921,7 +13096,8 @@ function renderNativeDirectStageCard(
   const isCue = acc.providerId === "cue";
   const isXiaodou = acc.providerId === "xiaodou";
   const isDot = acc.providerId === "dot";
-  const isPureNative = isCue || isXiaodou || isDot;
+  const isGemini = acc.providerId === "gemini";
+  const isPureNative = isCue || isXiaodou || isDot || isGemini;
   const canSwitchWebView = !isPureNative || (isXiaodou && !isMobilePlatform(state.platform));
   const supportsNativeSheet =
     state.platform === "macos" ||
@@ -12972,6 +13148,22 @@ function renderNativeDirectStageCard(
           <textarea id="dot-callback-input" class="modal-textarea compact-cookie-textarea" rows="2" placeholder="${tHtml("粘贴 http://localhost:1455/auth/callback?code=... 或 Access Token")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(dotCallbackDraft)}</textarea>
           <div class="cue-token-actions">
             <button id="dot-complete-callback-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并写入")}</button>
+          </div>
+        </div>
+      `
+      : "";
+
+  const geminiPasteSection =
+    isGemini && geminiShowCookiePaste
+      ? `
+        <div class="cue-token-box">
+          <div class="cue-token-head">
+            <span>${tHtml("导入 / 更新 Gemini Cookie")}</span>
+            <button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>
+          </div>
+          <textarea id="gemini-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴包含 __Secure-1PSID / __Secure-1PSIDTS 的 Cookie（Header / Netscape / JSON）")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(geminiCookieDraft)}</textarea>
+          <div class="cue-token-actions">
+            <button id="gemini-import-cookie-btn" class="btn mini-test-btn" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("验证并更新")}</button>
           </div>
         </div>
       `
@@ -13142,7 +13334,9 @@ function renderNativeDirectStageCard(
           ? `<div class="cue-direct-drawer">${pasteSection}</div>`
           : isDot && dotShowManualPaste
             ? `<div class="cue-direct-drawer">${dotPasteSection}</div>`
-            : "",
+            : isGemini && geminiShowCookiePaste
+              ? `<div class="cue-direct-drawer">${geminiPasteSection}</div>`
+              : "",
       emptyTitle: isPureNative
         ? t("{0} 原生单聊已就绪", localizeProviderShortName(provider))
         : t("{0} 原生轻量单聊已就绪", localizeProviderShortName(provider)),
@@ -13152,7 +13346,9 @@ function renderNativeDirectStageCard(
           ? t("已直连小豆 App 原生协议，支持实时流式单聊与多 Agent 群聊协作；无需打开任何网页。")
           : isDot
             ? t("已通过 OpenAI 官方 OAuth 授权直连 ChatGPT Dot，支持实时流式单聊与多 AI 群聊协同；无需打开网页。")
-            : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
+            : isGemini
+              ? t("已接入 Gemini 原生协议（无内置 WebView 避免封控），支持流式对话、附件上传、多图生成与群聊协同。")
+              : t("当前已关闭右侧网页视图以节省内存并避免跳转遮挡；涉及授权确认或复杂网页操作时，可随时点击右上角「切回网页端」。"),
       isModal,
       canSwitchWebView,
       logoutBtnHtml: isDesktopBar
@@ -13163,8 +13359,77 @@ function renderNativeDirectStageCard(
             ? `<button id="xiaodou-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
             : isDot
               ? `<button id="dot-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
-              : "",
+              : isGemini
+                ? `<button id="gemini-logout-btn" class="btn danger-outline" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("退出")}</button>`
+                : "",
     });
+  }
+
+  if (isGemini) {
+    const isWaiting = state.geminiBrowserWaitingUuid === acc.uuid;
+    const isMobile = isMobilePlatform(state.platform);
+    const geminiManualBoxHtml =
+      geminiShowCookiePaste || isMobile
+        ? `
+          <div class="cue-token-box">
+            <div class="cue-token-head">
+              <span>${tHtml("导入 Cookie（需含 __Secure-1PSID / __Secure-1PSIDTS）")}</span>
+              ${!isMobile ? `<button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("收起")}</button>` : ""}
+            </div>
+            <textarea id="gemini-cookie-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie 请求头（__Secure-1PSID=...; __Secure-1PSIDTS=...）、Netscape cookies.txt 或 JSON 数组...")}" ${cueStageBusy ? "disabled" : ""}>${escapeHtml(geminiCookieDraft)}</textarea>
+            <div class="cue-stage-actions">
+              <button id="gemini-import-cookie-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("验证中...") : t("导入 Cookie 并验证")}</button>
+              ${isMobile ? `<button id="gemini-open-browser-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("在外部浏览器打开 Gemini")}</button>` : ""}
+            </div>
+          </div>
+        `
+        : "";
+    return `
+      <div class="${isModal ? "modal-card cue-stage-modal" : "stage-card cue-stage-card"}" data-gemini-uuid="${escapeHtml(acc.uuid)}">
+        ${isModal ? `<div class="cue-modal-top"><span class="cue-modal-title">${tHtml("Gemini · 原生协议账号")}</span><button id="modal-cancel-btn" class="ghost-icon-btn" type="button" aria-label="${tHtml("关闭")}">✕</button></div>` : ""}
+        ${
+          isWaiting
+            ? `<div class="stage-logo-orbit"><span class="stage-orbit-ring"></span>${avatarHtml}</div>`
+            : avatarHtml
+        }
+        <div class="cue-stage-heading">
+          <div class="placeholder-title">${escapeHtml(localizeAccountAlias(acc.alias))}</div>
+          ${authBadge}
+        </div>
+        <div class="placeholder-desc">
+          ${
+            isMobile
+              ? t("为防止内置 WebView 触发 Google 风控封号，Gemini 采用纯原生协议直连。请在系统浏览器登录 gemini.google.com 后导入 Cookie 接入，建议固定代理线路使用。")
+              : isWaiting
+                ? t("已在系统默认浏览器打开 Google 账号选择页，选择已登录账号进入 Gemini 后将自动回填 Cookie。")
+                : t("为防止内置 WebView 触发 Google 风控封号，Gemini 采用纯原生协议直连。点击下方按钮将在系统默认浏览器打开 Google 账号选择页，可直接选择已登录账号并自动回填 Cookie。")
+          }
+        </div>
+        ${isWaiting ? `<div class="progress-track"><div class="progress-bar"></div></div>` : ""}
+        <div class="cue-meta-rows">
+          ${effectiveProxy ? `<div class="modal-hint">${tHtml("协议代理：")}<code>${escapeHtml(effectiveProxy)}</code></div>` : ""}
+        </div>
+        ${cueStageError ? `<div class="update-error-box" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+        ${
+          !isMobile
+            ? `
+              <div class="cue-stage-actions">
+                ${
+                  isWaiting
+                    ? `<button id="gemini-start-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("重新打开登录页")}</button>
+                       <button id="gemini-cancel-browser-login-btn" class="btn" type="button" ${cueStageBusy ? "disabled" : ""}>${tHtml("取消等待")}</button>`
+                    : `<button id="gemini-start-browser-login-btn" class="btn primary" type="button" ${cueStageBusy ? "disabled" : ""}>${cueStageBusy ? t("正在启动登录浏览器...") : t("在外部浏览器登录 Gemini")}</button>
+                       <button id="gemini-toggle-paste-btn" class="btn" type="button">${tHtml("手动粘贴 Cookie")}</button>`
+                }
+              </div>
+              ${isWaiting && !geminiShowCookiePaste ? `<div class="cue-stage-actions"><button id="gemini-toggle-paste-btn" class="mini-link-btn" type="button">${tHtml("无法自动吸取？手动粘贴 Cookie")}</button></div>` : ""}
+            `
+            : ""
+        }
+        ${geminiManualBoxHtml}
+        <div class="cue-stage-danger-row"><button class="mini-link-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除该账号")}</button></div>
+      </div>
+    `;
   }
 
   if (isDot) {
@@ -13488,6 +13753,22 @@ function renderRightStage(state: ManagerSnapshot, provider: ProviderInfo): strin
     }
   }
 
+  if (provider.id === "gemini" && state.activeAccount?.providerId === "gemini") {
+    const activeGemini = state.accounts.find(
+      (a) => a.providerId === "gemini" && a.uuid === state.activeAccount?.uuid
+    );
+    if (activeGemini && usesNativeDirectStage(activeGemini)) {
+      if (activeGemini.authState === "authenticated") {
+        return renderNativeDirectStageCard(state, provider, activeGemini, false);
+      }
+      return `
+        <main class="right-placeholder">
+          ${renderNativeDirectStageCard(state, provider, activeGemini, false)}
+        </main>
+      `;
+    }
+  }
+
   if (
     (provider.id === "hark" || provider.id === "muse") &&
     state.activeAccount?.providerId === provider.id
@@ -13702,6 +13983,7 @@ function memberProviderTag(providerId: string): string {
   if (providerId === "cue") return "Cue";
   if (providerId === "xiaodou") return t("小豆");
   if (providerId === "dot") return "Dot";
+  if (providerId === "gemini") return "Gemini";
   if (providerId === "api") return "API";
   if (providerId === "cli") return "CLI";
   return providerId;
@@ -15205,6 +15487,7 @@ function render(): void {
     "cue-direct-input",
     "direct-search-input",
     "cue-token-input",
+    "gemini-cookie-input",
     "mobile-messages-search",
     "mobile-contact-search",
     "desktop-search-input",
@@ -16035,6 +16318,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
     const w = state.settings.webdav;
     const savedIncludeProxy = loadSavedIncludeProxy(Boolean(w?.autoIncludeProxy));
+    const savedIncludeFullConfig = loadSavedIncludeFullConfig(Boolean(w?.autoIncludeFullConfig));
+    const initialCloudMode: "official" | "self_hosted" | "webdav" = shouldShowOfficialSyncPanel(state)
+      ? "official"
+      : normalizeCloudProviderUi(w?.provider);
+    const initialCloudProvider: CloudSyncProvider =
+      initialCloudMode === "webdav" ? "webdav" : "self_hosted";
     const preferCloudTab = Boolean(
       (w?.provider === "self_hosted" && (w.url?.trim() || w.authToken?.trim())) ||
         w?.autoSyncEnabled
@@ -16042,7 +16331,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     await setModal({
       kind: "sync",
       tab: preferCloudTab ? "webdav" : "lan",
-      includeProxy: savedIncludeProxy,
+      includeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
+      includeFullConfig: savedIncludeFullConfig,
       selectedAccountKeys: state.accounts.map((a) => `${a.providerId}:${a.uuid}`),
       accountPickerExpanded: false,
       relayEnabled: false,
@@ -16051,16 +16341,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       lanShareInfo: null,
       lanPullAddrDraft: "",
       lanPullPassDraft: "",
-      cloudProvider:
-        shouldShowOfficialSyncPanel(state)
-          ? "self_hosted"
-          : normalizeCloudProviderUi(w?.provider),
+      cloudMode: initialCloudMode,
+      cloudProvider: initialCloudProvider,
       webdavUrlDraft:
-        shouldShowOfficialSyncPanel(state) && state.cloudAccount?.loggedIn
+        initialCloudMode === "official" && state.cloudAccount?.loggedIn
           ? state.cloudAccount.serverUrl
           : state.settings.webdav?.url || state.officialServerUrl || "",
       webdavUserDraft:
-        shouldShowOfficialSyncPanel(state) && state.cloudAccount?.loggedIn
+        initialCloudMode === "official" && state.cloudAccount?.loggedIn
           ? state.cloudAccount.username
           : state.settings.webdav?.username ?? "",
       webdavPassDraft: state.settings.webdav?.password ?? "",
@@ -16075,7 +16363,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       cloudAutoPushOnAuth: state.settings.webdav?.autoPushOnAuth ?? true,
       cloudAutoPullOnResume: state.settings.webdav?.autoPullOnResume ?? true,
       webdavAutoIntervalMins: state.settings.webdav?.autoPushIntervalMins ?? 15,
-      webdavAutoIncludeProxy: savedIncludeProxy,
+      webdavAutoIncludeProxy: savedIncludeFullConfig ? true : savedIncludeProxy,
+      webdavAutoIncludeFullConfig: savedIncludeFullConfig,
       selfHostedAuthMode: "login",
       selfHostedPassDraft: "",
       selfHostedInviteDraft: "",
@@ -16446,8 +16735,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           extTab.onSelect?.(buildDesktopExtensionContext(snapshot));
         }
       }
+      lastSyncedDesktopLayoutKey = "";
       syncDesktopOverlayActive();
       rerenderPreservingScroll();
+      syncDesktopLeftPaneWidthToBackend(true);
+    });
+  });
+
+  document.querySelectorAll<HTMLElement>("[data-toggle-social-rail-dock]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.toggleSocialRailDock;
+      if (target === "split" || target === "rail") {
+        setDesktopSocialSwitchMode(target);
+      }
     });
   });
 
@@ -18802,6 +19102,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       kind: "settings",
       tab: initialTab,
       minimizeToTray: state.settings.minimizeToTray,
+      preventSleep: Boolean(state.settings.preventSleep),
       globalShortcut: state.settings.globalShortcut,
       autoApprove: Boolean(state.settings.autoApprove),
       isolateSameProxyKeepAlive: Boolean(state.settings.isolateSameProxyKeepAlive),
@@ -19293,6 +19594,47 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector<HTMLInputElement>("#sync-full-config-toggle")?.addEventListener("change", (ev) => {
+    const cur = modal;
+    if (cur.kind !== "sync") return;
+    const checked = Boolean((ev.currentTarget as HTMLInputElement).checked);
+    cur.includeFullConfig = checked;
+    cur.webdavAutoIncludeFullConfig = checked;
+    try {
+      localStorage.setItem(SYNC_INCLUDE_FULL_CONFIG_KEY, checked ? "1" : "0");
+    } catch {
+    }
+    if (checked) {
+      cur.includeProxy = true;
+      cur.webdavAutoIncludeProxy = true;
+      try {
+        localStorage.setItem(SYNC_INCLUDE_PROXY_KEY, "1");
+      } catch {
+      }
+    }
+    cur.error = undefined;
+    cur.copyHint = undefined;
+    if (state.settings.webdav?.provider === "self_hosted" && state.settings.webdav?.authToken) {
+      void invoke<ManagerSnapshot>("update_cloud_sync_config", {
+        config: buildCloudRequestConfig(cur),
+        syncPassphrase: cur.webdavSyncPassDraft,
+        autoSyncEnabled: cur.selfHostedRealtimeEnabled,
+        autoPullOnStartup: true,
+        autoPushOnAuth: true,
+        autoPullOnResume: true,
+        autoPushIntervalMins: cur.webdavAutoIntervalMins,
+        autoIncludeProxy: cur.includeProxy,
+        autoIncludeFullConfig: checked,
+      })
+        .then((nextSnap) => {
+          snapshot = nextSnap;
+          syncViewModeFromSnapshot(snapshot);
+        })
+        .catch(() => {});
+    }
+    render();
+  });
+
   document.querySelector<HTMLInputElement>("#sync-include-proxy-toggle")?.addEventListener("change", (ev) => {
     const cur = modal;
     if (cur.kind !== "sync") return;
@@ -19317,6 +19659,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         autoPullOnResume: true,
         autoPushIntervalMins: cur.webdavAutoIntervalMins,
         autoIncludeProxy: checked,
+        autoIncludeFullConfig: cur.includeFullConfig,
       })
         .then((nextSnap) => {
           snapshot = nextSnap;
@@ -19379,7 +19722,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const buildCloudRequestConfig = (cur: Extract<typeof modal, { kind: "sync" }>) => {
     const officialAcct =
-      shouldShowOfficialSyncPanel(state) && state.cloudAccount?.loggedIn
+      cur.cloudMode === "official" && state.cloudAccount?.loggedIn && state.cloudAccount.isOfficial
         ? state.cloudAccount
         : null;
     if (officialAcct) {
@@ -19416,9 +19759,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   ) => {
     const w = snap.settings.webdav;
     if (!w) return;
+    const savedUiProvider = normalizeCloudProviderUi(w.provider);
+    const nextMode: "official" | "self_hosted" | "webdav" =
+      savedUiProvider === "webdav"
+        ? "webdav"
+        : shouldShowOfficialSyncPanel(snap)
+          ? "official"
+          : "self_hosted";
     const officialAcct =
-      shouldShowOfficialSyncPanel(snap) && snap.cloudAccount?.loggedIn ? snap.cloudAccount : null;
-    cur.cloudProvider = officialAcct ? "self_hosted" : normalizeCloudProviderUi(w.provider);
+      nextMode === "official" && snap.cloudAccount?.loggedIn ? snap.cloudAccount : null;
+    cur.cloudMode = nextMode;
+    cur.cloudProvider = savedUiProvider;
     cur.cloudDraftsByProvider = {};
     cur.webdavUrlDraft = officialAcct ? officialAcct.serverUrl : (w.url ?? "");
     cur.webdavUserDraft = officialAcct ? officialAcct.username : (w.username ?? "");
@@ -19434,19 +19785,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cur.cloudAutoPushOnAuth = w.autoPushOnAuth ?? true;
     cur.cloudAutoPullOnResume = w.autoPullOnResume ?? true;
     cur.webdavAutoIntervalMins = w.autoPushIntervalMins ?? 15;
+    const savedFull = loadSavedIncludeFullConfig(Boolean(w.autoIncludeFullConfig));
     const savedProxy = loadSavedIncludeProxy(Boolean(w.autoIncludeProxy));
-    cur.webdavAutoIncludeProxy = savedProxy;
-    cur.includeProxy = savedProxy;
+    cur.webdavAutoIncludeFullConfig = savedFull;
+    cur.includeFullConfig = savedFull;
+    cur.webdavAutoIncludeProxy = savedFull ? true : savedProxy;
+    cur.includeProxy = savedFull ? true : savedProxy;
     cur.selfHostedRealtimeEnabled = w.syncRealtimeEnabled ?? true;
   };
 
-  document.querySelectorAll<HTMLButtonElement>("[data-cloud-provider]").forEach((btn) => {
+  document.querySelectorAll<HTMLButtonElement>("[data-cloud-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "sync") return;
-      const next = (btn.dataset.cloudProvider || "webdav") as CloudSyncProvider;
-      if (next === modal.cloudProvider) return;
+      const raw = btn.dataset.cloudMode;
+      const nextMode: "official" | "self_hosted" | "webdav" =
+        raw === "official" || raw === "webdav" || raw === "self_hosted" ? raw : "webdav";
+      if (nextMode === modal.cloudMode) return;
       modal.cloudDraftsByProvider ??= {};
-      modal.cloudDraftsByProvider[modal.cloudProvider] = {
+      modal.cloudDraftsByProvider[modal.cloudMode] = {
         url: modal.webdavUrlDraft,
         username: modal.webdavUserDraft,
         password: modal.webdavPassDraft,
@@ -19457,30 +19813,51 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         slotId: modal.cloudSlotIdDraft,
       };
       const savedProvider = state.settings.webdav?.provider ?? "webdav";
+      const targetProvider: CloudSyncProvider =
+        nextMode === "webdav" ? "webdav" : "self_hosted";
       const restored =
-        modal.cloudDraftsByProvider[next] ??
-        (next === savedProvider && state.settings.webdav
+        modal.cloudDraftsByProvider[nextMode] ??
+        (nextMode === "official" && state.cloudAccount?.loggedIn
           ? {
-              url: state.settings.webdav.url ?? "",
-              username: state.settings.webdav.username ?? "",
-              password: state.settings.webdav.password ?? "",
-              filename: state.settings.webdav.filename || "maam-sync.maam",
-              authHeaderName: state.settings.webdav.authHeaderName ?? "",
-              authToken: state.settings.webdav.authToken ?? "",
-              gistId: state.settings.webdav.gistId ?? "",
-              slotId: state.settings.webdav.slotId || "default",
-            }
-          : {
-              url: "",
-              username: "",
+              url: state.cloudAccount.serverUrl,
+              username: state.cloudAccount.username,
               password: "",
-              filename: "maam-sync.maam",
+              filename: state.settings.webdav?.filename || "maam-sync.maam",
               authHeaderName: "",
-              authToken: "",
+              authToken: state.settings.webdav?.authToken ?? "",
               gistId: "",
-              slotId: "default",
-            });
-      modal.cloudProvider = next;
+              slotId: state.settings.webdav?.slotId || "default",
+            }
+          : targetProvider === savedProvider &&
+              state.settings.webdav &&
+              !(
+                nextMode === "self_hosted" &&
+                state.cloudAccount?.loggedIn &&
+                state.cloudAccount.isOfficial &&
+                sameSyncOrigin(state.settings.webdav.url, state.cloudAccount.serverUrl)
+              )
+            ? {
+                url: state.settings.webdav.url ?? "",
+                username: state.settings.webdav.username ?? "",
+                password: state.settings.webdav.password ?? "",
+                filename: state.settings.webdav.filename || "maam-sync.maam",
+                authHeaderName: state.settings.webdav.authHeaderName ?? "",
+                authToken: state.settings.webdav.authToken ?? "",
+                gistId: state.settings.webdav.gistId ?? "",
+                slotId: state.settings.webdav.slotId || "default",
+              }
+            : {
+                url: "",
+                username: "",
+                password: "",
+                filename: "maam-sync.maam",
+                authHeaderName: "",
+                authToken: "",
+                gistId: "",
+                slotId: "default",
+              });
+      modal.cloudMode = nextMode;
+      modal.cloudProvider = targetProvider;
       modal.webdavUrlDraft = restored.url;
       modal.webdavUserDraft = restored.username;
       modal.webdavPassDraft = restored.password;
@@ -19788,6 +20165,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         passphrase: cur.webdavSyncPassDraft,
         includeProxy: cur.includeProxy,
         accountKeys: cur.selectedAccountKeys,
+        includeFullConfig: cur.includeFullConfig,
       });
       if (modal === cur) {
         const kb = Math.max(1, Math.round(res.sizeBytes / 1024));
@@ -19825,6 +20203,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         config: buildCloudRequestConfig(cur),
         passphrase: cur.webdavSyncPassDraft,
         includeProxy: cur.includeProxy,
+        includeFullConfig: cur.includeFullConfig,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -19869,6 +20248,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const topEl = document.querySelector<HTMLInputElement>("#sync-include-proxy-toggle");
     if (topEl) topEl.checked = checked;
   });
+  document.querySelector<HTMLInputElement>("#sync-webdav-auto-full")?.addEventListener("change", (ev) => {
+    if (modal.kind !== "sync") return;
+    const checked = (ev.currentTarget as HTMLInputElement).checked;
+    modal.webdavAutoIncludeFullConfig = checked;
+    modal.includeFullConfig = checked;
+    try {
+      localStorage.setItem(SYNC_INCLUDE_FULL_CONFIG_KEY, checked ? "1" : "0");
+    } catch {
+    }
+    if (checked) {
+      modal.includeProxy = true;
+      modal.webdavAutoIncludeProxy = true;
+      try {
+        localStorage.setItem(SYNC_INCLUDE_PROXY_KEY, "1");
+      } catch {
+      }
+    }
+    render();
+  });
   document.querySelector<HTMLSelectElement>("#sync-webdav-auto-interval")?.addEventListener("change", (ev) => {
     if (modal.kind !== "sync") return;
     modal.webdavAutoIntervalMins = Number((ev.currentTarget as HTMLSelectElement).value) || 15;
@@ -19881,7 +20279,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cur.webdavHint = undefined;
     render();
     try {
-      const isSelfHosted = cur.cloudProvider === "self_hosted";
+      const isSelfHosted = cur.cloudMode !== "webdav";
       snapshot = await invoke<ManagerSnapshot>("update_cloud_sync_config", {
         config: buildCloudRequestConfig(cur),
         syncPassphrase: cur.webdavSyncPassDraft,
@@ -19891,6 +20289,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         autoPullOnResume: isSelfHosted ? true : cur.cloudAutoPullOnResume,
         autoPushIntervalMins: cur.webdavAutoIntervalMins,
         autoIncludeProxy: isSelfHosted ? cur.includeProxy : cur.webdavAutoIncludeProxy,
+        autoIncludeFullConfig: isSelfHosted ? cur.includeFullConfig : cur.webdavAutoIncludeFullConfig,
       });
       syncViewModeFromSnapshot(snapshot);
       if (modal === cur) {
@@ -20111,11 +20510,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             relayUrl: cur.relayUrlDraft.trim() || null,
             includeProxy: cur.includeProxy,
             accountKeys: cur.selectedAccountKeys,
+            includeFullConfig: cur.includeFullConfig,
           })
         : await invoke<LanSyncShareInfo>("start_lan_sync_share", {
             passphrase: cur.lanSharePassDraft.trim() || null,
             includeProxy: cur.includeProxy,
             accountKeys: cur.selectedAccountKeys,
+            includeFullConfig: cur.includeFullConfig,
           });
       if (modal === cur) {
         cur.lanShareInfo = info;
@@ -20201,6 +20602,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         address: parsedAddr,
         passphrase: parsedPass,
         includeProxy: cur.includeProxy,
+        includeFullConfig: cur.includeFullConfig,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -20234,6 +20636,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         address: cur.lanPullAddrDraft.trim(),
         passphrase: cur.lanPullPassDraft.trim(),
         includeProxy: cur.includeProxy,
+        includeFullConfig: cur.includeFullConfig,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -20267,6 +20670,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         passphrase: cur.fileExportPassDraft,
         includeProxy: cur.includeProxy,
         accountKeys: cur.selectedAccountKeys,
+        includeFullConfig: cur.includeFullConfig,
       });
       if (modal === cur) {
         cur.fileExportResult = res;
@@ -20326,6 +20730,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         bundleJson: cur.fileImportJsonDraft,
         passphrase: cur.fileImportPassDraft,
         includeProxy: cur.includeProxy,
+        includeFullConfig: cur.includeFullConfig,
       });
       snapshot = res.snapshot;
       syncViewModeFromSnapshot(snapshot);
@@ -21564,6 +21969,70 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+    document.querySelector("#gemini-start-browser-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("start_gemini_browser_login", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#gemini-cancel-browser-login-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("cancel_gemini_browser_login", {
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
+    document.querySelector("#gemini-open-browser-btn")?.addEventListener("click", () => {
+      void invoke("open_external_url", { url: "https://gemini.google.com/app" }).catch((err) => {
+        cueStageError = String(err);
+        rerenderPreservingScroll();
+      });
+    });
+
+    document.querySelector("#gemini-toggle-paste-btn")?.addEventListener("click", () => {
+      geminiShowCookiePaste = !geminiShowCookiePaste;
+      cueStageError = "";
+      rerenderPreservingScroll();
+    });
+
+    const geminiCookieInput = document.querySelector<HTMLTextAreaElement>("#gemini-cookie-input");
+    geminiCookieInput?.addEventListener("input", () => {
+      geminiCookieDraft = geminiCookieInput.value;
+      cueStageError = "";
+    });
+
+    document.querySelector("#gemini-import-cookie-btn")?.addEventListener("click", () => {
+      const raw = geminiCookieDraft.trim();
+      if (!raw) {
+        cueStageError = t("请先粘贴包含 __Secure-1PSID 的 Gemini Cookie");
+        rerenderPreservingScroll();
+        return;
+      }
+      void runCueStageAction(async () => {
+        snapshot = await invoke<ManagerSnapshot>("import_account_cookies", {
+          providerId: "gemini",
+          uuid: activeCueUuid,
+          rawCookies: raw,
+        });
+        geminiCookieDraft = "";
+        geminiShowCookiePaste = false;
+      });
+    });
+
+    document.querySelector("#gemini-logout-btn")?.addEventListener("click", () => {
+      void runCueStageAction(async () => {
+        geminiCookieDraft = "";
+        geminiShowCookiePaste = false;
+        snapshot = await invoke<ManagerSnapshot>("clear_account_data", {
+          providerId: "gemini",
+          uuid: activeCueUuid,
+        });
+      });
+    });
+
     const cueDirectInput = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
     const submitCueDirect = async () => {
       if (cueDirectSending || document.querySelector("#cue-direct-stop-btn")) return;
@@ -22496,6 +22965,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector<HTMLInputElement>("#modal-tray-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.minimizeToTray = (ev.currentTarget as HTMLInputElement).checked;
+    }
+  });
+
+  document.querySelector<HTMLInputElement>("#modal-prevent-sleep-checkbox")?.addEventListener("change", (ev) => {
+    if (modal.kind === "settings") {
+      modal.preventSleep = (ev.currentTarget as HTMLInputElement).checked;
     }
   });
 
@@ -23591,7 +24066,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const pid = btn.dataset.brainPresetId ?? "";
       const preset = BRAIN_MODEL_PRESETS.find((p) => p.presetId === pid);
       if (!preset) return;
-      if (!modal.nameDraft.trim()) modal.nameDraft = preset.name;
+      if (!modal.nameDraft.trim()) modal.nameDraft = t(preset.name);
       modal.baseUrlDraft = preset.baseUrl;
       modal.modelDraft = preset.model;
       modal.providerPresetDraft = preset.presetId;
@@ -24760,6 +25235,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               currentModal.bridgeRequireApproval);
         saved = await callCommand("update_app_settings", {
           minimizeToTray: currentModal.minimizeToTray,
+          preventSleep: currentModal.preventSleep,
           globalShortcut: currentModal.globalShortcut.trim(),
           autoApprove: currentModal.autoApprove,
           isolateSameProxyKeepAlive: currentModal.isolateSameProxyKeepAlive,
@@ -25685,6 +26161,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (d) updateAppearanceConfig({ density: d });
     });
   });
+  document.querySelector<HTMLInputElement>("#appearance-social-enabled")?.addEventListener("change", (ev) => {
+    setDesktopSocialEnabled(Boolean((ev.currentTarget as HTMLInputElement).checked));
+  });
+  document.querySelectorAll<HTMLButtonElement>("[data-appearance-social-switch]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const mode = btn.dataset.appearanceSocialSwitch as DesktopSocialSwitchMode | undefined;
+      if (mode === "split" || mode === "rail") {
+        setDesktopSocialSwitchMode(mode);
+      }
+    });
+  });
   document.querySelector<HTMLInputElement>("#appearance-blur-slider")?.addEventListener("input", (ev) => {
     const val = Number((ev.currentTarget as HTMLInputElement).value);
     const valEl = document.querySelector("#appearance-blur-val");
@@ -26535,6 +27022,26 @@ async function bootstrap(): Promise<void> {
   }, true);
   clearUnreadForActiveSelection(snapshot);
   if (!isMobilePlatform(snapshot.platform)) {
+    document.addEventListener("contextmenu", (ev) => {
+      if (ev.defaultPrevented) return;
+      const target = ev.target as HTMLElement | null;
+      const inputEl = target?.closest("textarea, input, [contenteditable='true']");
+      if (inputEl) {
+        if (inputEl instanceof HTMLTextAreaElement || inputEl.getAttribute("contenteditable") === "true") {
+          return;
+        }
+        if (
+          inputEl instanceof HTMLInputElement &&
+          ["text", "search", "url", "email", "password", "tel", "number"].includes(inputEl.type || "text")
+        ) {
+          return;
+        }
+      }
+      if ((window.getSelection()?.toString() || "").trim().length > 0) {
+        return;
+      }
+      ev.preventDefault();
+    });
     for (const ext of getDesktopExtensions()) {
       ext.init?.({
         rerender: rerenderPreservingScroll,
@@ -26610,6 +27117,33 @@ async function bootstrap(): Promise<void> {
   document.addEventListener("mousedown", () => {
     hideQuotaHoverPopover();
   });
+  document.addEventListener(
+    "error",
+    (ev) => {
+      const target = ev.target;
+      if (!(target instanceof HTMLImageElement)) return;
+      if (
+        !target.classList.contains("wx-avatar-img") &&
+        !target.classList.contains("avatar-photo")
+      ) {
+        return;
+      }
+      const src = target.getAttribute("src") || "";
+      if (src.startsWith("/logos/")) return;
+      const fallbackText = (target.dataset.avatarFallback || "#").trim() || "#";
+      const parent = target.parentElement;
+      if (!parent) return;
+      if (parent.classList.contains("avatar")) {
+        parent.classList.remove("has-photo");
+        parent.textContent = fallbackText;
+      } else {
+        const span = document.createElement("span");
+        span.textContent = fallbackText;
+        target.replaceWith(span);
+      }
+    },
+    true
+  );
   document.addEventListener(
     "scroll",
     (ev) => {

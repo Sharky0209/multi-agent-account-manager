@@ -139,6 +139,7 @@ export interface WebDavConfig {
   autoPullOnResume?: boolean;
   autoPushIntervalMins?: number;
   autoIncludeProxy?: boolean;
+  autoIncludeFullConfig?: boolean;
   syncDeviceId?: string;
   syncEventsCursor?: number;
   syncRealtimeEnabled?: boolean;
@@ -308,6 +309,7 @@ export interface LocalGatewayPoolTestResult {
 
 export interface AppSettings {
   minimizeToTray: boolean;
+  preventSleep?: boolean;
   globalShortcut: string;
   autoApprove: boolean;
   isolateSameProxyKeepAlive: boolean;
@@ -812,6 +814,7 @@ export interface ManagerSnapshot {
   harkBrowserWaitingUuid?: string | null;
   dotBrowserWaitingUuid?: string | null;
   dotOauthAuthorizeUrl?: string | null;
+  geminiBrowserWaitingUuid?: string | null;
   officialRelayUrl?: string | null;
   officialServerUrl?: string | null;
   protocolCaptureEnabled?: boolean;
@@ -876,6 +879,8 @@ export interface SyncImportSummary {
   mergedGroups: number;
   mergedExternalAgents: number;
   mergedProxyPools?: number;
+  mergedMcpServers?: number;
+  restoredAppConfig?: boolean;
 }
 
 export interface ImportSyncBundleResponse {

@@ -37,7 +37,7 @@ fn should_refresh(provider: &ProviderId, auth: AuthState, lightweight: bool, mob
     return auth != AuthState::LoggedOut
       && (mobile || lightweight || auth == AuthState::Authenticated);
   }
-  auth != AuthState::LoggedOut && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue())
+  auth != AuthState::LoggedOut && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue() || provider.is_gemini())
 }
 
 impl SessionManager {
@@ -307,6 +307,11 @@ impl SessionManager {
         s.quota_percent,
         s.quota_detail,
       )
+    } else if key.provider_id.is_gemini() {
+      let s = checked(crate::protocol_gemini::resolve_session_info(
+        &profile, &key.uuid, p, &cookie, true,
+      ).await)?;
+      (s.email.or(s.display_name), s.avatar_url, None, None, None)
     } else if key.provider_id.is_dot() {
       let s = checked(crate::protocol_dot::resolve_session_info(&profile, p, &cookie).await)?;
       let (avatar, q) = tokio::join!(

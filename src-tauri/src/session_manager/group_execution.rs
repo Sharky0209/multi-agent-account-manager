@@ -35,6 +35,7 @@ impl SessionManager {
             && !member_key.provider_id.is_xiaodou()
             && !member_key.provider_id.is_muse()
             && !member_key.provider_id.is_dot()
+            && !member_key.provider_id.is_gemini()
           {
             Err(if cfg!(not(desktop)) {
               SetupAbort::MobileError(
@@ -55,6 +56,10 @@ impl SessionManager {
               }),
               Ok(proxy) => {
                 let group_opt = locked.store.group_chats.iter().find(|g| g.id == group_id);
+                let group_name = group_opt
+                  .map(|g| g.name.trim().to_string())
+                  .filter(|s| !s.is_empty())
+                  .unwrap_or_else(|| group_id.chars().take(8).collect());
                 let bound = group_opt
                   .and_then(|g| g.thread_bindings.iter().find(|tb| &tb.member == member_key))
                   .map(|tb| tb.thread_url.clone())
@@ -73,14 +78,14 @@ impl SessionManager {
                       .find(|p| p.agent_uid == aid)
                       .map(|p| format!("https://cue.im/chat/{}", p.session_uid))
                   });
-                Ok((true, proxy, acc.timezone.clone(), spec.info.entry_url, bound))
+                Ok((true, proxy, acc.timezone.clone(), spec.info.entry_url, bound, group_name))
               }
             }
           }
         }
       }
     };
-    let (enabled, proxy_url, timezone, entry_url, bound_thread_url) = match setup {
+    let (enabled, proxy_url, timezone, entry_url, bound_thread_url, group_name) = match setup {
       Ok(val) => val,
       Err(SetupAbort::Fallback) => return None,
       Err(SetupAbort::MobileError(msg)) => {
@@ -230,6 +235,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
+          || member_key.provider_id.is_gemini()
           || member_key.provider_id.is_muse()
         {
           self
@@ -258,6 +264,8 @@ impl SessionManager {
       cookie_header.trim().is_empty()
         || (member_key.provider_id.is_xiaodou()
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
+        || (member_key.provider_id.is_gemini()
+          && !crate::protocol_gemini::has_gemini_auth_cookie(&cookie_header))
     };
     if missing_member_auth {
       if member_key.provider_id.is_dot() { self.apply_logged_out_state(app, base_key.clone(), 0).await; }
@@ -265,12 +273,15 @@ impl SessionManager {
         || member_key.provider_id.is_cue()
         || member_key.provider_id.is_xiaodou()
         || member_key.provider_id.is_dot()
+        || member_key.provider_id.is_gemini()
         || member_key.provider_id.is_muse()
       {
         let msg = if member_key.provider_id.is_cue() {
           "未读取到 Cue 登录凭据，请重新授权"
         } else if member_key.provider_id.is_dot() {
           "请先在 Dot 账号页完成系统浏览器 OpenAI 授权"
+        } else if member_key.provider_id.is_gemini() {
+          "缺少 Gemini 登录 Cookie（需包含 __Secure-1PSID），请在账号页导入 Cookie"
         } else if member_key.provider_id.is_xiaodou() {
           "未读取到小豆登录 Cookie，请重新登录或导入 Cookie"
         } else if member_key.provider_id.is_muse() {
@@ -351,16 +362,7 @@ impl SessionManager {
       )
       .await
     } else if member_key.provider_id.is_cue() {
-      self.cancel_group_cue_watcher_for_account(&base_key.uuid);
-      let cue_lock = {
-        let mut locks = self.cue_account_turn_locks.lock().unwrap();
-        Arc::clone(
-          locks
-            .entry(base_key.uuid.clone())
-            .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(()))),
-        )
-      };
-      let _cue_guard = cue_lock.lock().await;
+      let _cue_guard = self.acquire_cue_ws_turn(&base_key.uuid).await;
       match crate::protocol_cue::send_and_stream_reply_with_meta(
         proxy_url.as_ref(),
         &cookie_header,
@@ -401,6 +403,18 @@ impl SessionManager {
         false,
         Some(prog_tx.clone()),
         Some(&checkpoint),
+      )
+      .await
+    } else if member_key.provider_id.is_gemini() {
+      crate::protocol_gemini::send_and_stream_reply(
+        &dot_profile_dir,
+        &base_key.uuid,
+        proxy_url.as_ref(),
+        &cookie_header,
+        &prompt,
+        &user_uploads,
+        bound_thread_url.as_deref(),
+        Some(prog_tx.clone()),
       )
       .await
     } else if member_key.provider_id.is_dot() {
@@ -455,7 +469,7 @@ impl SessionManager {
         pick_decision: &pick_muse_auto_approve_decision,
       };
       self.track_muse_request(&base_key, crate::protocol_muse::send_group_reply(
-        group_id, &base_key.uuid, bound_thread_url.as_deref(), proxy_url.as_ref(),
+        group_id, &group_name, &base_key.uuid, bound_thread_url.as_deref(), proxy_url.as_ref(),
         &cookie_header, &prompt, &user_uploads, Some(prog_tx.clone()), Some(&auto), &save,
       )).await
     };
@@ -702,6 +716,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
+          || member_key.provider_id.is_gemini()
           || member_key.provider_id.is_muse()
         {
           self
@@ -1030,6 +1045,7 @@ impl SessionManager {
           || member_key.provider_id.is_cue()
           || member_key.provider_id.is_xiaodou()
           || member_key.provider_id.is_dot()
+          || member_key.provider_id.is_gemini()
         {
           proto_done = self
             .try_protocol_member_turn(
@@ -1046,6 +1062,7 @@ impl SessionManager {
             )
             .await;
           if proto_done.is_none() && (member_key.provider_id.is_cue() || member_key.provider_id.is_xiaodou()
+            || member_key.provider_id.is_gemini()
             || member_key.provider_id.is_muse() || member_key.provider_id.is_dot()) {
             let msg = if member_key.provider_id.is_muse() {
               "无法建立 Muse 群专属会话，已阻止向主会话发送"
@@ -1053,6 +1070,8 @@ impl SessionManager {
               "Dot 协议未能启动，请检查登录状态和代理"
             } else if member_key.provider_id.is_cue() {
               "Cue 原生协议调用未能启动，请检查账号凭据后重试"
+            } else if member_key.provider_id.is_gemini() {
+              "Gemini 原生协议调用未能启动，请检查 Cookie 后重试"
             } else {
               "小豆原生协议调用未能启动，请检查账号 Cookie 后重试"
             };

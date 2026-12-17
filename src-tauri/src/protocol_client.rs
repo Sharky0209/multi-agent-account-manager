@@ -561,10 +561,11 @@ pub fn is_provider_first_party_media_url(
     return false;
   };
   let domains: &[&str] = match provider_id.as_str() {
-    "muse" => &["muse.ai", "hatch.ai"],
+    "muse" => &["muse.ai", "hatch.ai", "metaaivm.com"],
     "cue" => &["manus.im", "cue.ai", "cue.im"],
     "hark" => &["hark.com", "hark.ai"],
     "dot" => &["openai.com", "chatgpt.com"],
+    "gemini" => &["gemini.google.com", "google.com", "googleusercontent.com", "lh3.googleusercontent.com"],
     "xiaodou" => &["doubao.com", "bytedance.com", "byteimg.com"],
     _ => &[],
   };
@@ -573,13 +574,14 @@ pub fn is_provider_first_party_media_url(
     .any(|d| host == *d || host.ends_with(&format!(".{d}")))
 }
 
-pub async fn fetch_media_response(
+pub async fn fetch_media_response_with_timeout(
   proxy_url: Option<&url::Url>,
   provider_id: &crate::providers::ProviderId,
   cookie_header: &str,
   media_url: &str,
+  timeout_secs: u64,
 ) -> Option<reqwest::Response> {
-  fetch_media_inner(proxy_url, provider_id, cookie_header, media_url, false).await
+  fetch_media_inner(proxy_url, provider_id, cookie_header, media_url, false, timeout_secs).await
 }
 
 // Page probes run in an untrusted web origin. They may report a tainted
@@ -605,12 +607,13 @@ async fn fetch_media_inner(
   cookie_header: &str,
   media_url: &str,
   from_web_probe: bool,
+  timeout_secs: u64,
 ) -> Option<reqwest::Response> {
   let mut url = url::Url::parse(media_url.trim()).ok()?;
   let system_proxy = proxy_url.is_none().then(
     hyper_util::client::proxy::matcher::Matcher::from_system,
   );
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
+  let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs.max(10));
   let mut send_cookie = !cookie_header.trim().is_empty();
   for _ in 0..=5 {
     if !is_safe_public_url(url.as_str(), false)
@@ -622,7 +625,6 @@ async fn fetch_media_inner(
     }
     let mut builder = crate::platform::new_reqwest_client_builder()
       .no_proxy()
-      .dns_resolver(std::sync::Arc::new(MediaDnsResolver))
       .redirect(reqwest::redirect::Policy::none())
       .user_agent(CHROME_UA)
       .connect_timeout(Duration::from_secs(10))
@@ -647,6 +649,8 @@ async fn fetch_media_inner(
     if let Some(upstream) = proxy_url.or(system_url.as_ref()) {
       let proxy = crate::proxy_bridge::resolve_media_http_proxy(upstream).ok()?;
       builder = builder.proxy(reqwest::Proxy::all(proxy.as_str()).ok()?);
+    } else {
+      builder = builder.dns_resolver(std::sync::Arc::new(MediaDnsResolver));
     }
     let client = builder.build().ok()?;
     send_cookie &= is_provider_first_party_media_url(provider_id, url.as_str());
@@ -723,10 +727,42 @@ async fn avatar_image(
   if url.starts_with("data:image/") && url.len() < 480_000 { return Some(url); }
   if !is_safe_public_url(&url, true) { return None; }
   tokio::time::timeout(Duration::from_secs(8), async {
-    let mut resp = fetch_media_inner(proxy_url, provider, cookie, &url, from_web_probe).await?;
+    let mut resp = fetch_media_inner(proxy_url, provider, cookie, &url, from_web_probe, 8).await?;
     let bytes = read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;
     tokio::task::spawn_blocking(move || crate::protocol_dot::encode_avatar_data_url(None, &bytes)).await.ok()?
   }).await.ok().flatten()
+}
+
+pub async fn fetch_media_response(
+  proxy_url: Option<&url::Url>,
+  provider_id: &crate::providers::ProviderId,
+  cookie_header: &str,
+  media_url: &str,
+) -> Option<reqwest::Response> {
+  fetch_media_response_with_timeout(proxy_url, provider_id, cookie_header, media_url, 30).await
+}
+
+pub async fn fetch_media_bytes_with_limit(
+  proxy_url: Option<&url::Url>,
+  provider_id: &crate::providers::ProviderId,
+  cookie_header: &str,
+  media_url: &str,
+  fallback_mime: &str,
+  max_bytes: usize,
+  timeout_secs: u64,
+) -> Option<(Vec<u8>, String)> {
+  let mut resp =
+    fetch_media_response_with_timeout(proxy_url, provider_id, cookie_header, media_url, timeout_secs)
+      .await?;
+  let content_type = resp
+    .headers()
+    .get(reqwest::header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .map(|s| s.split(';').next().unwrap_or(s).trim().to_string())
+    .filter(|s| !s.is_empty())
+    .unwrap_or_else(|| fallback_mime.to_string());
+  let bytes = read_media_bytes(&mut resp, max_bytes).await?;
+  Some((bytes, content_type))
 }
 
 pub async fn fetch_media_as_data_url(
@@ -816,5 +852,13 @@ mod tests {
       Some("网络连接失败，请检查代理或网络")
     );
     assert_eq!(classify_transport_hint("unexpected eof", false, false), None);
+  }
+
+  #[test]
+  fn muse_first_party_media_url_includes_metaaivm() {
+    assert!(is_provider_first_party_media_url(
+      &crate::providers::ProviderId::muse(),
+      "https://vm.metaaivm.com/media/raw/workspace/a.mp4"
+    ));
   }
 }

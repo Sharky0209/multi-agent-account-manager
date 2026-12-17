@@ -82,6 +82,7 @@ impl GroupReceipt {
 #[allow(clippy::too_many_arguments)]
 pub async fn send_group_reply(
   group_id: &str,
+  group_name: &str,
   account_uuid: &str,
   binding: Option<&str>,
   proxy_url: Option<&url::Url>,
@@ -92,6 +93,12 @@ pub async fn send_group_reply(
   auto_approve: Option<&MuseInlineAutoApprove<'_>>,
   checkpoint: SubmissionCheckpoint<'_, GroupReceipt>,
 ) -> ProtocolOutcome<ProtocolReply> {
+  if cookie_header.trim().is_empty() {
+    return ProtocolOutcome::NeedsAuth("缺少 Muse 登录 Cookie".to_string());
+  }
+  // Serialize side-chat creation/sends with upstream direct side chats. Never
+  // look up a group by title, which can be shared by two unrelated groups.
+  let _guard = side_chat_account_lock(account_uuid).lock_owned().await;
   let client = match build_protocol_http_client(proxy_url, 30) {
     Ok(c) => c,
     Err(e) => return ProtocolOutcome::FallbackWebView(e),
@@ -105,7 +112,7 @@ pub async fn send_group_reply(
   let sid = match binding.and_then(|b| group_session_from_binding(group_id, account_uuid, b)) {
     Some(sid) => sid.to_owned(),
     None => {
-      let title = format!("Sharky 群聊 · {}", &scope(group_id, account_uuid)[..12]);
+      let title = format!("Sharky 群聊 · {} · {}", group_name.trim().chars().take(56).collect::<String>(), &scope(group_id, account_uuid)[..12]);
       match start_fresh_session(&mut conn, &title).await {
         Ok(id) => id,
         Err(err) => return ProtocolOutcome::FallbackWebView(format!("无法创建群专属会话，已停止发送。{err}")),
