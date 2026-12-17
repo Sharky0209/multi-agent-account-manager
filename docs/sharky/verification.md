@@ -8,13 +8,14 @@
 
 | 命令 | 结果 |
 | --- | --- |
-| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 226 个通过，0 失败，0 忽略。下方列出实际运行的测试。 |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml` | 230 个通过，0 失败，0 忽略。下方列出实际运行的测试。 |
 | `npm run build` | TypeScript 与 Vite 成功。Vite 提示 PDF 和主程序分块超过 500 kB。 |
 | `npm run test:assets` | 16 个原图文件逐份比对通过，覆盖全部 18 个 iOS 图标槽位。 |
 | `SHARKY_CHROMIUM=/usr/bin/chromium npm run test:ui` | 通过。可用 `SHARKY_SHOTS` 设置 PNG 输出目录。加上 `SHARKY_MOBILE=android` 后重跑通过。 |
 | `cargo build --locked --manifest-path src-tauri/Cargo.toml --features tauri/custom-protocol` | Linux 桌面调试程序构建并从 `tauri://localhost` 加载内嵌资源成功。 |
 | `cargo check --locked --manifest-path src-tauri/Cargo.toml --target aarch64-linux-android` | Android Rust 交叉检查通过，有未使用代码警告。 |
 | `./gradlew --no-daemon --max-workers=3 :tauri-plugin-account-session:compileDebugKotlin` | 已生成的 Android 工程下原生插件编译通过。未在 Android 设备安装。 |
+| `npm run tauri -- android build --debug --apk --ci --target aarch64` | 完成一份 Android arm64 调试 APK，作为本地编译检查。 |
 
 前端需先执行 `npm ci`，构建脚本会获取并校验个人版字体。Android 检查还需要 JDK、Android SDK/NDK、对应的 Rust 目标、`npm run tauri -- android init` 和 `node scripts/fetch-zpix.mjs --native`。
 
@@ -54,7 +55,7 @@ xvfb-run -a -s "-screen 0 1440x920x24 -nolisten tcp" python3 scripts/sharky-desk
 | 重启 | 关闭并重新启动桌面程序，检查群、卡片、模板和跳数。切换[有限跳群](screenshots/native-3-hops.png)与[无限跳群](screenshots/native-unlimited.png)后，按钮选择和持久化记录相符。 |
 | 计时 | 把停滞阈值和升级间隔分别设为 1 分钟。启用 `--timers` 时还验证一次进度提醒、一次升级提醒和一次按时补发的日报。 |
 
-单独测量本机回环服务连续交接 260 次，从发送到读取完成状态，合并同帧绘制前为 174.06 秒，合并后为 14.95 秒。本次完整桌面测试中这一项为 18.42 秒。计时会受机器负载和视图内容影响，未计入外部服务响应。
+单独测量本机回环服务连续交接 260 次，从发送到读取完成状态，合并同帧绘制前为 174.06 秒，合并后为 14.95 秒。本次完整桌面测试中这一项为 24.88 秒。计时会受机器负载和视图内容影响，未计入外部服务响应。
 
 测试机没有可用的音频设备，验证覆盖群内提醒记录，未核验系统通知音。测试服务未连接真实 Muse 或 Dot。浏览器验证了 [收件人和引用文字](screenshots/desktop-quote.png) 在用户气泡中为深色，独立代理列表使用同一账号头像并省略查询参数，在线账号和未配线路的账号都没有消息行删除按钮。
 
@@ -67,11 +68,11 @@ Card creation, reassignment, four states, template and report passed
 Relay passed: start + 3 hops, unlimited start + 10 hops
 Template order, ping-pong breaker and mid-request stop passed
 Single-hop 503 retry and parallel Hi to three loopback models passed
-Limit 1: 2 calls, 1 handoffs in 0.19s
-Limit 2: 3 calls, 2 handoffs in 1.11s
+Limit 1: 2 calls, 1 handoffs in 1.16s
+Limit 2: 3 calls, 2 handoffs in 1.27s
 Limit 4: 5 calls, 4 handoffs in 1.17s
-Limit 5: 6 calls, 5 handoffs in 1.16s
-Limit unlimited: 261 calls, 260 handoffs in 18.42s
+Limit 5: 6 calls, 5 handoffs in 1.14s
+Limit unlimited: 261 calls, 260 handoffs in 24.88s
 Six settings and 262 distinct messages verified after restart
 Process restart, disk state and group switch labels passed
 One reminder, one escalation and one scheduled report passed
@@ -99,12 +100,33 @@ Batch sizes 0/100/101, five mixed results and 101 automatic Linux status checks 
 
 ### 本地模拟服务
 
-另用隔离的临时源码副本构建 Linux Tauri。测试副本把 Muse、Hark 和 Dot 的服务地址指向回环接口，并用随机档案 ID 模拟平台登录态读取。使用真实的应用命令、数据库、额度解析、群调度、轮询和视图。测试适配没有进入发布包，未接入官方服务，也不能据此判断个人账号的实际登录状态或代理出口。
+另用隔离的临时源码副本构建 Linux Tauri。测试副本把 Muse、Hark、Gemini 和 Dot 的服务地址指向回环接口，并用随机档案 ID 模拟平台登录态读取。使用真实的应用命令、数据库、额度解析、群调度、轮询和视图。测试适配没有进入发布包，未接入官方服务，也不能据此判断个人账号的实际登录状态或代理出口。
 
 - 导入含显示偏好数据的旧版加密备份，六个 Muse 分别返回已用 12%、18%、24%、30%、36%、42%，其中三个关闭轻量模式。重启前修改一项额度和两个头像，冷启动后九个账号均刷新。把测试间隔设为 1 分钟，全部六个 Muse 再次请求，变更的额度和头像生效。单号额度返回 HTTP 503 时保留上次读数，新头像仍能生效，重试取得新额度。
 - 四个 Hark 账号中有两个网页模式、两个轻量模式。导入、冷启动和一分钟定时刷新均取得全部读数。测试分别让三个账号返回无法解析的额度、HTTP 503、鉴权过期，核对每次只有一个错误、无残留加载状态，前两种保留上次读数，过期账号离线。恢复服务并逐个重试后，四个读数和头像正确。中文套餐名“专业版”曾在截取英文前缀时造成刷新崩溃，已加回归测试。
-- 三个 Dot 各接收一次 Hi。第二、三位的模拟服务改写回执 ID 和请求 ID，游标请求返回 HTTP 400。普通分页返回倒序消息，包括旧回复、重复记录和下一轮用户及助手消息。第三位在 45 秒后显示[提交待确认](screenshots/local-dot-pending.png)，第 50 秒开始提供回复，随后[自动补回](screenshots/local-dot-recovered.png)。最终只有 1 条用户消息和 3 条回复。另一次在待确认时重启，也自动补回，三个账号仍各发送一次。
+- 三个 Dot 各接收一次 Hi。第二、三位的模拟服务改写回执 ID 和请求 ID，游标请求返回 HTTP 400。普通分页返回倒序消息，包括旧回复、重复记录和下一轮用户及助手消息。查询成功且只返回用户消息时，保留待确认状态。游标单独返回没有时间或关联标识的片段时，需要再读普通分页确认发送边界。第三位在 45 秒后显示[提交待确认](screenshots/local-dot-pending.png)，第 50 秒开始提供回复，随后[自动补回](screenshots/local-dot-recovered.png)。最终只有 1 条用户消息和 3 条回复。另一次在待确认时重启，也自动补回，三个账号仍各发送一次。
 - 九个账号有九张不同的模拟头像。测试中把其他成员放在房间名单首位，按 ID 匹配第二位 Dot。换图后核对已有气泡、成员栏和账号列表。额外一次发送模拟 HTTP 503，错误行保留 POST 和状态码，单号鉴权过期只影响对应账号。
+
+#### Gemini 单聊、群聊和桌面网关
+
+第一次运行时两个账号都能通过本机模拟登录，调用 `send_direct_message` 却在发送前被拒绝。原来单聊发送、重试和网关各有一份旧的服务列表。改为共用 [协议服务判断](../../src-tauri/src/providers.rs)，为[单聊和重试](../../src-tauri/src/session_manager/direct_chat.rs)及[网关](../../src-tauri/src/session_manager/gateway.rs)补上回归测试。保活时若代理解析失败则跳过这一轮。
+
+用两份随机账号分别模拟获取会话参数和分帧应答。单聊连续两轮使用相同会话，随后两名成员在群里各用新会话回复一次，重启后消息仍在。另一次让第二轮返回 HTTP 503，核对报错和原消息重试。网关从两名成员各取一次回复，检查普通 JSON、SSE 和终止标记。以下三组请求数按两名账号的顺序排列。未用真实 Google 登录、附件或图像生成服务。
+
+~~~text
+Gemini both imported accounts checked. [1, 1]
+Two direct Gemini turns used exactly one backend thread.
+Fresh group sessions, zero duplicate sends and distinct replies for both Gemini members.
+Two direct turns and group messages persisted through restart.
+POSTs [3, 1] app fetches [4, 2]
+HTTP 503 surfaced, one retry reused the same thread, no duplicate messages.
+POSTs [3, 0] app fetches [3, 1]
+Latency: 2/2 个可用 Local 1 · 82 ms · 正常 / Local 2 · 58 ms · 正常 POSTs during tests: 0
+Unknown model rejected and normal completion from first account passed.
+SSE and round-robin passed, two accounts with one POST each, no duplicate delta.
+Gateway configuration and key persisted across restart.
+POSTs [1, 1] app fetches [3, 3]
+~~~
 
 #### Dot 单聊和本地网关
 
@@ -164,23 +186,23 @@ Counts 4 8 12 violations []
 <summary>Rust 实测输出，仅保留测试名称与统计</summary>
 
 ~~~text
-test browser_bridge::tests::origin_validation_allows_only_extensions ... ok
 test browser_bridge::tests::constant_time_eq_works ... ok
-test browser_bridge::tests::parse_browser_action_supports_fenced_and_raw_json ... ok
+test browser_bridge::tests::origin_validation_allows_only_extensions ... ok
 test desktop_tools::tests::app_guard_enforces_blocklist_and_allowlist ... ok
-test desktop_tools::tests::chat_desktop_step_caps_at_max_steps ... ok
-test browser_bridge::tests::risk_assessment_catches_password_payment_and_bad_schemes ... ok
 test desktop_tools::tests::classify_risk_matches_safety_policy ... ok
+test browser_bridge::tests::parse_browser_action_supports_fenced_and_raw_json ... ok
 test desktop_tools::tests::coordinate_normalization_maps_edges_and_origins ... ok
-test desktop_tools::tests::parse_desktop_action_blocks_supports_single_array_and_aliases ... ok
+test browser_bridge::tests::risk_assessment_catches_password_payment_and_bad_schemes ... ok
 test desktop_tools::tests::desktop_schemas_cover_all_eight_tools ... ok
+test desktop_tools::tests::chat_desktop_step_caps_at_max_steps ... ok
+test desktop_tools::tests::parse_desktop_action_blocks_supports_single_array_and_aliases ... ok
 test doc_extract::tests::extracts_docx_paragraphs_and_tables ... ok
-test desktop_tools::tests::webview_desktop_bridge_contains_rerender_and_history_dedup_guards ... ok
+test doc_extract::tests::extracts_xlsx_sheet_and_cells ... ok
+test group_orchestrator::tests::hark_commander_prompt_avoids_wrapper_jargon_and_emails ... ok
 test group_orchestrator::tests::non_hark_commander_prompt_uses_display_tags_instead_of_slot_letters ... ok
 test group_orchestrator::tests::parse_commander_plan_matches_disambiguated_display_tags_and_fullwidth_parens ... ok
 test group_orchestrator::tests::parse_inline_at_lines_fallback_works ... ok
 test group_orchestrator::tests::parse_json_dispatch_block_extracts_tasks_dedups_and_excludes_commander ... ok
-test group_orchestrator::tests::parse_slot_directives_disambiguates_same_alias_workers_and_multiline_bullets ... ok
 test group_orchestrator::tests::plain_reply_with_bare_letter_colon_returns_final_answer ... ok
 test group_orchestrator::tests::replace_slot_mentions_rewrites_hark_slots_safely ... ok
 test group_transport::tests::cli_args_placeholder_or_stdin_fallback ... ok
@@ -190,119 +212,123 @@ test group_transport::tests::prune_old_screenshots_preserves_initial_user_prompt
 test im_channel::tests::parse_qq_dispatch_handles_c2c_and_group_at ... ok
 test im_channel::tests::parse_wechat_inbound_handles_item_list_and_filters_bot_echo ... ok
 test im_channel::tests::whitelist_chunking_command_and_note_strip_work ... ok
-test doc_extract::tests::extracts_xlsx_sheet_and_cells ... ok
 test mcp_bridge::tests::desktop_tools_convert_to_mcp_schema_cleanly ... ok
 test mcp_bridge::tests::mcp_tool_namespacing_sanitizes_and_deduplicates ... ok
 test mcp_bridge::tests::parse_sse_or_json_rpc_handles_both_formats ... ok
-test group_orchestrator::tests::hark_commander_prompt_avoids_wrapper_jargon_and_emails ... ok
-test note_agent::tests::build_index_empty_and_non_empty ... ok
 test mcp_bridge::tests::sanitize_mcp_input_schema_strips_dollar_schema_and_ensures_object ... ok
-test note_agent::tests::resolve_note_by_exact_prefix_and_title ... ok
+test doc_extract::tests::prefers_pre_extracted_text_and_clips_long_docs ... ok
+test note_agent::tests::build_index_empty_and_non_empty ... ok
 test note_agent::tests::parse_single_array_envelope_and_limit ... ok
+test note_agent::tests::resolve_note_by_exact_prefix_and_title ... ok
 test platform::tests::classify_proxy_probe_status_rejects_blocked_and_gateway_errors ... ok
 test platform::tests::extract_identity_hint_from_cookies_handles_urlencoded_jwt_and_filters_noise ... ok
+test desktop_tools::tests::webview_desktop_bridge_contains_rerender_and_history_dedup_guards ... ok
+test group_orchestrator::tests::parse_slot_directives_disambiguates_same_alias_workers_and_multiline_bullets ... ok
 test platform::tests::parse_hark_callback_request_supports_get_post_and_options ... ok
 test platform::tests::parse_and_format_account_proxy_rules ... ok
-test platform::tests::parse_imported_cookies_supports_json_header_netscape_and_filters_domains ... ok
 test platform::tests::set_cookie_rfc1123_expires_and_domain_scope_match_rfc6265 ... ok
-test platform::tests::summarize_cookie_expiry_prioritizes_auth_cookies_and_ignores_noise ... ok
-test doc_extract::tests::prefers_pre_extracted_text_and_clips_long_docs ... ok
-test protocol_client::tests::classify_transport_hint_identifies_proxy_tunnel_and_timeout ... ok
-test portrait::tests::portrait_prefers_identified_agent_without_scraping_messages ... ok
-test protocol_client::tests::muse_first_party_media_url_includes_metaaivm ... ok
 test portrait::tests::dot_placeholder_needs_eyes_and_silhouette ... ok
-test protocol_client::tests::web_probe_cannot_request_an_arbitrary_origin_or_port ... ok
-test protocol_client::tests::profile_avatar_ignores_other_members_and_follows_changes ... ok
+test portrait::tests::portrait_prefers_identified_agent_without_scraping_messages ... ok
+test platform::tests::parse_imported_cookies_supports_json_header_netscape_and_filters_domains ... ok
 test protocol_client::tests::extract_markdown_media_deduplicates_and_classifies ... ok
-test protocol_cue::tests::cue_cookie_origin_and_attachment_kind_classification ... ok
-test protocol_cue::tests::extracts_cue_token_from_login_success_url_and_intent_uri ... ok
-test protocol_cue::tests::formats_ws_handshake_409_error_with_body ... ok
+test protocol_client::tests::muse_first_party_media_url_includes_metaaivm ... ok
+test protocol_client::tests::classify_transport_hint_identifies_proxy_tunnel_and_timeout ... ok
+test protocol_client::tests::profile_avatar_ignores_other_members_and_follows_changes ... ok
+test platform::tests::summarize_cookie_expiry_prioritizes_auth_cookies_and_ignores_noise ... ok
+test protocol_client::tests::web_probe_cannot_request_an_arbitrary_origin_or_port ... ok
 test protocol_cue::tests::extracts_session_id_cookie_and_uid_from_url ... ok
+test protocol_cue::tests::formats_ws_handshake_409_error_with_body ... ok
+test protocol_cue::tests::cue_cookie_origin_and_attachment_kind_classification ... ok
 test protocol_cue::tests::ignores_replayed_history_before_user_msg_ack ... ok
 test protocol_cue::tests::parses_list_agents_v2_profiles ... ok
-test protocol_cue::tests::ignores_waiting_snapshot_and_stale_status_updates ... ok
 test protocol_cue::tests::parses_session_view_events_and_turns_deduped_sorted ... ok
 test protocol_cue::tests::parses_socketio_message_and_accumulates_deltas ... ok
+test protocol_dot::followup::tests::accepted_echo_without_a_reply_is_pending_not_a_failed_read ... ok
 test protocol_dot::followup::tests::accepts_legacy_receipt_and_handles_timezone_offsets ... ok
 test protocol_dot::followup::tests::asb_claims_exact_turn_only ... ok
 test protocol_dot::followup::tests::asb_missing_turn_id_requires_the_client_id_and_never_takes_the_last_reply ... ok
-test protocol_dot::followup::tests::ignored_cursor_cannot_adopt_an_undated_fragment_before_another_user ... ok
+test protocol_cue::tests::extracts_cue_token_from_login_success_url_and_intent_uri ... ok
+test protocol_cue::tests::ignores_waiting_snapshot_and_stale_status_updates ... ok
+test protocol_dot::followup::tests::baseline_handles_both_rewritten_ids_without_stealing_neighbours ... ok
+test protocol_dot::followup::tests::cursor_alone_cannot_claim_an_undated_reply_without_a_boundary ... ok
 test protocol_dot::followup::tests::gateway_and_direct_replies_stop_at_the_next_user_even_on_an_exact_echo ... ok
-test protocol_dot::followup::tests::no_timestamps_reversed_rewritten_ids_and_attachment_only ... ok
 test protocol_dot::followup::tests::redirected_ack_and_visible_reply_with_matching_id_are_not_consumed_as_echo ... ok
+test protocol_dot::followup::tests::no_timestamps_reversed_rewritten_ids_and_attachment_only ... ok
 test protocol_dot::followup::tests::roleless_matching_request_empty_raw_and_split_parts_are_not_silenced ... ok
-test protocol_dot::tests::builds_desktop_headers_for_backend_api_and_asb ... ok
 test protocol_dot::followup::tests::unanchored_and_adjacent_foreign_turns_are_not_adopted ... ok
+test protocol_dot::tests::builds_desktop_headers_for_backend_api_and_asb ... ok
 test protocol_dot::tests::confirmed_room_reply_does_not_skip_dot_item_with_generation_when_uid_differs ... ok
-test protocol_dot::tests::confirmed_room_reply_handles_empty_dot_uids_missing_sent_id_and_baseline_fallback ... ok
+test protocol_dot::tests::dot_403_distinguishes_expired_credentials_from_plan_permissions ... ok
 test protocol_dot::tests::dot_asb_auth_and_transport_errors_are_distinct ... ok
 test protocol_dot::tests::dot_avatar_is_scoped_to_exact_profile_even_in_a_shared_room ... ok
-test protocol_dot::tests::dot_403_distinguishes_expired_credentials_from_plan_permissions ... ok
-test protocol_dot::followup::tests::baseline_handles_both_rewritten_ids_without_stealing_neighbours ... ok
-test protocol_dot::tests::extracts_media_from_second_room_message_and_ignores_avatar ... ok
+test protocol_dot::tests::confirmed_room_reply_handles_empty_dot_uids_missing_sent_id_and_baseline_fallback ... ok
+test protocol_dot::followup::tests::ignored_cursor_cannot_adopt_an_undated_fragment_before_another_user ... ok
 test protocol_dot::tests::extracts_dot_avatar_candidates_and_encodes_data_url ... ok
 test protocol_dot::tests::generates_pkce_authorize_url_and_parses_callback_inputs ... ok
+test protocol_dot::tests::extracts_media_from_second_room_message_and_ignores_avatar ... ok
 test protocol_dot::tests::nested_live_dot_portrait_beats_generic_tbo_sprite ... ok
-test protocol_dot::tests::extracts_room_dot_reply_and_filters_hidden_analysis_or_self ... ok
 test protocol_dot::tests::parses_attach_ndjson_camel_and_snake_envelopes ... ok
+test protocol_dot::tests::extracts_room_dot_reply_and_filters_hidden_analysis_or_self ... ok
+test protocol_dot::tests::parses_jwt_chatgpt_claims_and_thread_urls ... ok
 test protocol_dot::tests::parses_read_thread_history_messages ... ok
 test protocol_dot::tests::parses_wham_usage_windows_credits_and_dot_bucket ... ok
 test protocol_dot::tests::prefers_download_url_and_extracts_file_id_and_json_url ... ok
 test protocol_gemini::tests::cookie_detection_and_rotation_merge_work ... ok
-test protocol_dot::tests::selects_aeon_dot_profile_and_rejects_codex_fallback ... ok
-test protocol_dot::tests::parses_jwt_chatgpt_claims_and_thread_urls ... ok
 test protocol_gemini::tests::html_session_token_and_email_extraction_work ... ok
 test protocol_gemini::tests::persisted_rotated_cookie_matches_psid_and_backoff_works ... ok
 test protocol_gemini::tests::thread_state_roundtrip_and_stream_frame_parsing_work ... ok
+test protocol_dot::tests::selects_aeon_dot_profile_and_rejects_codex_fallback ... ok
 test protocol_hark::tests::apply_hark_snapshot_and_patch_extracts_text_and_artifacts ... ok
 test protocol_hark::tests::billing_keeps_localized_plan_names_and_counts_without_limits ... ok
 test protocol_hark::tests::hark_approval_frame_triggers_error_state ... ok
 test protocol_hark::tests::hark_desktop_oauth_pkce_and_cookie_serialization ... ok
-test protocol_hark::tests::hark_snapshot_and_patch_extracts_attachments_with_s3_key ... ok
 test protocol_hark::tests::parse_hark_billing_summary_extracts_daily_and_monthly_meters ... ok
-test protocol_muse::drawer::tests::native_muse_rows_filter_archives_sort_pins_and_reject_foreign_links ... ok
+test protocol_hark::tests::hark_snapshot_and_patch_extracts_attachments_with_s3_key ... ok
 test protocol_muse::drawer::tests::split_sidebar_envelopes_preserve_markers_and_ids ... ok
-test protocol_muse::portrait::tests::muse_page_uses_own_profile_without_contact_or_history_images ... ok
-test protocol_muse::sharky_sessions::tests::member_scoped_binding_rejects_old_main_and_copied_sessions ... ok
+test protocol_muse::drawer::tests::native_muse_rows_filter_archives_sort_pins_and_reject_foreign_links ... ok
 test protocol_muse::sharky_sessions::tests::broadcast_and_history_do_not_leak_main_or_neighbouring_turns ... ok
+test protocol_muse::sharky_sessions::tests::member_scoped_binding_rejects_old_main_and_copied_sessions ... ok
 test protocol_muse::tests::build_muse_approval_request_ignores_deny_always_scope ... ok
+test protocol_muse::portrait::tests::muse_page_uses_own_profile_without_contact_or_history_images ... ok
 test protocol_muse::tests::extract_current_turn_history_reply_text_matches_sent_node_only ... ok
 test protocol_muse::tests::detect_mime_and_collect_multi_bubble_transcript_media ... ok
 test protocol_muse::tests::extract_variants_bracket_tags_subagent_and_history_turn_scoping ... ok
 test protocol_muse::tests::filters_user_uploaded_png_and_extracts_muse_video_outputs ... ok
-test protocol_muse::tests::muse_quota_never_succeeds_on_unusable_input ... ok
 test protocol_muse::tests::muse_user_matches_checks_all_identifier_fields ... ok
+test protocol_muse::tests::muse_quota_never_succeeds_on_unusable_input ... ok
 test protocol_muse::tests::parse_muse_subscription_rsc_extracts_usage_and_topup ... ok
+test protocol_muse::tests::pb_codec_roundtrip_and_noise_pattern_valid ... ok
 test protocol_muse::tests::normalize_daemon_path_and_extract_resources_and_tool_call_metadata ... ok
 test protocol_muse::tests::stale_subagent_state_resets_on_new_root_bubble_and_terminal_tool_keeps_settle ... ok
-test protocol_muse::tests::pb_codec_roundtrip_and_noise_pattern_valid ... ok
 test protocol_muse::tests::studio_history_captures_followup_async_video_across_execution_id ... ok
 test protocol_muse::tests::studio_history_extraction_and_isolated_session_payload_work ... ok
-test protocol_muse::tests::studio_history_handles_desc_seq_and_missing_node_id_fallback ... ok
-test protocol_xiaodou::tests::extract_session_picks_valid_cookie ... ok
-test protocol_xiaodou::tests::parse_quota_summary_handles_blance_and_incentive ... ok
 test protocol_muse::tests::waiting_for_subagents_and_multi_bubble_accumulation ... ok
+test protocol_xiaodou::tests::extract_session_picks_valid_cookie ... ok
+test protocol_muse::tests::studio_history_handles_desc_seq_and_missing_node_id_fallback ... ok
+test protocol_xiaodou::tests::parse_quota_summary_handles_blance_and_incentive ... ok
 test protocol_xiaodou::tests::parse_quota_summary_marks_exhausted ... ok
 test protocol_xiaodou::tests::parse_set_cookie_and_qr_status_mapping ... ok
+test protocol_xiaodou::tests::sse_accumulator_captures_auth_error ... ok
 test protocol_xiaodou::tests::sse_accumulator_ignores_user_echo_and_merges_assistant_chunks ... ok
 test protocol_xiaodou::tests::sse_accumulator_merges_streamed_code_block_chunks ... ok
-test mcp_bridge::tests::stdio_mcp_session_persists_state_across_multiple_tool_calls ... ok
-test protocol_xiaodou::tests::sse_accumulator_captures_auth_error ... ok
-test protocol_xiaodou::tests::xiaodou_root_cookie_normalization_mirrors_subdomains_without_duplicates ... ok
-test protocol_xiaodou::tests::xiaodou_extracts_image_video_and_document_blocks ... ok
 test protocol_xiaodou::tests::sse_accumulator_preserves_first_chunk_on_patch_type_2 ... ok
+test protocol_xiaodou::tests::xiaodou_extracts_image_video_and_document_blocks ... ok
+test protocol_xiaodou::tests::xiaodou_root_cookie_normalization_mirrors_subdomains_without_duplicates ... ok
 test protocol_xiaodou::tests::xor_mix_and_mobile_normalization ... ok
 test proxy_bridge::tests::pool_router_respects_preferred_index_pinning_and_dynamic_rotation ... ok
-test proxy_bridge::tests::system_proxy_matcher_resolves_http_and_ipv6_connect_target ... ok
-test self_hosted_sync::tests::device_name_has_no_diehao_prefix_and_hw_id_is_stable ... ok
-test self_hosted_sync::tests::normalize_self_hosted_url_and_ws_conversion ... ok
 test proxy_bridge::tests::socks5_bridge_supports_no_auth_and_user_pass_auth ... ok
 test proxy_bridge::tests::pool_router_fails_over_and_blocks_direct_when_all_dead ... ok
+test self_hosted_sync::tests::device_name_has_no_diehao_prefix_and_hw_id_is_stable ... ok
+test self_hosted_sync::tests::normalize_self_hosted_url_and_ws_conversion ... ok
+test proxy_bridge::tests::system_proxy_matcher_resolves_http_and_ipv6_connect_target ... ok
+test mcp_bridge::tests::stdio_mcp_session_persists_state_across_multiple_tool_calls ... ok
 test self_hosted_sync::tests::remote_control_sync_event_variants_roundtrip ... ok
 test session_manager::account_refresh::tests::all_six_mobile_web_accounts_are_eligible_on_startup_and_timer ... ok
 test session_manager::account_refresh::tests::imported_profiles_are_checked_before_webview_login_and_skip_explicit_logout ... ok
 test session_manager::account_refresh::tests::old_refresh_cannot_clear_a_newer_import_or_route_check ... ok
 test session_manager::batch::tests::local_import_bounds_expiry_domain_and_duplicate_order ... ok
+test session_manager::direct_chat::send_and_retry_share_the_protocol_provider_gate ... ok
+test session_manager::gateway::tests::gateway_accepts_gemini_but_never_external_or_web_only_accounts ... ok
 test session_manager::gateway::tests::local_only_round_robin_failover_and_model_validation ... ok
 test session_manager::gateway::tests::real_loopback_models_auth_completions_and_stream ... ok
 test session_manager::group_tasks::tests::overnight_quiet_hours_and_persistent_once_only_reminders ... ok
@@ -357,10 +383,10 @@ test site_adapters::tests::remote_signed_adapters_verify_and_three_layer_merge .
 test storage::database::tests::corrupt_database_stops_writes_and_reports_error ... ok
 test storage::database::tests::filter_history_deduplicates_already_archived_messages_on_sync ... ok
 test storage::database::tests::find_sync_blob_sha256_locates_media_in_cold_history ... ok
-test self_hosted_sync::tests::sync_event_payload_encrypt_decrypt_roundtrip_and_wrong_passphrase ... ok
 test storage::database::tests::interrupted_streaming_task_recovers_and_pins_cache_window ... ok
 test storage::database::tests::legacy_json_migrates_to_sqlite_and_creates_backup ... ok
 test storage::database::tests::relay_limits_are_per_group_and_survive_database_reopen ... ok
+test storage::database::tests::sliding_window_history_pagination_and_include_history ... ok
 test storage::dedicated::tests::preset_label_uses_complete_region_and_node_number ... ok
 test storage::sharky_prompt_migration_respects_edited_and_deleted_commands ... ok
 test storage::tests::computer_use_local_brain_agent_keys_normalization_and_roundtrip ... ok
@@ -379,7 +405,7 @@ test storage::tests::migrate_proxy_url_accepts_camel_snake_and_malformed_types .
 test storage::tests::migrate_topics_templates_and_webdav_auto_sync ... ok
 test storage::tests::migrate_webdav_extra_fields_and_corrupt_note_resilience ... ok
 test storage::tests::parse_cue_role_uuid_commander_and_notes_roundtrip ... ok
-test storage::database::tests::sliding_window_history_pagination_and_include_history ... ok
+test self_hosted_sync::tests::sync_event_payload_encrypt_decrypt_roundtrip_and_wrong_passphrase ... ok
 test self_hosted_sync::tests::sync_blob_envelope_deterministic_roundtrip_and_wrong_passphrase ... ok
 test sync_bundle::tests::extract_github_gist_handles_inline_and_truncated ... ok
 test sync_bundle::tests::github_gist_raw_url_whitelist_rejects_untrusted_hosts ... ok
@@ -390,7 +416,7 @@ test updater::tests::sharky_tag_upgrades_older_installs_without_looping_on_the_s
 test sync_bundle::tests::cloud_sync_config_uri_roundtrip ... ok
 test session_manager::tests::legacy_maam_restores_six_uuids_before_dedicated_proxy_is_supplied ... ok
 test sync_bundle::tests::encrypt_decrypt_roundtrip_and_wrong_passphrase ... ok
-test result: ok. 226 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 9.23s
+test result: ok. 230 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 10.19s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
 ~~~

@@ -8,7 +8,7 @@
 
 [安装包和校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.2-sharky) · [从 6270524 起的改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/6270524...v0.9.2-sharky) · [双亲合并提交](https://github.com/Sharky0209/multi-agent-account-manager/commit/00ed16d72cddb3a8e2fcb6afa25a3574130aed8a)
 
-合并上游 68 个变更路径。保留 Gemini 协议及浏览器登录、消息和备份适配，保留上游 Muse 和 Dot 的新协议路径，并接回 Sharky 的身份、会话和任务状态。更新检查指向此 fork。移除的社群、赞助入口未重新引入。发布应用标签不会触发上游同步服务器镜像发布。
+合并上游 68 个变更路径。保留 Gemini 协议及浏览器登录、消息和备份适配。修复了 Gemini 登录成功后仍无法单聊、重试或加入网关账号池的问题，详见[桌面进程测试](verification.md#gemini-单聊群聊和桌面网关)。上游 Muse 和 Dot 的新协议路径也接回了 Sharky 的身份、会话和任务状态。更新检查指向此 fork。移除的社群、赞助入口未重新引入。发布应用标签不会触发上游同步服务器镜像发布。
 
 | 现象 | 原因与改动 | 核验位置 |
 | --- | --- | --- |
@@ -16,9 +16,11 @@
 | 底栏悬空 | 旧底栏浮在滚动内容上，底部安全区和容器没有共用一个边界。改为屏幕高度内的独立底行，底色延伸至安全区，只有上方列表滚动。 | [布局](../../src/ocean.css)、[三页触底测试](../../scripts/sharky-views.mjs) |
 | 左抽屉一直等待 | 原逻辑直接打开自建面板，未验证网页侧栏能否展开，异步链缺少最终超时。现在先驱动 Muse 网页侧栏，验证它确已显示。失败后才读会话，按请求号交付结果，过时回调丢弃。会话获取限时 17 秒，原生端 20 秒兜底，可重试。 | [网页手势](../../src-tauri/src/session_manager/muse_sidebar.js)、[切换与取数](../../src-tauri/src/session_manager/mobile_pool.rs)、[原生共用面板](../../src-tauri/plugins/account-session/src/drawer.html) |
 | Denver 没有固定节点 | 旧绑定依赖原始池和节点 ID。订阅重建、分开导入或仅提供节点名称会丢失对应关系。启动、导入、编辑代理池时重新匹配唯一、启用的蓝快美国 15Z，保留已指定的有效固定节点。重名或缺失时点「配置节点」，禁用时不自动换线。 | [匹配规则](../../src-tauri/src/storage/dedicated.rs)、[账号和代理](../../src-tauri/src/session_manager/accounts_proxy.rs) |
-| Dot 长时间待确认 | 服务可能改写回执，使用嵌套、倒序、缺角色或分片消息。旧判定漏掉这些回复。保留发送前边界，核对回执、用户消息和下一轮边界，去重，后台仅查原请求。明确显示 POST、查询与登录错误。 | [消息归一化](../../src-tauri/src/protocol_dot/room.rs)、[回复核对](../../src-tauri/src/protocol_dot/followup.rs)、[后台补取](../../src-tauri/src/session_manager/group_chat.rs) |
+| Dot 长时间待确认 | 服务可能改写回执，使用嵌套、倒序、缺角色或分片消息。旧判定漏掉这些回复，也会把已接收、还没生成回复的正常等待报成查询失败。保留发送前边界，核对回执、用户消息和下一轮边界，去重，后台仅查原请求。明确显示 POST、查询与登录错误。 | [消息归一化](../../src-tauri/src/protocol_dot/room.rs)、[回复核对](../../src-tauri/src/protocol_dot/followup.rs)、[后台补取](../../src-tauri/src/session_manager/group_chat.rs) |
 
 ## 新界面
+
+[下载离线对照页](https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.2-sharky/Sharky-views.html)后在浏览器中打开，可查看九张截图，也可选择原始 `sharky-mockups.zip` 进行并排比较。方向稿在本机解压，页面不向网络发送数据。
 
 下图来自生产前端及原生插件内置的抽屉页面。使用虚构的本地账号、头像、额度和会话。抽屉图保留了未覆盖区域，未模拟手机系统、第三方网页或真实登录状态。官方会话侧栏本身由 Muse 提供。
 

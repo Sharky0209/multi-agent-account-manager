@@ -23,6 +23,7 @@ A cross-platform (macOS / Windows / Android / iOS) multi-account isolation, mult
 | **Cue · Manus (`cue.im`)** | Enabled | Native RPC + Socket.IO streaming, Google OAuth auto-login, multi-role support (official Cloud Agents + isolated local custom roles), daily/extra credits sync |
 | **Xiaodou · Doubao (Native)** | Enabled | Pure native streaming protocol for direct & group chats; sign in via SMS OTP, app QR scan, or Cookie without loading the web page |
 | **ChatGPT · Dot** | Enabled | Official OpenAI OAuth PKCE (`localhost:1455` auto-callback), native `aeon` protocol for direct/group chat, real-time 5h/weekly limits & Credits sync |
+| **Gemini** | Enabled | Native direct and group chat, retry, and the local desktop gateway. Sign in with an external browser on desktop or import your own session on mobile. |
 | **Instinct / Grok Bot** | Web Isolated | Built-in container isolation and per-account proxy routing (`app.instinct.com`, `x.com/i/chat`, with Cookie import support) |
 | **Built-in Brain / External API / CLI / Custom Sites** | Direct & Group | Built-in Brain with Vision, Computer Use & MCP tools; OpenAI-compatible APIs (auto model fetch), local CLI agents, and isolated custom web apps (ChatGPT, Claude, Gemini, etc.) |
 

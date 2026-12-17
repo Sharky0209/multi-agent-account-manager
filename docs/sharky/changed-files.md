@@ -4,7 +4,7 @@
 
 ## 从上次 Sharky 真机验收版开始
 
-相对 [`6270524`](https://github.com/Sharky0209/multi-agent-account-manager/compare/6270524...v0.9.2-sharky) 共 115 个文件，新增 23、修改 92、移除 0。移除项目链接到原提交。
+相对 [`6270524`](https://github.com/Sharky0209/multi-agent-account-manager/compare/6270524...v0.9.2-sharky) 共 121 个文件，新增 23、修改 98、移除 0。移除项目链接到原提交。
 
 | 变更 | 路径 |
 | --- | --- |
@@ -21,6 +21,8 @@
 | M | [`docs/sharky/screenshots/desktop-group.png`](../../docs/sharky/screenshots/desktop-group.png) |
 | M | [`docs/sharky/screenshots/desktop-quote.png`](../../docs/sharky/screenshots/desktop-quote.png) |
 | M | [`docs/sharky/screenshots/desktop-tools.png`](../../docs/sharky/screenshots/desktop-tools.png) |
+| M | [`docs/sharky/screenshots/local-dot-pending.png`](../../docs/sharky/screenshots/local-dot-pending.png) |
+| M | [`docs/sharky/screenshots/local-dot-recovered.png`](../../docs/sharky/screenshots/local-dot-recovered.png) |
 | M | [`docs/sharky/screenshots/mobile-batch.png`](../../docs/sharky/screenshots/mobile-batch.png) |
 | M | [`docs/sharky/screenshots/mobile-contacts.png`](../../docs/sharky/screenshots/mobile-contacts.png) |
 | M | [`docs/sharky/screenshots/mobile-denver.png`](../../docs/sharky/screenshots/mobile-denver.png) |
@@ -33,6 +35,9 @@
 | M | [`docs/sharky/screenshots/mobile-swipe.png`](../../docs/sharky/screenshots/mobile-swipe.png) |
 | M | [`docs/sharky/screenshots/mobile-tasks.png`](../../docs/sharky/screenshots/mobile-tasks.png) |
 | M | [`docs/sharky/screenshots/mobile-unlimited.png`](../../docs/sharky/screenshots/mobile-unlimited.png) |
+| M | [`docs/sharky/screenshots/native-260-hops.png`](../../docs/sharky/screenshots/native-260-hops.png) |
+| M | [`docs/sharky/screenshots/native-3-hops.png`](../../docs/sharky/screenshots/native-3-hops.png) |
+| M | [`docs/sharky/screenshots/native-unlimited.png`](../../docs/sharky/screenshots/native-unlimited.png) |
 | A | [`docs/sharky/screenshots/review-accounts.png`](../../docs/sharky/screenshots/review-accounts.png) |
 | A | [`docs/sharky/screenshots/review-contacts.png`](../../docs/sharky/screenshots/review-contacts.png) |
 | A | [`docs/sharky/screenshots/review-group.png`](../../docs/sharky/screenshots/review-group.png) |
@@ -97,6 +102,7 @@
 | M | [`src-tauri/src/session_manager/bridges_im.rs`](../../src-tauri/src/session_manager/bridges_im.rs) |
 | M | [`src-tauri/src/session_manager/cloud_sync.rs`](../../src-tauri/src/session_manager/cloud_sync.rs) |
 | M | [`src-tauri/src/session_manager/direct_chat.rs`](../../src-tauri/src/session_manager/direct_chat.rs) |
+| M | [`src-tauri/src/session_manager/gateway.rs`](../../src-tauri/src/session_manager/gateway.rs) |
 | M | [`src-tauri/src/session_manager/group_chat.rs`](../../src-tauri/src/session_manager/group_chat.rs) |
 | M | [`src-tauri/src/session_manager/group_execution.rs`](../../src-tauri/src/session_manager/group_execution.rs) |
 | M | [`src-tauri/src/session_manager/media_cache.rs`](../../src-tauri/src/session_manager/media_cache.rs) |
