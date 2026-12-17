@@ -65,8 +65,8 @@ impl SessionManager {
     self.enqueue_account_refresh(app, keys);
   }
 
-  // Imported accounts begin in Unknown state. Check just the successfully
-  // written profiles without opening a page or delaying the import response.
+  // A profile can be new or already signed in on this device. Resolve the
+  // current credentials only after the import has finished writing them.
   pub(super) fn enqueue_account_refresh(self: &Arc<Self>, app: &AppHandle, keys: Vec<AccountKey>) {
     if keys.is_empty() {
       return;
@@ -149,6 +149,8 @@ impl SessionManager {
     }
     let error = match result {
       Ok(st) => {
+        #[cfg(mobile)]
+        let probe = st.avatar.is_none() && (key.provider_id.is_hark() || key.provider_id.is_muse());
         self
           .apply_detected_metadata(
             app,
@@ -162,6 +164,10 @@ impl SessionManager {
             st.detail,
           )
           .await;
+        #[cfg(mobile)]
+        if probe {
+          self.schedule_portrait_probe(app, key.clone());
+        }
         #[cfg(target_os = "macos")]
         self
           .refresh_account_cookie_expiry(app, key.clone(), emit_notice)
@@ -249,8 +255,7 @@ impl SessionManager {
       )
     };
     let p = proxy.as_ref();
-    let cookie = if key.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile)
-    {
+    let cookie = if key.provider_id.is_dot() && crate::protocol_dot::has_oauth_credentials(&profile) {
       String::new()
     } else {
       self
@@ -265,9 +270,8 @@ impl SessionManager {
     }
     let (name, avatar, text, percent, detail) = if key.provider_id.is_muse() {
       let profile = checked(crate::protocol_muse::checked_profile(p, &cookie).await)?;
-      let picture = crate::protocol_client::profile_avatar_url(&profile);
       let (avatar, quota) = tokio::join!(
-        account_avatar(p, &key.provider_id, &cookie, picture),
+        crate::protocol_muse::profile_image(p, &cookie, &profile),
         crate::protocol_muse::fetch_account_status(p, &cookie),
       );
       return match checked(quota) {
@@ -279,7 +283,7 @@ impl SessionManager {
           detail: s.quota_detail,
           quota_error: None,
         }),
-        Err(RefreshError::Request(reason)) if avatar.is_some() => Ok(Status {
+        Err(RefreshError::Request(reason)) => Ok(Status {
           name: None,
           avatar,
           text: None,
@@ -291,13 +295,14 @@ impl SessionManager {
       };
     } else if key.provider_id.is_hark() {
       let s = checked(crate::protocol_hark::fetch_account_status(p, &cookie).await)?;
-      (
-        s.email.or(s.name),
-        s.avatar_url,
-        s.quota_text,
-        s.quota_percent,
-        s.quota_detail,
-      )
+      return Ok(Status {
+        name: s.email.or(s.name),
+        avatar: account_avatar(p, &key.provider_id, &cookie, s.avatar_url).await,
+        text: s.quota_text,
+        percent: s.quota_percent,
+        detail: s.quota_detail,
+        quota_error: s.quota_error,
+      });
     } else if key.provider_id.is_xiaodou() {
       let s = checked(crate::protocol_xiaodou::fetch_account_status(p, &cookie).await)?;
       (
@@ -308,9 +313,9 @@ impl SessionManager {
         s.quota_detail,
       )
     } else if key.provider_id.is_gemini() {
-      let s = checked(crate::protocol_gemini::resolve_session_info(
-        &profile, &key.uuid, p, &cookie, true,
-      ).await)?;
+      let s = checked(
+        crate::protocol_gemini::resolve_session_info(&profile, &key.uuid, p, &cookie, true).await,
+      )?;
       (s.email.or(s.display_name), s.avatar_url, None, None, None)
     } else if key.provider_id.is_dot() {
       let s = checked(crate::protocol_dot::resolve_session_info(&profile, p, &cookie).await)?;

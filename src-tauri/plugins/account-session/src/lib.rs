@@ -611,3 +611,31 @@ pub async fn download_and_install_apk(
     .await
     .map_err(|e| e.to_string())
 }
+
+/// A private Rust-to-native command. Account pages have no IPC handler for it.
+#[cfg(mobile)]
+pub async fn probe_portrait(
+  app: &AppHandle,
+  uuid: &str,
+  entry_url: &str,
+  proxy_url: Option<String>,
+  timezone_init_script: Option<String>,
+  script: String,
+) -> Result<Option<String>, String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  let response = bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "probePortrait",
+      serde_json::json!({ "uuid": uuid, "entryUrl": entry_url,
+      "proxyUrl": proxy_url, "timezoneInitScript": timezone_init_script, "script": script }),
+    )
+    .await
+    .map_err(|_| "读取账号头像失败".to_string())?;
+  Ok(
+    response["portrait"]
+      .as_str()
+      .filter(|s| !s.is_empty() && s.len() < 480_000)
+      .map(str::to_string),
+  )
+}

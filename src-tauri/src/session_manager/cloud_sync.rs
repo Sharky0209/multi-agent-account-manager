@@ -397,6 +397,9 @@ impl SessionManager {
     let mut merged_mcp_servers = 0usize;
     let mut restored_app_config = false;
     let mut proxy_changed_keys: Vec<AccountKey> = Vec::new();
+    // A legacy .maam can merge metadata into an already signed-in profile
+    // without rewriting any cookies. Keep these two sets independent.
+    let mut imported_keys = Vec::<AccountKey>::new();
     let mut pending_cookie_writes: Vec<(
       AccountKey,
       ProviderSpec,
@@ -620,6 +623,10 @@ impl SessionManager {
         }) {
           continue;
         }
+        imported_keys.push(AccountKey {
+          provider_id: incoming.provider_id.clone(),
+          uuid: incoming.uuid.clone(),
+        });
         let proxy_valid = if include_proxy && platform::SUPPORTS_ACCOUNT_PROXY {
           incoming
             .proxy_url
@@ -710,7 +717,8 @@ impl SessionManager {
               provider_id: existing.provider_id.clone(), uuid: existing.uuid.clone()
             });
           }
-          if existing.avatar_url.is_none() && incoming.avatar_url.is_some() {
+          if existing.avatar_url.is_none() && incoming.avatar_url.is_some()
+            && !(incoming.provider_id.is_dot() && incoming.avatar_url.as_deref().is_some_and(crate::portrait::cached_default)) {
             existing.avatar_url = incoming.avatar_url;
           }
           if incoming.lightweight_chat
@@ -1553,36 +1561,13 @@ impl SessionManager {
       .await;
     }
 
-    let mut web_profiles = Vec::new();
-    for key in &refreshed_keys {
-      if key.provider_id.is_cue() {
-        let _ = self.refresh_cue_account_status(app, &key.uuid).await;
-      } else if key.provider_id.is_xiaodou()
-        || key.provider_id.is_dot()
-        || key.provider_id.is_gemini()
-      {
-        let _ = self
-          .refresh_lightweight_account_status(app, key.clone(), false)
-          .await;
-      } else if key.provider_id.is_hark() || key.provider_id.is_muse() {
-        let is_lightweight = {
-          let locked = self.inner.lock().await;
-          locked
-            .store
-            .accounts
-            .iter()
-            .any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid && a.lightweight_chat)
-        };
-        if is_lightweight {
-          let _ = self
-            .refresh_lightweight_account_status(app, key.clone(), false)
-            .await;
-        } else {
-          web_profiles.push(key.clone());
-        }
-      }
-    }
-    self.enqueue_account_refresh(app, web_profiles);
+    // The shared queue is bounded and rechecks the provider and auth state.
+    // Do not make imports wait for each service, or pin them to the first
+    // account with a stalled session. A skipped cookie write is not a login.
+    imported_keys.extend(refreshed_keys.iter().cloned());
+    let mut seen = HashSet::new();
+    imported_keys.retain(|key| seen.insert(key.clone()));
+    self.enqueue_account_refresh(app, imported_keys);
 
     #[cfg(desktop)]
     for key in &refreshed_keys {

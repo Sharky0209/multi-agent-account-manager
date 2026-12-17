@@ -276,6 +276,22 @@ async function checkNativeScripts() {
   const cdn = "https://scontent.fbcdn.net/new.png";
   assert.equal(await load(cdn), cdn);
   assert.equal(await p.evaluate(() => window.readPortrait()), "");
+  const drawn = await p.evaluate(() => {
+    const nav = document.querySelector("nav");
+    nav.innerHTML = '<div data-hatch-avatar-host><canvas width="72" height="72"></canvas></div>';
+    const ctx = nav.querySelector("canvas").getContext("2d");
+    ctx.fillStyle = "#29e3c7"; ctx.fillRect(0, 0, 72, 72);
+    const a = window.readPortrait(true);
+    ctx.fillStyle = "#cf85e2"; ctx.fillRect(0, 0, 72, 72);
+    return [a, window.readPortrait(true)];
+  });
+  assert.match(drawn[0], /^data:image\//);
+  assert.notEqual(drawn[0], drawn[1]);
+  const background = await p.evaluate(() => {
+    document.querySelector("nav").innerHTML = '<div data-hatch-media-owner="avatar-layer" style="background-image:url(/portrait.png)"></div>';
+    return window.readPortrait(true);
+  });
+  assert.equal(background, "https://muse.ai/portrait.png");
   const jump = await readFile("src-tauri/src/session_manager/session_jump.js", "utf8");
   const openSession = args => p.evaluate(jump.replace("__SHARKY_SESSION__", () => JSON.stringify(args)));
   await p.evaluate(() => {

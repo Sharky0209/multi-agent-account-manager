@@ -11,6 +11,7 @@ mod im_channel;
 mod mcp_bridge;
 mod note_agent;
 mod platform;
+mod portrait;
 mod protocol_client;
 mod protocol_cue;
 mod protocol_dot;

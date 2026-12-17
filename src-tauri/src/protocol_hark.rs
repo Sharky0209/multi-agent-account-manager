@@ -13,6 +13,7 @@ const HARK_API_BASE: &str = "https://app.hark.com/api";
 
 #[derive(Debug, Clone)]
 pub struct HarkAccountStatus {
+  pub quota_error: Option<String>,
   pub avatar_url: Option<String>,
   pub email: Option<String>,
   pub name: Option<String>,
@@ -361,7 +362,11 @@ pub async fn fetch_account_status(
   let Ok(sess_val) = serde_json::from_str::<Value>(trimmed) else {
     return ProtocolOutcome::FallbackWebView("Hark 会话响应解析失败".to_string());
   };
-  if sess_val.get("user").is_none() && sess_val.get("session").is_none() {
+  let sess_val = sess_val
+    .get("data")
+    .filter(|v| v.is_object())
+    .unwrap_or(&sess_val);
+  if !sess_val["user"].is_object() && !sess_val["session"].is_object() {
     return ProtocolOutcome::NeedsAuth("Hark 会话无效".to_string());
   }
   let mut email = sess_val
@@ -378,53 +383,74 @@ pub async fn fetch_account_status(
     .filter(|s| !s.is_empty())
     .map(ToString::to_string);
 
-  let mut avatar_url = crate::protocol_client::profile_avatar_url(&sess_val);
-  let bill_resp = match client.get(format!("{HARK_API_BASE}/billing/summary"))
-    .headers(hark_headers(cookie_header)).send().await
-  {
-    Ok(resp) => resp,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Hark 额度请求失败：{}",
-      crate::protocol_client::format_reqwest_error(&e))),
-  };
-  let code = bill_resp.status().as_u16();
-  if matches!(code, 401 | 403) { return ProtocolOutcome::NeedsAuth("Hark 登录已过期".into()); }
-  if !bill_resp.status().is_success() {
-    return ProtocolOutcome::FallbackWebView(format!("Hark 额度接口返回 HTTP {code}"));
-  }
-  let Some((quota_text, quota_percent, detail)) = bill_resp.json::<Value>().await.ok()
-    .and_then(|v| parse_hark_billing_summary(&v)) else {
-    return ProtocolOutcome::FallbackWebView("Hark 额度明细缺失或格式无法识别".into());
-  };
-  let quota_detail = Some(detail);
-
-  if email.is_none() || avatar_url.is_none() {
-    if let Ok(prof_resp) = client
+  let mut avatar_url = crate::protocol_client::profile_avatar_url(sess_val);
+  let profile = async {
+    if email.is_some() && avatar_url.is_some() {
+      return None;
+    }
+    let resp = client
       .get(format!("{HARK_API_BASE}/profile"))
+      .headers(hark_headers(cookie_header))
+      .timeout(Duration::from_secs(8))
+      .send()
+      .await
+      .ok()?;
+    if !resp.status().is_success() {
+      return None;
+    }
+    resp.json::<Value>().await.ok()
+  };
+  let billing = async {
+    let bill_resp = client
+      .get(format!("{HARK_API_BASE}/billing/summary"))
       .headers(hark_headers(cookie_header))
       .send()
       .await
-    {
-      if prof_resp.status().is_success() {
-        if let Ok(prof_val) = prof_resp.json::<Value>().await {
-          avatar_url = crate::protocol_client::profile_avatar_url(&prof_val).or(avatar_url);
-          email = prof_val
-            .get("email")
-            .and_then(|v| v.as_str())
-            .map(|s| s.trim().to_ascii_lowercase())
-            .filter(|s| s.contains('@')).or(email);
-          if name.is_none() {
-            name = prof_val
-              .get("name")
-              .and_then(|v| v.as_str())
-              .map(str::trim)
-              .filter(|s| !s.is_empty())
-              .map(ToString::to_string);
-          }
-        }
-      }
+      .map_err(|e| {
+        format!(
+          "Hark 额度请求失败：{}",
+          crate::protocol_client::format_reqwest_error(&e)
+        )
+      })?;
+    let code = bill_resp.status().as_u16();
+    if matches!(code, 401 | 403) {
+      return Ok(None);
+    }
+    if !bill_resp.status().is_success() {
+      return Err(format!("Hark 额度接口返回 HTTP {code}"));
+    }
+    let quota = bill_resp
+      .json::<Value>()
+      .await
+      .ok()
+      .and_then(|v| parse_hark_billing_summary(&v))
+      .ok_or_else(|| "Hark 额度明细缺失或格式无法识别".to_string())?;
+    Ok(Some(quota))
+  };
+  let (profile, billing) = tokio::join!(profile, billing);
+  if let Some(prof) = profile {
+    avatar_url = crate::protocol_client::profile_avatar_url(&prof).or(avatar_url);
+    let prof = prof.get("data").unwrap_or(&prof);
+    email = prof["email"]
+      .as_str()
+      .map(|s| s.trim().to_ascii_lowercase())
+      .filter(|s| s.contains('@'))
+      .or(email);
+    if name.is_none() {
+      name = prof["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToString::to_string);
     }
   }
-
+  // Save a verified portrait regardless of whether billing is temporarily
+  // unavailable. Never overwrite the previous usable quota with an empty one.
+  let (quota_text, quota_percent, quota_detail, quota_error) = match billing {
+    Ok(Some((text, percent, detail))) => (text, percent, Some(detail), None),
+    Ok(None) => return ProtocolOutcome::NeedsAuth("Hark 登录已过期".into()),
+    Err(reason) => (None, None, None, Some(reason)),
+  };
   ProtocolOutcome::Ok(HarkAccountStatus {
     avatar_url,
     email,
@@ -432,6 +458,7 @@ pub async fn fetch_account_status(
     quota_text,
     quota_percent,
     quota_detail,
+    quota_error,
   })
 }
 

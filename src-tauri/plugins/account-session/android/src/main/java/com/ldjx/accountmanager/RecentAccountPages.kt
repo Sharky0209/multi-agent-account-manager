@@ -78,7 +78,10 @@ internal object RecentAccountPages {
         }
     }
 
+    fun forPortrait(uuid: String): WebView? = pages[uuid]?.view
+
     fun beforeRouteChange() {
+        SharkyPortrait.cancel()
         pages.values.filter { it.loading }.forEach {
             suspendPage(it.view)
         }

@@ -392,3 +392,108 @@ mod tests {
     assert_eq!(pool.policy().1, ["6"]);
   }
 }
+
+#[cfg(mobile)]
+impl SessionManager {
+  /// A cold account can have a boolean-only auth response and a client-rendered
+  /// avatar. Query its own WebView profile after publishing the quota. This
+  /// serial, read-only fallback never calls open_account_session or changes LRU.
+  pub(super) fn schedule_portrait_probe(self: &Arc<Self>, app: &AppHandle, key: AccountKey) {
+    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let mgr = self.clone();
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+      let Ok(_permit) = SLOT.acquire().await else { return };
+      let Some(spec) = resolve_provider(&key.provider_id) else {
+        return;
+      };
+      let (route, tz, epoch, previous) = {
+        let locked = mgr.inner.lock().await;
+        if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
+          return;
+        }
+        let Some(acc) = locked.store.accounts.iter().find(|a| {
+          a.provider_id == key.provider_id
+            && a.uuid == key.uuid
+            && a.auth_state == AuthState::Authenticated
+        }) else {
+          return;
+        };
+        let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
+          return;
+        };
+        (
+          proxy,
+          acc.timezone.clone(),
+          acc.auth_updated_at_ms,
+          acc.avatar_url.clone(),
+        )
+      };
+      let Ok(proxy) = route
+        .as_ref()
+        .map(crate::proxy_bridge::resolve_local_http_proxy)
+        .transpose()
+      else {
+        return;
+      };
+      let host = if key.provider_id.is_muse() {
+        "muse.ai"
+      } else if key.provider_id.is_hark() {
+        "app.hark.com"
+      } else {
+        return;
+      };
+      let script=format!("(() => {{if (window!==window.top || location.protocol!=='https:' || !(location.hostname==='{host}' || location.hostname.endsWith('.{host}'))) return ''; {} \nreturn extractAvatar(true);}})()",include_str!("avatar.js"));
+      let call = platform::mobile::probe_portrait(
+        &app,
+        &key.uuid,
+        &spec.info.entry_url,
+        proxy.as_ref().map(platform::format_account_proxy),
+        tz.as_deref().map(platform::build_timezone_override_init_js),
+        script,
+      );
+      let Ok(Ok(Some(raw))) = tokio::time::timeout(std::time::Duration::from_secs(16), call).await
+      else {
+        return;
+      };
+      let Some(image) =
+        crate::protocol_client::web_avatar(route.as_ref(), &key.provider_id, Some(raw)).await
+      else {
+        return;
+      };
+      if previous.as_ref() == Some(&image) {
+        return;
+      }
+      let snap = {
+        let mut locked = mgr.inner.lock().await;
+        if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
+          return;
+        }
+        let Some(index) = locked.store.accounts.iter().position(|a| {
+          a.uuid == key.uuid
+            && a.provider_id == key.provider_id
+            && a.auth_state == AuthState::Authenticated
+            && a.auth_updated_at_ms == epoch
+            && a.timezone == tz
+            && a.avatar_url == previous
+        }) else {
+          return;
+        };
+        let Ok(current) =
+          Self::resolve_account_effective_proxy(&locked.store, &locked.store.accounts[index])
+        else {
+          return;
+        };
+        if current != route {
+          return;
+        }
+        locked.store.accounts[index].avatar_url = Some(image);
+        if let Err(error) = locked.persist_metadata() {
+          locked.notice = Some(error);
+        }
+        Self::snapshot_from_locked(&locked)
+      };
+      mgr.emit_snapshot(&app, &snap);
+    });
+  }
+}

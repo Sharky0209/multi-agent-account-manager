@@ -106,52 +106,96 @@ fn non_empty_str(val: Option<&Value>) -> Option<String> {
     .map(ToString::to_string)
 }
 
+fn snapshot_manifest(obj: &Value) -> Option<&Value> {
+  obj.get("avatar_manifest").or_else(|| obj.get("avatarManifest"))
+}
+
 fn extract_snapshot_asset_pointer(obj: &Value) -> Option<String> {
-  non_empty_str(
-    obj
-      .get("avatar_manifest")
-      .and_then(|m| m.get("snapshot"))
-      .and_then(|s| s.get("asset_pointer")),
-  )
+  let snap = snapshot_manifest(obj)?.get("snapshot")?;
+  [
+    "/asset_pointer",
+    "/assetPointer",
+    "/asset/asset_pointer",
+    "/asset/url",
+    "/download_url",
+    "/uri",
+    "/url",
+    "",
+  ]
+  .iter()
+  .find_map(|p| non_empty_str(snap.pointer(p)))
+}
+
+fn agent_image(obj: &Value) -> Option<String> {
+  if obj["avatar_is_default"] == true || obj["avatarIsDefault"] == true {
+    return None;
+  }
+  [
+    "/avatar_url",
+    "/avatarUrl",
+    "/avatar/url",
+    "/avatar/uri",
+    "/avatar",
+    "/profile_image_url",
+    "/profile_picture_url",
+    "/image_url",
+  ]
+  .iter()
+  .find_map(|p| non_empty_str(obj.pointer(p)))
 }
 
 fn parse_single_dot_profile(val: &Value) -> Option<DotProfile> {
   let obj = val.get("profile").filter(|v| v.is_object()).unwrap_or(val);
-  let id = non_empty_str(obj.get("id"))?;
+  let field = |keys: &[&str]| {
+    keys
+      .iter()
+      .find_map(|k| non_empty_str(obj.pointer(k)).or_else(|| non_empty_str(val.pointer(k))))
+  };
+  let id = field(&["/id", "/aeon_id", "/aeonId"])?;
   Some(DotProfile {
     id,
-    display_name: non_empty_str(obj.get("display_name")),
-    active_root_thread_id: non_empty_str(obj.get("active_root_thread_id")),
-    messaging_room_id: non_empty_str(obj.get("messaging_room_id")).or_else(|| {
-      non_empty_str(
-        obj
-          .get("messaging_room_preview")
-          .and_then(|p| p.get("id")),
-      )
-    }),
-    aeon_kind: non_empty_str(obj.get("aeon_kind")),
-    status: non_empty_str(obj.get("status")),
-    is_primary: obj
-      .get("is_primary")
-      .and_then(|v| v.as_bool())
-      .unwrap_or(false),
-    is_paused: obj
-      .get("is_paused")
-      .and_then(|v| v.as_bool())
-      .unwrap_or(false),
-    avatar_url: non_empty_str(obj.get("avatar_url")),
-    avatar_snapshot_pointer: extract_snapshot_asset_pointer(obj),
+    display_name: field(&["/display_name", "/displayName"]),
+    active_root_thread_id: field(&["/active_root_thread_id", "/activeRootThreadId"]),
+    messaging_room_id: field(&[
+      "/messaging_room_id",
+      "/messagingRoomId",
+      "/messaging_room_preview/id",
+      "/messagingRoomPreview/id",
+      "/messaging_room/id",
+    ]),
+    aeon_kind: field(&["/aeon_kind", "/aeonKind"]),
+    status: field(&["/status"]),
+    is_primary: obj["is_primary"] == true
+      || obj["isPrimary"] == true
+      || val["is_primary"] == true
+      || val["isPrimary"] == true,
+    is_paused: obj["is_paused"] == true
+      || obj["isPaused"] == true
+      || val["is_paused"] == true
+      || val["isPaused"] == true,
+    avatar_url: agent_image(obj).or_else(|| agent_image(val)),
+    avatar_snapshot_pointer: extract_snapshot_asset_pointer(obj)
+      .or_else(|| extract_snapshot_asset_pointer(val)),
   })
 }
 
 pub fn parse_dot_profiles(val: &Value) -> Vec<DotProfile> {
-  if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
-    return items.iter().filter_map(parse_single_dot_profile).collect();
+  for path in [
+    "",
+    "/items",
+    "/profiles",
+    "/data/items",
+    "/data/profiles",
+    "/data",
+    "/result/items",
+  ] {
+    if let Some(rows) = val.pointer(path).and_then(Value::as_array) {
+      return rows.iter().filter_map(parse_single_dot_profile).collect();
+    }
   }
-  if let Some(arr) = val.as_array() {
-    return arr.iter().filter_map(parse_single_dot_profile).collect();
-  }
-  parse_single_dot_profile(val).into_iter().collect()
+  parse_single_dot_profile(val.get("data").unwrap_or(val))
+    .into_iter()
+    .collect()
 }
 
 pub fn select_dot_profile(
@@ -482,10 +526,7 @@ async fn ensure_dot_messaging_room(
   ProtocolOutcome::FallbackWebView("未能获取 Dot 聊天房间 ID".to_string())
 }
 
-pub fn extract_dot_avatar_candidates(
-  profile: &DotProfile,
-  room_val: Option<&Value>,
-) -> Vec<String> {
+pub fn extract_dot_avatar_candidates(profile: &DotProfile, room_val: Option<&Value>) -> Vec<String> {
   let mut out = Vec::new();
   let mut push_unique = |cand: Option<String>| {
     if let Some(s) = cand {
@@ -495,34 +536,56 @@ pub fn extract_dot_avatar_candidates(
     }
   };
 
+  // A TBO avatar_url may resolve successfully to the stock white sprite.
+  // Collect the exact member's live portrait before accepting that shortcut.
+  let root = room_val.map(|v| {
+    v.pointer("/data/room")
+      .or_else(|| v.get("room"))
+      .or_else(|| v.get("data"))
+      .unwrap_or(v)
+  });
+  let members = root
+    .and_then(|v| v.get("members"))
+    .and_then(|v| v.get("items").unwrap_or(v).as_array());
+  let matched = members.into_iter().flatten().find(|m| {
+    [
+      "/aeon_id",
+      "/aeonId",
+      "/aeon/id",
+      "/profile/aeon_id",
+      "/profile/id",
+    ]
+    .iter()
+    .any(|k| m.pointer(k).and_then(Value::as_str) == Some(profile.id.as_str()))
+  });
+  let portraits = matched
+    .into_iter()
+    .flat_map(|m| [m, &m["aeon"], &m["profile"]])
+    .filter(|v| v.is_object())
+    .collect::<Vec<_>>();
+  for obj in &portraits {
+    push_unique(extract_snapshot_asset_pointer(obj));
+  }
   push_unique(profile.avatar_snapshot_pointer.clone());
-  push_unique(profile.avatar_url.clone());
-
-  if let Some(members) = room_val.and_then(|v| v.get("members")).and_then(|m| m.as_array()) {
-    // Room rosters can include other Dots and the human who owns this
-    // account. A stale cached photo is safer than a different identity.
-    let matched = members.iter().find(|m| {
-      non_empty_str(m.get("aeon_id")).as_deref() == Some(profile.id.as_str())
-    });
-
-    if let Some(member) = matched {
-      push_unique(extract_snapshot_asset_pointer(member));
-      push_unique(non_empty_str(member.get("avatar_url")));
-      if let Some(fid) = non_empty_str(member.get("avatar_file_id")) {
-        if fid.starts_with("file-service://")
-          || fid.starts_with("sediment://")
-          || fid.starts_with("http://")
-          || fid.starts_with("https://")
-          || fid.starts_with('/')
-        {
-          push_unique(Some(fid));
-        } else {
-          push_unique(Some(format!("file-service://{fid}")));
-        }
+  for obj in &portraits {
+    push_unique(agent_image(obj));
+    if let Some(fid) = non_empty_str(obj.get("avatar_file_id").or_else(|| obj.get("avatarFileId"))) {
+      if fid.starts_with("file-service://")
+        || fid.starts_with("sediment://")
+        || fid.starts_with("https://")
+        || fid.starts_with('/')
+      {
+        push_unique(Some(fid));
+      } else if fid
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+      {
+        push_unique(Some(format!("file-service://{fid}")));
       }
     }
   }
-
+  push_unique(profile.avatar_url.clone());
+  out.retain(|url| !crate::portrait::generic_ref(url));
   out
 }
 
@@ -575,7 +638,7 @@ pub fn encode_avatar_data_url(content_type: Option<&str>, bytes: &[u8]) -> Optio
   // Keep snapshots small even for original-size JPEG/PNG profile photos.
   // Limit dimensions before decoding any remote data.
   let mut preview = std::io::Cursor::new(Vec::new());
-  let bytes = if bytes.len() > 64 * 1024 && matches!(mime, "image/png" | "image/jpeg") {
+  let bytes = if bytes.len() > 64 * 1024 && matches!(mime, "image/png" | "image/jpeg" | "image/webp") {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(4096);
@@ -1391,45 +1454,66 @@ pub async fn fetch_dot_avatar_data_url(
   session: &DotSessionInfo,
   bound_thread_url: Option<&str>,
 ) -> Result<Option<String>, String> {
-  let Ok(client) = build_protocol_http_client(proxy_url, 20) else { return Ok(None) };
+  let Ok(client) = build_protocol_http_client(proxy_url, 20) else {
+    return Ok(None);
+  };
   let profiles = match fetch_dot_profiles(&client, proxy_url, session).await {
     ProtocolOutcome::Ok(list) => list,
     ProtocolOutcome::NeedsAuth(reason) => return Err(reason),
     _ => return Ok(None),
   };
-  let Some(profile) = select_dot_profile(&profiles, bound_thread_url) else { return Ok(None) };
+  let Some(profile) = select_dot_profile(&profiles, bound_thread_url) else {
+    return Ok(None);
+  };
 
-  let mut tried = HashSet::new();
-  for cand in extract_dot_avatar_candidates(&profile, None) {
-    if !tried.insert(cand.clone()) {
-      continue;
-    }
-    if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
-      return Ok(Some(data_url));
+  let mut room = None;
+  if let Some(room_id) = profile.messaging_room_id.as_deref().filter(|id| {
+    !id.is_empty()
+      && id
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
+  }) {
+    match tokio::time::timeout(
+      Duration::from_secs(7),
+      backend_api_json(
+        &client,
+        proxy_url,
+        session,
+        reqwest::Method::GET,
+        &format!("/messaging/rooms/{room_id}"),
+        None,
+      ),
+    )
+    .await
+    {
+      Ok(ProtocolOutcome::Ok(value)) => room = Some(value),
+      Ok(ProtocolOutcome::NeedsAuth(reason)) => return Err(reason),
+      _ => {}
     }
   }
 
-  let Some(room_id) = profile.messaging_room_id.as_deref() else { return Ok(None) };
-  let room_val = match backend_api_json(
-    &client,
-    proxy_url,
-    session,
-    reqwest::Method::GET,
-    &format!("/messaging/rooms/{room_id}"),
-    None,
-  )
-  .await {
-    ProtocolOutcome::Ok(value) => value,
-    ProtocolOutcome::NeedsAuth(reason) => return Err(reason),
-    _ => return Ok(None),
-  };
-
-  for cand in extract_dot_avatar_candidates(&profile, Some(&room_val)) {
-    if !tried.insert(cand.clone()) {
-      continue;
-    }
-    if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
-      return Ok(Some(data_url));
+  // Resolve in parallel but keep priority stable; a broken snapshot must
+  // not make a usable lower-priority photo miss the overall refresh deadline.
+  use futures_util::{stream, StreamExt};
+  let urls = extract_dot_avatar_candidates(&profile, room.as_ref());
+  let mut candidates = Vec::new();
+  for cand in urls.iter().take(8) {
+    candidates.push(async {
+      let raw = tokio::time::timeout(
+        Duration::from_secs(7),
+        download_avatar_as_data_url(&client, proxy_url, session, cand),
+      )
+      .await
+      .ok()
+      .flatten()?;
+      crate::portrait::dot_data(raw).await
+    });
+  }
+  let reads = stream::iter(candidates).buffered(3);
+  futures_util::pin_mut!(reads);
+  while let Some(result) = reads.next().await {
+    if result.is_some() {
+      return Ok(result);
     }
   }
 
@@ -4308,6 +4392,22 @@ mod tests {
   }
 
   #[test]
+  fn nested_live_dot_portrait_beats_generic_tbo_sprite() {
+    let res = serde_json::json!({"data":{"items":[{"profile":{"id":"mine","avatarUrl":"https://example.invalid/default_avatar.png"},"isPrimary":true,"messagingRoomId":"room"}]}});
+    let profiles = parse_dot_profiles(&res);
+    let p = select_dot_profile(&profiles, None).unwrap();
+    assert_eq!(p.messaging_room_id.as_deref(), Some("room"));
+    let payload = serde_json::json!({"data":{"room":{"members":{"items":[
+      {"aeonId":"other","avatarUrl":"https://example.invalid/other"},
+      {"aeon":{"id":"mine","avatarManifest":{"snapshot":{"assetPointer":"file-service://file_1"}},"avatarUrl":"/me.png"}}
+    ]}}}});
+    assert_eq!(
+      extract_dot_avatar_candidates(&p, Some(&payload)),
+      vec!["file-service://file_1", "/me.png"]
+    );
+  }
+
+  #[test]
   fn dot_avatar_is_scoped_to_exact_profile_even_in_a_shared_room() {
     let profiles = parse_dot_profiles(&serde_json::json!([
       {"id":"primary", "is_primary":true}, {"id":"mine", "messaging_room_id":"room_2"}
@@ -4368,11 +4468,11 @@ mod tests {
     assert_eq!(
       cands,
       vec![
-        "sediment://file_snap_123".to_string(),
-        "https://cdn.example.com/dot.png".to_string(),
         "file-service://file_member_snap".to_string(),
+        "sediment://file_snap_123".to_string(),
         "https://cdn.example.com/member.png".to_string(),
         "file-service://file_raw_id".to_string(),
+        "https://cdn.example.com/dot.png".to_string(),
       ]
     );
 

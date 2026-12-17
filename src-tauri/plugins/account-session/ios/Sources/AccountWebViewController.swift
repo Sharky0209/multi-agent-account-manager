@@ -276,7 +276,8 @@ final class AccountSessionCoordinator {
     let matched = activeSpec?.uuid.lowercased() == uuid.lowercased()
     let vc = matched ? controllerRef : nil
     lock.unlock()
-    return vc?.currentMainWebView ?? SharkyPages.shared.view(uuid)
+    if let vc = vc, vc.currentProfileUuid == uuid, let page = vc.currentMainWebView { return page }
+    return SharkyPages.shared.view(uuid)
   }
 
   func activeWebViewForSwitchSeq(_ switchSeq: UInt64) -> WKWebView? {
@@ -526,6 +527,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?)] = [:]
 
   var currentMainWebView: WKWebView? { mainWebView }
+  var currentProfileUuid: String { currentSpec.uuid }
 
   private static let safariUserAgent =
     "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
@@ -797,6 +799,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
+    SharkyPortrait.cancel(spec.uuid)
     drawer?.reset(muse: spec.providerId == "muse")
     parkCurrentPage()
     currentSpec = spec
@@ -1529,7 +1532,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   @available(iOS 17.0, *)
-  private static func buildHttpConnectProxyConfig(raw: String) -> ProxyConfiguration? {
+  static func buildHttpConnectProxyConfig(raw: String) -> ProxyConfiguration? {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard let url = URL(string: trimmed),
           url.scheme?.lowercased() == "http",

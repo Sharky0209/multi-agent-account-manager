@@ -239,6 +239,9 @@ class AccountWebActivity : AppCompatActivity() {
                 }
             }
         }
+        private var routeVersion = 0L
+        private var proxyCleared = true
+        internal fun directPortraitAllowed() = proxyOwner?.get() == null && proxyCleared
         private var proxyOwner: java.lang.ref.WeakReference<AccountWebActivity>? = null
 
         private const val QUOTA_HOOK_INIT_SCRIPT = """
@@ -1873,6 +1876,7 @@ class AccountWebActivity : AppCompatActivity() {
 
     private fun applyAndroidProxyIfNeeded(spec: AndroidAccountSessionSpec, onReady: () -> Unit) {
         val cleaned = spec.proxyUrl?.trim()?.trimEnd('/').orEmpty()
+        val version = ++routeVersion
         val hasProxySupport = WebViewFeature.isFeatureSupported(WebViewFeature.PROXY_OVERRIDE)
         if (cleaned.isEmpty() && !hasProxySupport) {
             onReady()
@@ -1881,7 +1885,13 @@ class AccountWebActivity : AppCompatActivity() {
         val executor = java.util.concurrent.Executor { r -> uiHandler.post(r) }
         try {
             if (cleaned.isEmpty()) {
-                ProxyController.getInstance().clearProxyOverride(executor) { onReady() }
+                proxyCleared = false
+                ProxyController.getInstance().clearProxyOverride(executor) {
+                    if (version == routeVersion) {
+                        proxyCleared = true
+                        onReady()
+                    }
+                }
                 proxyOwner = null
             } else {
                 check(hasProxySupport && isSupportedAndroidProxyRule(cleaned))
@@ -1893,8 +1903,9 @@ class AccountWebActivity : AppCompatActivity() {
                     .addBypassRule("tauri.localhost")
                     .addBypassRule("*.localhost")
                     .build()
+                proxyCleared = false
                 proxyOwner = java.lang.ref.WeakReference(this)
-                ProxyController.getInstance().setProxyOverride(cfg, executor) { onReady() }
+                ProxyController.getInstance().setProxyOverride(cfg, executor) { if (version == routeVersion) onReady() }
             }
         } catch (_: Throwable) {
             AccountSessionCoordinator.emitSessionFailed(
@@ -1913,10 +1924,16 @@ class AccountWebActivity : AppCompatActivity() {
         if (proxyOwner?.get() !== this) return
         proxyOwner = null
         try {
-            ProxyController.getInstance().clearProxyOverride({ it.run() }, {})
+            val version = ++routeVersion
+            ProxyController.getInstance().clearProxyOverride({ uiHandler.post(it) }) {
+                if (version == routeVersion) proxyCleared = true
+            }
         } catch (_: Throwable) {
         }
     }
+
+    internal fun pageForPortrait(spec: AndroidAccountSessionSpec): WebView? =
+        mainWebView?.takeIf { currentSpec?.uuid == spec.uuid && currentSpec?.switchSeq == spec.switchSeq }
 
     private fun ownsMainView(view: WebView, spec: AndroidAccountSessionSpec) =
         view === mainWebView && currentSpec === spec &&

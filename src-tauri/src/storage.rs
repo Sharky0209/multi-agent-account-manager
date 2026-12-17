@@ -1024,6 +1024,10 @@ impl AccountRecord {
     let zone = if dedicated { "America/Denver" } else { "Asia/Shanghai" };
     let mut changed = self.dedicated_proxy_required != dedicated;
     self.dedicated_proxy_required = dedicated;
+    if self.provider_id.is_dot() && self.avatar_url.as_deref().is_some_and(crate::portrait::cached_default) {
+      self.avatar_url = None;
+      changed = true;
+    }
     if (dedicated || self.timezone.as_deref().unwrap_or_default().is_empty())
       && self.timezone.as_deref() != Some(zone) {
       self.timezone = Some(zone.to_string());

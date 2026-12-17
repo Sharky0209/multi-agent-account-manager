@@ -113,6 +113,15 @@ class OpenSessionArgs {
 }
 
 @InvokeArg
+class PortraitArgs {
+    var uuid: String = ""
+    var entryUrl: String = ""
+    var proxyUrl: String? = null
+    var timezoneInitScript: String? = null
+    var script: String = ""
+}
+
+@InvokeArg
 class PanelArgs {
     var switchSeq: Long = 0L
     var panel: String = ""
@@ -317,6 +326,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                     }
 
+                    SharkyPortrait.cancel(args.uuid)
                     val spec = AndroidAccountSessionSpec(
                         providerId = args.providerId,
                         providerName = args.providerName,
@@ -371,6 +381,18 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
+    fun probePortrait(invoke: Invoke) {
+        val args = invoke.parseArgs(PortraitArgs::class.java)
+        activity.runOnUiThread {
+            SharkyPortrait.read(activity, args) { data ->
+                val ret = JSObject()
+                ret.put("portrait", data)
+                invoke.resolve(ret)
+            }
+        }
+    }
+
+    @Command
     fun deliverMobileUi(invoke: Invoke) {
         val args = invoke.parseArgs(PanelArgs::class.java)
         activity.runOnUiThread {
@@ -378,6 +400,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val body = org.json.JSONObject(args.rawJson)
                 if (args.panel == "pool") {
                     val uuids = body.getJSONArray("keep")
+                    SharkyPortrait.cancel()
                     RecentAccountPages.update(body.getLong("revision"), List(uuids.length()) { uuids.getString(it) })
                 } else {
                     AccountSessionCoordinator.currentActivityIfMatching(args.switchSeq)?.receivePanel(args.panel, body)
@@ -432,6 +455,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject(AccountSessionLanguage.text("目标 Profile 视图尚未销毁", "Target profile view is still active"))
                     return@runOnUiThread
                 }
+                SharkyPortrait.cancel(args.uuid)
                 RecentAccountPages.discardProfile(args.uuid)
                 val store = ProfileStore.getInstance()
                 if (store.allProfileNames.contains(args.uuid)) {
@@ -539,6 +563,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject(AccountSessionLanguage.text("未生成可写入 Android 容器的 Cookie，请检查格式", "No valid cookies found for Android profile. Check format."))
                     return@runOnUiThread
                 }
+                SharkyPortrait.cancel(args.uuid)
                 RecentAccountPages.discardProfile(args.uuid)
                 val clearOps = ArrayList<Pair<String, String>>()
                 for (rawHost in args.clearHosts) {

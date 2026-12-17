@@ -690,22 +690,7 @@ pub async fn read_media_bytes(response: &mut reqwest::Response, max_bytes: usize
 }
 
 pub fn profile_avatar_url(value: &serde_json::Value) -> Option<String> {
-  // Only look in account identity objects. Messages and nested team members
-  // can contain other people's pictures.
-  for path in ["/user", "/data/user", "/profile", "/data/profile", "/viewer", "/data/viewer",
-    "/account", "/data/account", "/data", ""] {
-    let Some(obj) = value.pointer(path) else { continue };
-    for key in ["avatar_url", "avatarUrl", "profile_pic_url", "profile_picture_url",
-      "profilePictureUrl", "profile_picture", "profilePicture", "picture", "image", "avatar"] {
-      let Some(field) = obj.get(key) else { continue };
-      for attr in ["", "/url", "/uri", "/data/url", "/snapshot/url"] {
-        if let Some(raw) = field.pointer(attr).and_then(|v| v.as_str()).map(str::trim)
-          .filter(|s| s.starts_with("https://") || s.starts_with("data:image/"))
-        { return Some(raw.to_string()); }
-      }
-    }
-  }
-  None
+  crate::portrait::identity_url(value)
 }
 
 pub async fn account_avatar(
@@ -724,8 +709,9 @@ async fn avatar_image(
   proxy_url: Option<&url::Url>, provider: &crate::providers::ProviderId, cookie: &str, url: String,
   from_web_probe: bool,
 ) -> Option<String> {
-  if url.starts_with("data:image/") && url.len() < 480_000 { return Some(url); }
-  if !is_safe_public_url(&url, true) { return None; }
+  if url.starts_with("data:image/") && !url.starts_with("data:image/svg") && url.len() < 480_000 { return Some(url); }
+  let url=crate::portrait::absolute(provider,&url)?;
+  if !is_safe_public_url(&url, true) || crate::portrait::generic_ref(&url) { return None; }
   tokio::time::timeout(Duration::from_secs(8), async {
     let mut resp = fetch_media_inner(proxy_url, provider, cookie, &url, from_web_probe, 8).await?;
     let bytes = read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;

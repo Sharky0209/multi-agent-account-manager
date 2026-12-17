@@ -4018,9 +4018,9 @@ function renderGroupAvatarGrid(
       const meta = resolveMemberMeta(state, m);
       const avUrl = resolveAccountAvatarUrl(meta.acc);
       if (avUrl) {
-        return `<span class="wx-gg-cell"><img src="${escapeHtml(avUrl)}" alt="" /></span>`;
+        return `<span class="wx-gg-cell"><img src="${escapeHtml(avUrl)}" alt="" data-avatar-fallback="${escapeHtml(nameInitial(meta.alias))}" /></span>`;
       }
-      const ch = Array.from((meta.alias || "A").trim())[0] || "A";
+      const ch = meta.acc ? computeAvatarText(meta.acc) : nameInitial(meta.alias);
       const pid = m.providerId;
       const tone =
         pid === "cue"
@@ -5530,7 +5530,7 @@ function renderDesktopDetailDrawer(
                 const memberAttr = isExternalProviderId(m.providerId)
                   ? `data-desktop-ext-id="${escapeHtml(m.uuid)}"`
                   : `data-provider-id="${escapeHtml(m.providerId)}" data-switch-uuid="${escapeHtml(m.uuid)}"`;
-                const ch = Array.from((meta.alias || "A").trim())[0] || "A";
+                const ch = meta.acc ? computeAvatarText(meta.acc) : nameInitial(meta.alias);
                 const accRec = !isExternalProviderId(m.providerId) ? findAccountRecord(state, m) : undefined;
                 const mPresence = accRec ? resolveAccountPresence(state, accRec) : null;
                 return `
@@ -6406,9 +6406,13 @@ function resolveGroupMessageSenderName(state: ManagerSnapshot, msg: GroupChatMes
 function resolveAccountAvatarUrl(
   acc?: { providerId?: string; avatarUrl?: string | null } | null
 ): string | undefined {
-  if (acc?.avatarUrl) return acc.avatarUrl;
-
-  return undefined;
+  const raw = acc?.avatarUrl?.trim();
+  if (!raw) return;
+  if (/^data:image\/(?:png|jpe?g|webp|gif|avif|heic);base64,/i.test(raw)) return raw;
+  // Remote profile photos must be resolved through that account's route.
+  // A legacy URL loaded inside the manager would bypass its dedicated proxy.
+  if (["muse", "hark", "dot"].includes(acc?.providerId ?? "")) return;
+  return /^https:\/\//i.test(raw) ? raw : undefined;
 }
 
 function renderListAvatar(acc: AccountRecord): string {
@@ -6432,7 +6436,7 @@ function renderMemberAvatarNode(
   }
   const avUrl = resolveAccountAvatarUrl(acc);
   const cls = acc ? acc.providerId : "custom";
-  const initial = Array.from((acc?.alias || fallbackName).trim())[0]?.toUpperCase() || "#";
+  const initial = acc ? computeAvatarText(acc) : nameInitial(fallbackName);
   if (avUrl) {
     return `<div class="avatar has-photo ${escapeHtml(extraClass)}"><img src="${escapeHtml(avUrl)}" class="avatar-photo" alt="" draggable="false" data-avatar-fallback="${escapeHtml(initial)}" /></div>`;
   }
@@ -6475,13 +6479,13 @@ function renderCategoryIcon(
   return `<span class="group-provider-tag">${escapeHtml(initial)}</span>`;
 }
 
+function nameInitial(alias: string): string {
+  const clean = alias.split(/[·•]/u).map(s => s.trim()).filter(Boolean).pop() || alias.trim();
+  return Array.from(clean)[0]?.toUpperCase() || "#";
+}
+
 function computeAvatarText(acc: AccountRecord): string {
-  if (acc.autoAlias) {
-    return "@";
-  }
-  const clean = acc.alias.trim();
-  const first = Array.from(clean)[0];
-  return first ? first.toUpperCase() : "#";
+  return acc.autoAlias && (!acc.alias || acc.alias === "待登录账号") ? "@" : nameInitial(acc.alias);
 }
 
 function splitQuotaValue(raw: string): { main: string; note: string | null } {
@@ -11500,7 +11504,7 @@ function renderAccountRowHtml(
 
   const resolvedAvatarUrl = resolveAccountAvatarUrl(acc);
   const avatarNodeHtml = resolvedAvatarUrl
-    ? `<div class="avatar has-photo"><img src="${escapeHtml(resolvedAvatarUrl)}" class="avatar-photo" alt="" draggable="false" /></div>`
+    ? `<div class="avatar has-photo"><img src="${escapeHtml(resolvedAvatarUrl)}" class="avatar-photo" alt="" draggable="false" data-avatar-fallback="${escapeHtml(avatarText)}" /></div>`
     : `<div class="${avatarClass}">${escapeHtml(avatarText)}</div>`;
 
   const showManualAliasHint =
@@ -13114,7 +13118,7 @@ function renderNativeDirectStageCard(
     : acc.proxyUrl ?? "";
   const stageAvatarUrl = resolveAccountAvatarUrl(acc);
   const avatarHtml = stageAvatarUrl
-    ? `<img src="${escapeHtml(stageAvatarUrl)}" alt="" class="cue-stage-avatar-img" />`
+    ? `<img src="${escapeHtml(stageAvatarUrl)}" alt="" class="cue-stage-avatar-img" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />`
     : `<div class="stage-logo-tile">${renderProviderLogo(provider)}</div>`;
 
   const authBadge = isAuthed
@@ -13172,7 +13176,7 @@ function renderNativeDirectStageCard(
   if (isAuthed) {
     const headerAvatarUrl = resolveAccountAvatarUrl(acc);
     const headerAvatar = headerAvatarUrl
-      ? `<img src="${escapeHtml(headerAvatarUrl)}" alt="" class="cue-direct-avatar" />`
+      ? `<img src="${escapeHtml(headerAvatarUrl)}" alt="" class="cue-direct-avatar" data-avatar-fallback="${escapeHtml(computeAvatarText(acc))}" />`
       : `<div class="cue-direct-logo">${renderProviderLogo(provider)}</div>`;
     const cueQuotaLabel = acc.quotaDetail
       ? [
@@ -14917,8 +14921,11 @@ function workflowLimit(group: GroupChatRecord, mode = group.workflowMode): numbe
 }
 
 function renderTargetAvatar(account?: AccountRecord): string {
+  if (!account) return "";
   const url = resolveAccountAvatarUrl(account);
-  return url ? `<img class="sharky-member-photo" src="${escapeHtml(url)}" alt="" referrerpolicy="no-referrer" draggable="false" />` : "";
+  const fallback = escapeHtml(computeAvatarText(account));
+  return url ? `<img class="sharky-member-photo" src="${escapeHtml(url)}" alt="" referrerpolicy="no-referrer" data-avatar-fallback="${fallback}" draggable="false" />`
+    : `<span class="sharky-member-photo" aria-hidden="true">${fallback}</span>`;
 }
 
 function renderGroupRightStage(state: ManagerSnapshot): string {
@@ -27123,6 +27130,7 @@ async function bootstrap(): Promise<void> {
       const target = ev.target;
       if (!(target instanceof HTMLImageElement)) return;
       if (
+        !target.dataset.avatarFallback &&
         !target.classList.contains("wx-avatar-img") &&
         !target.classList.contains("avatar-photo")
       ) {
@@ -27138,6 +27146,7 @@ async function bootstrap(): Promise<void> {
         parent.textContent = fallbackText;
       } else {
         const span = document.createElement("span");
+        if (target.classList.contains("sharky-member-photo")) span.className = "sharky-member-photo";
         span.textContent = fallbackText;
         target.replaceWith(span);
       }

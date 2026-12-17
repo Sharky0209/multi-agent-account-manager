@@ -1026,6 +1026,10 @@
 #app .sharky-member-photo {
   object-fit: cover; width: 18px; height: 18px; border-radius: 2px; flex: none;
 }
+#app span.sharky-member-photo {
+  display: inline-grid; place-items: center; background: #16394c; color: var(--ice, #adebef);
+  font: 600 11px/1 system-ui, sans-serif; border-radius: 5px;
+}
 #app .wx-toolbar-stop-wrap:empty { display: none; }
 #app #group-stop-relay-btn { color: var(--coral); border-color: currentColor; white-space: nowrap; }
 #app .wx-mobile .wx-mob-group-right:has(#group-stop-relay-btn) { gap: 4px; }

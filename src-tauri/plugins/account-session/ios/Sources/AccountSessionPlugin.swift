@@ -510,6 +510,19 @@ public class AccountSessionPlugin: Plugin {
     }
   }
 
+  private struct PortraitResult: Encodable { let portrait: String }
+
+  @objc public func probePortrait(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(PortraitArgs.self)
+      DispatchQueue.main.async {
+        SharkyPortrait.read(args) { value in
+          invoke.resolve(PortraitResult(portrait: value))
+        }
+      }
+    } catch { invoke.reject("Invalid portrait request") }
+  }
+
   @objc public func deliverMobileUi(_ invoke: Invoke) {
     do {
       let args = try invoke.parseArgs(PanelArgs.self)
@@ -519,6 +532,7 @@ public class AccountSessionPlugin: Plugin {
       }
       DispatchQueue.main.async {
         if args.panel == "pool", let rev = body["revision"] as? NSNumber, let keep = body["keep"] as? [String] {
+          SharkyPortrait.cancel()
           SharkyPages.shared.update(rev.uint64Value, keep)
         } else {
           AccountSessionCoordinator.shared.deliverPanel(args.switchSeq, args.panel, body)
@@ -580,6 +594,7 @@ public class AccountSessionPlugin: Plugin {
           invoke.reject(AccountSessionLanguage.text("目标 Profile 视图尚未销毁", "Target profile view is still active"))
           return
         }
+        SharkyPortrait.cancel(normUuid)
         SharkyPages.shared.discard(normUuid)
         if #available(iOS 17.0, *) {
           WKWebsiteDataStore.fetchAllDataStoreIdentifiers { uuids in
