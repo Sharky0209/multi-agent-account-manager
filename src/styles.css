@@ -13921,7 +13921,8 @@ body.wx-col-resizing * {
 }
 
 .wx-mobile .mobile-im-scroll {
-  padding-bottom: calc(112px + env(safe-area-inset-bottom, 0px));
+  padding-bottom: 8px;
+  overscroll-behavior-y: contain;
 }
 
 .wx-mobile .wx-mob-chat-list {
@@ -13931,15 +13932,11 @@ body.wx-col-resizing * {
   padding: 0 12px;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 0;
 }
 
 .wx-mobile .wx-mob-chat-row {
-  border-radius: 16px;
-  background: var(--lg-mob-card-bg);
-  border: 1px solid var(--glass-border);
-  box-shadow: var(--lg-mob-card-shadow);
-  padding: 11px 10px 11px 13px;
+  padding: 9px 0 9px 8px;
 }
 
 .wx-mobile .wx-mob-chat-row + .wx-mob-chat-row::after {
@@ -14034,21 +14031,15 @@ body.wx-col-resizing * {
   color: var(--primary);
 }
 
+/* The fixed shell owns the viewport. Keep navigation in the flex column so
+   neither the last row nor the home-indicator inset can scroll behind it. */
 .wx-mobile .mobile-bottom-nav {
-  position: fixed;
-  left: calc(env(safe-area-inset-left, 0px) + 12px);
-  right: calc(env(safe-area-inset-right, 0px) + 12px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 14px);
-  z-index: 18;
-  margin: 0;
-  padding: 6px;
-  border-radius: 24px;
-  background: var(--glass-surface);
-  border: 1px solid var(--glass-border);
+  position: relative;
+  flex: 0 0 auto;
+  isolation: isolate;
+  padding: 0 calc(env(safe-area-inset-right, 0px) + 10px) var(--nav-safe-bottom, env(safe-area-inset-bottom, 0px)) calc(env(safe-area-inset-left, 0px) + 10px);
+  background: var(--wx-mob-composer-bg);
   border-top: 1px solid var(--glass-border);
-  box-shadow: var(--glass-shadow);
-  backdrop-filter: blur(var(--lg-mob-blur)) saturate(175%);
-  -webkit-backdrop-filter: blur(var(--lg-mob-blur)) saturate(175%);
 }
 
 .wx-mobile .mobile-bottom-nav .lg-lens,

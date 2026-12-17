@@ -564,35 +564,127 @@
 #app .sharky-tools-stage img { box-shadow: var(--tile-shadow); }
 #app .sharky-tools-stage code { color: var(--ice); background: var(--sea); border: 1px solid var(--edge); }
 
-/* Match the upstream navigation geometry and safe areas. */
-#app .wx-mobile { background-color: var(--ocean); }
-#app .wx-mobile .mobile-im-header { background-color: var(--sea); }
+/* One continuous surface. Use the whole safe area for the water, keep
+   controls and text inset, and let only the content between the bars scroll. */
+#app .wx-mobile {
+  --hairline: color-mix(in srgb, var(--edge) 48%, transparent);
+  --violet: #c8bbff;
+  --sea-light: #0c3447;
+  --surface-shine: inset 0 1px #b8f5ff0a;
+  background: var(--ocean);
+}
+:root[data-theme="light"] #app .wx-mobile {
+  --violet: #5e4491;
+  --sea-light: #e3f8fb;
+}
+:root[data-theme="dark"] #app .wx-mobile {
+  --ocean: #061523;
+  --sea: #0a2031;
+  --surf: #0f2b40;
+  --mist: #afc8d7;
+  --dim: #86a6ba;
+  --edge: #336580;
+  --crest: #10344a;
+  --foam: #eaf5fb;
+  --ice: #7cebf1;
+  --kelp: #74e9ba;
+  --coral: #ff9b92;
+  background: radial-gradient(ellipse 72% 37% at 42% -6%, #11506a7d, transparent),
+              linear-gradient(157deg, #081d2c, #061422 45%, #061a28 100%);
+}
+#app .wx-mobile .mobile-im-header {
+  padding-inline: 14px;
+  background: transparent;
+  border: 0;
+  height: 54px;
+  gap: 10px;
+}
+#app .wx-mobile .mobile-im-title { gap: 7px; min-width: 0; }
 #app .wx-mobile .mobile-im-title:not(:has(.sharky-wordmark))::before {
   content: "";
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   background: url("/logos/sharky.png") center/contain no-repeat;
-  box-shadow: 2px 2px 0 var(--shadow);
 }
-#app .wx-mobile .mobile-search-bar {
-  border-radius: 2px;
+#app .wx-mobile .sharky-mobile-logo {
+  width: 39px;
+  height: 39px;
+  box-shadow: none;
+  border-radius: 7px;
+  margin-left: -2px;
+}
+:root[data-theme="dark"] #app .wx-mobile :is(.sharky-mobile-logo, .mobile-im-title:not(:has(.sharky-wordmark))::before) {
+  mix-blend-mode: screen;
+  -webkit-mask-image: radial-gradient(ellipse, black 54%, transparent 73%);
+  mask-image: radial-gradient(ellipse, black 54%, transparent 73%);
+}
+#app .wx-mobile .sharky-wordmark {
+  font-size: 24px;
+  text-shadow: 0 0 14px #51dcec29, 0 2px #04142075;
+}
+.ocean-swell {
+  flex: 1 1 auto;
+  height: 30px;
+  margin: 3px auto 0 0;
+  background: url("/logos/swell.svg") center / contain no-repeat;
+  opacity: .86;
+  pointer-events: none;
+}
+#app .wx-mobile :is(.mobile-sort-btn, .mobile-plus-btn, .mobile-chat-back-btn, .wx-hdr-btn.icon-only) {
+  background: color-mix(in srgb, var(--crest) 53%, transparent);
+  color: var(--foam);
   border: 1px solid var(--edge);
-  background: var(--sea);
-}
-#app :is(.qq-section, .me-section, .me-profile-card, .wx-mob-chat-list .wx-mob-chat-row.pinned) {
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  background: var(--sea);
+  border-radius: 4px;
+  box-shadow: var(--surface-shine), 0 2px var(--shadow);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
-  box-shadow: var(--tile-shadow);
 }
-#app .wx-mob-chat-list .wx-chat-preview { color: var(--mist); }
+#app .wx-mobile .mobile-sort-btn { font: 12px var(--pixel); }
+#app .wx-mobile .mobile-sort-btn.active { color: var(--ice); border-color: var(--aqua); }
+#app .wx-mobile .mobile-search-bar {
+  border-radius: 6px;
+  height: 36px;
+  margin: 0 13px 7px;
+  border: 1px solid color-mix(in srgb, var(--edge) 77%, transparent);
+  background: color-mix(in srgb, var(--surf) 74%, transparent);
+  box-shadow: 0 1px #96f6fc07 inset;
+}
+#app .wx-mobile .mobile-search-bar:focus-within { border-color: var(--aqua); }
+#app .wx-mobile .wx-chat-filter-bar.is-mobile {
+  margin: 0 13px;
+  gap: 4px;
+  padding: 3px 0 7px;
+  box-shadow: none;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: 0;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#app .wx-mobile .wx-chat-filter-bar.is-mobile :is(.wx-chat-filter-pill,.wx-chat-filter-config-btn) {
+  padding-inline: 10px;
+  height: 29px;
+  border: none;
+  border-radius: 4px;
+  box-shadow: none;
+  font-weight: 500;
+}
+#app .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn { padding-inline: 6px; }
+#app .wx-mobile .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  color: var(--ice);
+  background: linear-gradient(#40d8e614, #40d8e626);
+  box-shadow: inset 0 -2px var(--aqua), var(--surface-shine);
+}
 #app .wx-mobile .mobile-bottom-nav {
-  background: var(--sea);
-  box-shadow: var(--tile-shadow);
-  border-color: var(--edge);
-  border-radius: 2px;
+  border-color: var(--hairline);
+  border-radius: 0;
+  background-color: var(--ocean);
+  background-image: url("/logos/shallows.svg"), linear-gradient(175deg, var(--sea), var(--ocean));
+  background-size: 100% min(26px, var(--nav-safe-bottom, env(safe-area-inset-bottom, 0px))), cover;
+  background-position: bottom;
+  background-repeat: no-repeat;
+  box-shadow: 0 -3px 18px #010a141a;
 }
 #app .mobile-nav-item {
   color: var(--mist);
@@ -601,12 +693,93 @@
   border-radius: 0;
   font-family: var(--pixel);
 }
-#app .mobile-nav-item.active {
-  color: var(--ice); background: var(--surf);
-  box-shadow: inset 0 3px var(--aqua);
+#app .wx-mobile .mobile-nav-item {
+  min-height: 52px;
+  font-size: 11px;
+  padding: 6px 4px 4px;
+  position: relative;
+}
+#app .wx-mobile .mobile-nav-item.active {
+  color: var(--ice);
+  background: radial-gradient(ellipse at 50% 0%, #45e4ff22, transparent 80%);
+  box-shadow: none;
+}
+#app .wx-mobile .mobile-nav-item.active::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  width: 52%;
+  height: 2px;
+  background: var(--ice);
+  box-shadow: 0 1px 7px #4acadb63;
 }
 #app .mobile-nav-item.active .mobile-nav-icon {
   color: var(--ice); background: transparent; box-shadow: none;
+}
+#app .wx-mobile :is(.qq-section, .me-section, .me-profile-card) {
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  background: var(--sea);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+#app .wx-mobile .wx-mob-chat-list {
+  border: none; background: transparent; box-shadow: none;
+  padding: 0 13px;
+}
+#app .wx-mobile .wx-mob-chat-row,
+#app .wx-mobile .wx-mob-chat-row.pinned:not(.active) {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--hairline);
+  box-shadow: none;
+  gap: 11px;
+  min-height: 62px;
+  flex-shrink: 0;
+}
+#app .wx-mobile .wx-mob-chat-row:active, #app .wx-mobile .wx-mob-chat-row.active {
+  background: #51dbea0e;
+}
+#app .wx-mobile .wx-mob-chat-row .wx-chat-avatar { width: 38px; height: 38px; }
+#app .wx-mobile :is(.wx-chat-avatar,.wx-avatar-img,.avatar,.avatar-photo,.group-msg-avatar,.chat-user-avatar,.wx-group-grid) { border-radius: 8px; }
+#app .wx-mobile .wx-group-grid { overflow: hidden; gap: 1px; padding: 0; background: var(--ocean); }
+#app .wx-mobile .wx-gg-cell img { object-fit: cover; }
+#app .wx-mobile .wx-micro-badge { border-radius: 4px; width: 15px; height: 15px; }
+#app .wx-mobile .wx-chat-body { gap: 3px; }
+#app .wx-mobile .wx-mob-chat-row .wx-chat-name { color: var(--foam); font-weight: 600; font-size: 15px; }
+#app .wx-mobile .wx-chat-time { font: 11px var(--prose); font-variant-numeric: tabular-nums; }
+#app .wx-mobile .wx-mob-chat-row .wx-chat-preview { color: var(--mist); }
+#app .wx-mobile .wx-quota-strip { margin-top: 1px; gap: 6px; }
+#app .wx-mobile .wx-quota-strip .wx-quota-bar { height: 3px; width: 36px; border-radius: 2px; }
+#app .wx-mobile .wx-mob-chat-row .wx-pin-btn { color: var(--dim); background: transparent; padding: 2px 3px; opacity: 1; }
+#app .wx-mobile .wx-mob-chat-row .wx-pin-btn.pinned { color: var(--sun); }
+#app .wx-mobile .wx-mob-chat-row .wx-chat-preview:is(.warn,.limited) { color: var(--sun); }
+#app .wx-mobile .mob-drag-handle { width: 24px; opacity: .62; color: var(--dim); }
+#app .wx-mobile :is(.wx-brand-tag, .group-provider-tag, .group-status-pill, .group-stage-pill, .wx-group-count-txt) {
+  border: 0;
+  border-radius: 999px;
+  padding: 2px 7px;
+  font: 11px/1.2 var(--pixel);
+  box-shadow: none;
+}
+#app .wx-mobile .wx-brand-tag { font-size: 10.5px; }
+#app .wx-mobile .wx-mob-chat-row[data-provider-id="hark"] .wx-brand-tag,
+#app .wx-mobile .group-stage-pill { color: var(--violet); background: #9477dd24; }
+#app .wx-mobile :is(.group-status-pill.warn, .group-auth-card) { color: var(--sun); background: #e89a3320; }
+#app .wx-mobile :is(.group-status-pill.err,.group-error-box) { color: var(--coral); background: #e5636824; }
+#app .wx-mobile .wx-presence-dot.online { background-color: var(--kelp); }
+#app .wx-mobile .wx-presence-dot { border-color: var(--ocean); }
+@media (orientation: landscape) and (max-height: 500px) {
+  #app .wx-mobile .mobile-im-header { height: 40px; }
+  #app .wx-mobile .mobile-nav-item { min-height: 42px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .ocean-swell { animation: ocean-swell 5.8s steps(12, end) infinite; }
+  @keyframes ocean-swell {
+    0%,100% { transform: translate3d(-1px,1px,0); opacity: .76; }
+    50% { transform: translate3d(2px,-1px,0); opacity: .96; }
+  }
 }
 #app :is(.qq-section-header, .qq-section-head, .me-cell, .im-chat-row, .me-profile-card) {
   border-color: var(--line); color: var(--foam);
@@ -620,18 +793,115 @@
   max-height: 100%;
   min-height: 0;
 }
+#app .wx-mobile .wx-chat-sub .wx-quota-strip {
+  flex: 1;
+  margin: 0;
+  min-height: 18px;
+  font-variant-numeric: tabular-nums;
+}
+#app .wx-mobile .wx-chat-sub .wx-quota-text { font-size: 11px; color: var(--mist); }
+#app .wx-mobile .wx-chat-sub .wx-quota-reset { margin-left: 4px; }
+#app .wx-mobile .wx-mob-group-header {
+  background: linear-gradient(105deg, var(--sea), var(--ocean));
+  border-color: var(--hairline);
+}
+#app .wx-mobile .wx-mob-group-title { color: var(--foam); font-family: var(--pixel); }
+#app .wx-mobile .wx-group-count-txt { color: var(--ice); background: #35cede19; }
 #app .wx-mobile .group-messages {
   min-height: 0;
   flex: 1 1 0;
-  background-size: max(100%, 540px) auto, 22px 22px;
+  background-image: var(--reef), radial-gradient(ellipse at 82% -22%, #1c89a121, transparent 56%);
+  background-position: center bottom, center;
+  background-size: 100% clamp(62px, 10vh, 110px), cover;
+  background-repeat: no-repeat;
   -webkit-overflow-scrolling: touch;
 }
-#app .wx-mobile .group-composer { overflow: visible; background: var(--sea); box-shadow: var(--tile-shadow); }
+#app .wx-mobile .group-msg .group-bubble {
+  background: linear-gradient(115deg, var(--surf), var(--sea));
+  border: 1px solid var(--hairline);
+  border-radius: 3px 9px 9px 9px;
+  box-shadow: inset 2px 0 var(--aqua), 0 2px 3px #00000010;
+  color: var(--foam);
+}
+#app .wx-mobile .group-msg.user .group-bubble {
+  background: linear-gradient(130deg, var(--sea-light), var(--crest));
+  border: 1px solid color-mix(in srgb, var(--aqua) 50%, var(--line));
+  border-radius: 9px 3px 9px 9px;
+  box-shadow: var(--surface-shine);
+}
+#app .wx-mobile .group-msg.user .group-bubble :is(.group-msg-targets, .group-msg-quote-ref, a) { color: var(--ice); }
+#app .wx-mobile .group-msg.user .group-bubble .group-msg-quote-ref { border-color: var(--aqua); background: #06495f2a; }
+#app .wx-mobile .chat-user-avatar { border-radius: 7px; box-shadow: 0 2px #d17628; }
+#app .wx-mobile .group-msg-text { line-height: 1.55; }
+#app .wx-mobile .group-provider-tag { font: 10px/1.3 var(--prose); color: var(--mist); background: #88adc822; }
+#app .wx-mobile .group-msg-head { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+#app .wx-mobile .group-msg-name { font: 600 13px/1.4 var(--prose); }
+#app .wx-mobile .group-status-pill { font-size: 10px; }
+#app .wx-mobile .group-bubble:is(.has-error,.needs-auth) { box-shadow: none; }
+#app .wx-mobile .group-bubble:has(.group-auth-card) {
+  border-color: #ecac543d;
+  box-shadow: inset 2px 0 var(--sun);
+}
+#app .wx-mobile .group-bubble:has(.group-error-box) {
+  border-color: #ff838346;
+  box-shadow: inset 2px 0 var(--coral);
+}
+#app .wx-mobile :is(.group-auth-card, .group-error-box) {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  line-height: 1.55;
+  font-size: 12.5px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+  padding: 7px 9px;
+}
+#app .wx-mobile :is(.group-auth-card, .group-error-box):first-child { margin-top: 0; }
+#app .wx-mobile :is(.group-auth-card, .group-error-box) > span { min-width: 0; flex: 1 1 142px; overflow-wrap: anywhere; }
+#app .wx-mobile .group-error-ops { max-width: 100%; flex-wrap: wrap; margin-left: auto; }
+#app .wx-mobile .group-error-ops .mini-btn {
+  color: var(--foam); font: 12px var(--prose);
+  padding: 4px 8px; min-height: 27px; border-radius: 4px;
+  background: var(--sea); border-color: var(--edge);
+  box-shadow: 0 1px 0 var(--shadow);
+}
+#app .wx-mobile .group-error-ops .mini-btn.warn-btn { color: var(--sun); }
+#app .wx-mobile .group-composer {
+  overflow: visible;
+  background: linear-gradient(120deg, var(--sea), var(--ocean));
+  box-shadow: 0 -4px 18px #020c1412, var(--surface-shine);
+  border: 1px solid var(--hairline);
+  border-radius: 7px;
+}
 #app .wx-mobile .group-input-row :is(.group-chat-input, .composer-input-box) { min-width: 0; }
-#app .wx-mobile .group-input-row { border: 0; box-shadow: inset 0 0 0 1px var(--edge); }
-#app .wx-mobile .group-input-row:focus-within { box-shadow: inset 0 0 0 1px var(--aqua); }
-#app .wx-mobile .group-input-row button { border-radius: 2px; }
-#app .wx-mobile .group-input-row :is(#group-send-btn, #cue-direct-send-btn) { padding-inline: 13px; }
+#app .wx-mobile .group-input-row {
+  border: 0; box-shadow: none; gap: 5px;
+  background: transparent;
+}
+#app .wx-mobile .group-input-row :is(.composer-input-box, .group-chat-input:not(.composer-input-box *)) {
+  box-shadow: inset 0 0 0 1px var(--edge);
+  background: var(--ocean);
+  border-radius: 4px;
+}
+#app .wx-mobile .group-input-row :is(.composer-input-box, .group-chat-input:not(.composer-input-box *)):focus-within {
+  box-shadow: inset 0 0 0 1px var(--aqua);
+}
+#app .wx-mobile .group-input-row button { border-radius: 4px; }
+#app .wx-mobile .group-input-row :is(#group-send-btn, #cue-direct-send-btn) {
+  padding-inline: 13px;
+  background: linear-gradient(140deg, #90f5ed, #54d5e6);
+  box-shadow: inset 0 1px #d8fffe91, 0 2px #15738b;
+}
+#app .wx-mobile :is(.group-target-chip.active, .workflow-mode-btn.active) {
+  background: #2ac6dd26; border-color: #36cadc70; color: var(--ice);
+  border-radius: 4px; box-shadow: none;
+}
+#app .wx-mobile .group-target-chip :is(img, .avatar, .group-chip-avatar) { border-radius: 4px; }
+@media (max-width: 365px) {
+  #app .wx-mobile .group-error-ops { margin-inline: 0; }
+  #app .wx-mobile .group-error-ops .mini-btn { padding-inline: 5px; }
+  #app .wx-mobile .wx-chat-sub .wx-quota-bar { width: 18px; }
+}
 :root.ios-kb-open #app .wx-mobile { min-height: 0; }
 :root.ios-kb-open #app .wx-mobile .group-composer { padding-bottom: 8px; }
 :root.sharky-typing #app .wx-mobile .group-chat-input {
@@ -653,7 +923,7 @@
 }
 
 
-#app .wx-middle-col, #app .wx-chat-filter-bar.is-mobile {
+#app .wx-middle-col {
   border: 1px solid var(--line);
   border-radius: 2px;
   background: var(--sea);
@@ -679,12 +949,7 @@
 #app .wx-mobile .quota-val { white-space: nowrap; min-width: max-content; }
 #app .wx-mobile .quota-compact-main { grid-template-columns: max-content minmax(18px,1fr) max-content; }
 #app .wx-mobile .group-mini-avatar { font-size: 12px; }
-#app .wx-mobile .wx-mob-chat-list { border: none; background: transparent; box-shadow: none; }
-#app .wx-mobile .wx-mob-chat-row { border: 1px solid var(--line); background: var(--sea); box-shadow: var(--button-shadow); }
 #app .wx-mobile .mobile-im-body { overflow: hidden; }
-#app .wx-mobile .wx-mob-chat-row .wx-pin-btn { color: var(--dim); }
-#app .wx-mobile .wx-mob-chat-row .wx-pin-btn.pinned { color: var(--sun); }
-#app .wx-mobile .wx-mob-chat-row .wx-chat-preview.warn { color: var(--sun); }
 
 #app .wx-mobile .mobile-im-body:has(.direct-fullscreen-overlay) + .mobile-bottom-nav,
 #app .wx-mobile:has(.direct-fullscreen-overlay) > .mobile-bottom-nav { display: none; }
@@ -788,3 +1053,22 @@
   will-change: transform; box-shadow: -5px 0 16px #02081266;
   user-select: none; -webkit-user-select: none;
 }
+
+/* The desktop action rail sits beside the bubble. Inside the touch layout
+   it needs to expand below the message, without widening the scroll area. */
+#app .wx-mobile .group-bubble .group-save-ctx-wrap {
+  inset: 0 auto auto 0;
+  padding: 0;
+  max-width: 100%;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: none;
+}
+#app .wx-mobile .group-bubble .group-save-ctx-wrap:is(:focus-within,.is-active,.is-expanded) {
+  display: flex; flex-wrap: wrap; width: max-content; gap: 4px;
+  position: static; margin-top: 7px;
+  opacity: 1; pointer-events: auto;
+}
+#app .wx-mobile .group-pin-icon-btn { flex-shrink: 0; background: var(--surf); color: var(--ice); border-color: var(--edge); }
+#app .wx-mobile .group-pin-icon-btn::after { display: none; }

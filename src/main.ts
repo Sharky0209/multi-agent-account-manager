@@ -11559,9 +11559,10 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
                 : t("正在回复…"));
     } else if (!sidebarQuota && acc.quotaText) {
       preview = tBackend(acc.quotaText);
-    } else if (sidebarQuota) {
-      preview = lightweight ? t("点击开始对话") : t("点击打开会话");
     }
+    // Without a conversation, use the second line for useful live data.
+    // An actual message or a routing error always keeps its own line.
+    const compactQuota = !lastMsg && !isAlertSub && sidebarQuota;
 
     const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
     const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
@@ -11589,7 +11590,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
-              <span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>
+              ${compactQuota ? renderSidebarQuotaStrip(acc, sidebarQuota) : `<span class="wx-chat-preview ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(preview)}</span>`}
               <span class="wx-chat-sub-ops">
                 <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
                 ${
@@ -11599,7 +11600,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
                 }
               </span>
             </div>
-            ${renderSidebarQuotaStrip(acc, sidebarQuota)}
+            ${compactQuota ? "" : renderSidebarQuotaStrip(acc, sidebarQuota)}
           </div>
           ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
         </div>
@@ -11732,6 +11733,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
   return `
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${sharkyWordmark()}</div>
+      <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
         <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
@@ -15097,15 +15099,15 @@ function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
   const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
   return `
           <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
-            <button class="mobile-nav-item ${tab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
+            <button aria-current="${tab === "messages" ? "page" : "false"}" class="mobile-nav-item ${tab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
               <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("消息")}</span>
             </button>
-            <button class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+            <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
               <span class="mobile-nav-label">${tHtml("联系人")}</span>
             </button>
-            <button class="mobile-nav-item ${tab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
+            <button aria-current="${tab === "me" ? "page" : "false"}" class="mobile-nav-item ${tab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("我")}</span>
             </button>
@@ -15509,6 +15511,14 @@ function bindGroupMessageRegionEvents(
   state: ManagerSnapshot,
   scopeRoot: ParentNode
 ): void {
+  if (isMobilePlatform(state.platform)) {
+    scopeRoot.querySelectorAll<HTMLElement>(".group-bubble .group-msg-text").forEach((text) => {
+      text.addEventListener("click", (event) => {
+        if ((event.target as Element)?.closest("button,a,input,textarea,pre") || !window.getSelection()?.isCollapsed) return;
+        text.closest(".group-bubble")?.querySelector(".group-save-ctx-wrap")?.classList.toggle("is-expanded");
+      });
+    });
+  }
   scopeRoot.querySelectorAll<HTMLElement>("[data-open-ext-agent-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
       if (modal.kind !== "none") return;
@@ -16154,11 +16164,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.mobileTab as MobileTab | undefined;
       if (!next || mobileTab === next) return;
+      const tabs: MobileTab[] = ["messages", "contacts", "me"];
+      const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
       mobileTab = next;
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
       render();
+      // Animate only on explicit navigation. A snapshot or a quota update
+      // must not re-trigger the transition or move the scroll position.
+      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        document.querySelector(".mobile-im-body")?.animate?.([
+          { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
+          { opacity: 1, transform: "none" },
+        ], { duration: 190, easing: "cubic-bezier(.2,.74,.2,1)" });
+        document.querySelector(".mobile-nav-item.active .mobile-nav-icon")?.animate?.([
+          { transform: "translateY(2px)" }, { transform: "translateY(-2px)" },
+          { transform: "none" },
+        ], { duration: 240, easing: "ease-out" });
+      }
     });
   });
 

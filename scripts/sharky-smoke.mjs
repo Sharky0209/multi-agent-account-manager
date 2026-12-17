@@ -6,7 +6,9 @@ import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import assert from "node:assert/strict";
 
-function fixture({ platform, group }) {
+import { verifyMobileViews } from "./sharky-views.mjs";
+
+function fixture({ platform, group, review }) {
   const start = Date.now() - 14 * 60000;
   const providers = ["muse", "hark", "dot"].map((id, i) => {
     const name = ["Muse", "Hark", "Dot"][i];
@@ -97,6 +99,30 @@ function fixture({ platform, group }) {
     refreshingAccounts: [], promptTemplates: [{ id: "report", shortcut: "汇报", title: "只说结论与影响", content: "说人话，只报结论。" }],
     customProviders: [], notes: [],
   };
+  if (review) {
+    const names = ["Muse A · 珊瑚", "Muse B · 海盐", "Muse C · 灯塔", "Muse D · 岸线", "Muse E · 涟漪",
+      "Muse F · Everest", "Hark · 群岛", "GPT · 北极星", "GPT · 鲸歌", "GPT · 帆影"];
+    accounts.forEach((a,i) => { a.alias = names[i]; a.lightweightChat = i >= 7; });
+    groupChats.splice(1);
+    groupChats[0].members = [keys[0], keys[7], keys[8], keys[9]];
+    messages.splice(0, messages.length,
+      message(0, -1, "明天的观测，几点集合？"),
+      message(1, 0, "建议七点在灯塔下集合。退潮时走北岸，午后风大，改走栈道。"),
+      { ...message(2, 7, ""), status: "needs_auth", error: "Dot 授权已过期，请重新登录。" },
+      message(3, 9, "相机、电池和离线地图已经备好。"),
+      { ...message(4, -1, "再看一眼潮汐表。"), targets: [keys[8]] },
+      { ...message(5, 8, ""), status: "error", error: "暂未收到本轮回复，正在同步。", task: {
+          userMsgId: "m-4", kind: "parallel", submissionUnconfirmed: true, dotReceipt: { roomId: "sample" },
+        } },
+    );
+    state.cueDirectChats = [{providerId:"dot",accountUuid:keys[8].uuid,messages:[message(1,8,"风浪预报已更新。")]}];
+    state.groupChats[0].workflowMode = "commander";
+    if (!group) messages[5] = message(5, 8, "七点潮位最低，路线可行。");
+    // Only public rendering data is passed to the local drawer in the test.
+    window.__reviewRows = accounts.map((a,i) => ({ id:a.uuid, title:a.alias, avatar:a.avatarUrl,
+      providerId:a.providerId, detail:i===7 ? "需重新登录" : i===5 ? "需绑定节点" : "在线",
+      status:i===7 ? "expired" : i===5 ? "blocked" : "online", current:i===0, warm:i<3, pinned:i<3 }));
+  }
   let sequence = 0;
   const callbacks = new Map();
   window.__sharkyCalls = [];
@@ -187,13 +213,13 @@ const browser = await chromium.launch({ executablePath: process.env.SHARKY_CHROM
 const server = await preview({ preview: { host: "127.0.0.1", port: 0 }, logLevel: "error" });
 const base = server.resolvedUrls.local[0];
 const errors = [];
-async function open(platform, group, width, height) {
+async function open(platform, group, width, height, review = false) {
   const page = await browser.newPage({ viewport: { width, height }, locale: "zh-CN", colorScheme: "dark",
-    isMobile: platform !== "windows", hasTouch: platform !== "windows" });
+    isMobile: platform !== "windows", deviceScaleFactor: review && width===390 ? 3 : 1, hasTouch: platform !== "windows" });
   page.setDefaultTimeout(3500);
   await page.route("**/*", r => r.request().url().startsWith(base) ? r.continue() : r.abort());
   page.on("pageerror", error => { console.error(error.message); errors.push(error); });
-  await page.addInitScript(fixture, { platform, group });
+  await page.addInitScript(fixture, { platform, group, review });
   await page.goto(base);
   await page.waitForSelector(group ? "#group-chat-input" : ".mobile-im-body");
   await page.evaluate(() => document.fonts.ready);
@@ -425,6 +451,7 @@ async function checkKeyboard(page, selector, file) {
 }
 try {
   await checkNativeScripts();
+  await verifyMobileViews(open, shot, mobilePlatform);
   const desktop = await open("windows", true, 1344, 864);
   assert.ok(await desktop.evaluate(() => document.fonts.check("24px Zpix", "Sharky")));
   await shot(desktop, "desktop-group");
