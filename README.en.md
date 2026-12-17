@@ -2,11 +2,13 @@
 
 [简体中文](README.md) | **English**
 
-Personal fork of [Multi-Agent Account Manager v0.9.0 by ldjx7 and contributors](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.0), with the upstream [Apache-2.0 license](LICENSE). See [Sharky build and verification notes](docs/sharky/README.md) for changes to the upstream guide below.
+Personal fork of [Multi-Agent Account Manager v0.9.1 by ldjx7 and contributors](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.1), with the upstream [Apache-2.0 license](LICENSE). See [Sharky build and verification notes](docs/sharky/README.md) for changes to the upstream guide below.
 
 Personal builds include the verified [Zpix font by SolidZORO](public/fonts/NOTICE.txt). The fin icon was provided by Sharky. Keep credentials, backups and proxy endpoints out of source control.
 
 [Features](#supported-services--key-features) · [Usage Guide](#core-usage-guide) · [Computer Use & MCP](#10-built-in-brain--localremote-computer-use) · [Screenshots](#screenshots) · [Download](#download--installation) · [Development](#local-development)
+
+[Sharky v0.9.2-sharky](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.2-sharky) includes the upstream Gemini protocol and the latest Muse and Dot changes. The iOS IPA needs signing. Windows uses the x64 NSIS installer.
 
 ---
 

@@ -1,12 +1,34 @@
 # Sharky 自用版验收记录
 
-基于 [ldjx7 / Multi-Agent Account Manager v0.9.0](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.0) 的 [d3a228e](https://github.com/Sharky0209/multi-agent-account-manager/commit/d3a228e48df5a73e6274c9a98c4aeef9b08cff88)，保留上游作者、贡献者署名及 [Apache-2.0](../../LICENSE)。字体另见 [Zpix 授权说明](../../public/fonts/NOTICE.txt)。
+基于 [ldjx7 / Multi-Agent Account Manager v0.9.1](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.1) 的 [043804d](https://github.com/Sharky0209/multi-agent-account-manager/commit/043804d2d1235a5f65f535e463ae4d7f8b5ff2aa)，保留上游作者、贡献者署名及 [Apache-2.0](../../LICENSE)。字体另见 [Zpix 授权说明](../../public/fonts/NOTICE.txt)。
 
-[改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/d3a228e...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
+[改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
+
+## v0.9.2-sharky 修复轮
+
+[安装包和校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.2-sharky) · [从 6270524 起的改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/6270524...v0.9.2-sharky) · [双亲合并提交](https://github.com/Sharky0209/multi-agent-account-manager/commit/00ed16d72cddb3a8e2fcb6afa25a3574130aed8a)
+
+合并上游 68 个变更路径。保留 Gemini 协议及浏览器登录、消息和备份适配，保留上游 Muse 和 Dot 的新协议路径，并接回 Sharky 的身份、会话和任务状态。更新检查指向此 fork。移除的社群、赞助入口未重新引入。发布应用标签不会触发上游同步服务器镜像发布。
+
+| 现象 | 原因与改动 | 核验位置 |
+| --- | --- | --- |
+| 导入后显示字母或统一默认图 | 旧导入队列只处理成功写入凭据的部分账号。身份响应有多种嵌套结构，Dot 的通用头像即使下载成功也可能是占位图。按账号重新核验，优先匹配房间中对应成员的快照。Muse 与 Hark 缺图时经所属网页补取。阻止旧请求改写新导入的账号。 | [刷新队列](../../src-tauri/src/session_manager/account_refresh.rs)、[身份图片](../../src-tauri/src/portrait.rs)、[从备份恢复](../../src-tauri/src/session_manager/cloud_sync.rs) |
+| 底栏悬空 | 旧底栏浮在滚动内容上，底部安全区和容器没有共用一个边界。改为屏幕高度内的独立底行，底色延伸至安全区，只有上方列表滚动。 | [布局](../../src/ocean.css)、[三页触底测试](../../scripts/sharky-views.mjs) |
+| 左抽屉一直等待 | 原逻辑直接打开自建面板，未验证网页侧栏能否展开，异步链缺少最终超时。现在先驱动 Muse 网页侧栏，验证它确已显示。失败后才读会话，按请求号交付结果，过时回调丢弃。会话获取限时 17 秒，原生端 20 秒兜底，可重试。 | [网页手势](../../src-tauri/src/session_manager/muse_sidebar.js)、[切换与取数](../../src-tauri/src/session_manager/mobile_pool.rs)、[原生共用面板](../../src-tauri/plugins/account-session/src/drawer.html) |
+| Denver 没有固定节点 | 旧绑定依赖原始池和节点 ID。订阅重建、分开导入或仅提供节点名称会丢失对应关系。启动、导入、编辑代理池时重新匹配唯一、启用的蓝快美国 15Z，保留已指定的有效固定节点。重名或缺失时点「配置节点」，禁用时不自动换线。 | [匹配规则](../../src-tauri/src/storage/dedicated.rs)、[账号和代理](../../src-tauri/src/session_manager/accounts_proxy.rs) |
+| Dot 长时间待确认 | 服务可能改写回执，使用嵌套、倒序、缺角色或分片消息。旧判定漏掉这些回复。保留发送前边界，核对回执、用户消息和下一轮边界，去重，后台仅查原请求。明确显示 POST、查询与登录错误。 | [消息归一化](../../src-tauri/src/protocol_dot/room.rs)、[回复核对](../../src-tauri/src/protocol_dot/followup.rs)、[后台补取](../../src-tauri/src/session_manager/group_chat.rs) |
 
 ## 新界面
 
-下方手机截图使用本地构建的前端、测试账号、插画头像、模拟额度和本地消息。文末列出需要真实登录会话与设备的检查。
+下图来自生产前端及原生插件内置的抽屉页面。使用虚构的本地账号、头像、额度和会话。抽屉图保留了未覆盖区域，未模拟手机系统、第三方网页或真实登录状态。官方会话侧栏本身由 Muse 提供。
+
+| 消息首页 | 群聊 | 联系人 |
+| --- | --- | --- |
+| [![消息](screenshots/review-messages.png)](screenshots/review-messages.png) | [![群聊](screenshots/review-group.png)](screenshots/review-group.png) | [![联系人](screenshots/review-contacts.png)](screenshots/review-contacts.png) |
+
+| 左侧加载兜底 | 左侧会话兜底 | 右侧切号 |
+| --- | --- | --- |
+| [![加载](screenshots/review-loading.png)](screenshots/review-loading.png) | [![会话](screenshots/review-sessions.png)](screenshots/review-sessions.png) | [![切号](screenshots/review-accounts.png)](screenshots/review-accounts.png) |
 
 | 群聊默认状态 | 右滑露出消息列表 | 任务卡抽屉 |
 | --- | --- | --- |
@@ -35,7 +57,7 @@
 | 项 | 使用和验证要点 | 实现位置 |
 | --- | --- | --- |
 | 1 额度 | 手机启动和定时扫描纳入所有未退出的 Muse、Hark 账号，覆盖未开轻量模式的账号。默认间隔 15 分钟，设 0 可关定时检查。导入已保存登录态的网页账号后也会核验。启动、定时和批量核验共享 4 个后台名额，单号超时 75 秒。失败显示原因，联系人行可按账号重试。Hark 支持中文套餐名，只有用量而没有上限时显示已用数。 | `sm/account_refresh.rs` 的 `schedule_account_refresh` 和 `refresh_lightweight_account_status`、`sm/mod.rs`、`protocol_muse.rs`、`protocol_hark.rs`、`src/main.ts` |
-| 2 Dot 自动同步 | 保留 POST 的 HTTP 或传输错误。未确认时后台按回执查找，最长 10 分钟，超时保留原因。启动恢复最近一天仍待查的请求。先核对轮次及 ID，再按发送前边界、本轮用户消息和下一个用户消息截断。已认领片段去重。鉴权过期关掉在线点。 | [followup.rs](../../src-tauri/src/protocol_dot/followup.rs)、`protocol_dot.rs`、`sm/group_chat.rs` 的 `watch_pending_dot` 和 `recover_unconfirmed_group_reply`、`sm/account_refresh.rs` |
+| 2 Dot 自动同步 | 保留 POST 的 HTTP 或传输错误。未确认时后台按回执查找，最长 10 分钟，超时保留原因。在启动、导入或重新登录时恢复待查请求。超过常规时限的旧回执也会做一次有时限的补查。先核对轮次及 ID，再按发送前边界、本轮用户消息和下一个用户消息截断。已认领片段去重。鉴权过期关掉在线点。 | [followup.rs](../../src-tauri/src/protocol_dot/followup.rs)、`protocol_dot.rs`、`sm/group_chat.rs` 的 `watch_pending_dot` 和 `recover_unconfirmed_group_reply`、`sm/account_refresh.rs` |
 | 3 网页保活 | 打开后按账号保留原生网页，设置中可调 1–24，默认 6。超过上限先淘汰最久未用的非置顶后台页，保留当前和置顶页。代理失效、注销或系统回收可使页面失效。 | `sm/mobile_pool.rs`、`sm/webview_lifecycle.rs`、`SharkyPages.swift`、`RecentAccountPages.kt`、两端 `AccountSessionPlugin` |
 | 4 任务卡 | 群顶栏点「任务卡」，建卡、指派或更换成员，切换待办、进行中、卡住、完成。抽屉显示进度与交付物。A2A 自动建卡并跟随接力。 | [group_tasks.rs](../../src-tauri/src/session_manager/group_tasks.rs)、`sm/group_chat.rs`、`sm/group_execution.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 5 接力模板 | 从群设置编排、保存多步流程，也能由卡片保存。选择模板后按步骤开始，成员有效性和当前群权限仍需通过检查。 | `sm/group_tasks.rs` 的 `save_template`、`sm/group_execution.rs`、`storage.rs`、`src/main.ts` |
@@ -43,14 +65,14 @@
 | 7 本地 API | 桌面「扩展 → 本地 API 网关」可配置端口、密钥和账号池、测速。只绑定 `127.0.0.1`，默认端口 19735。支持 `GET /v1/models` 和 `POST /v1/chat/completions` 的文本与 SSE，支持密钥轮换。测速查状态，无聊天投递。[测试记录](verification.md#dot-单聊和本地网关)包含双账号轮换和流式响应。 | [gateway.rs](../../src-tauri/src/session_manager/gateway.rs)、`sm/account_refresh.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 8 批量导入 | 添加账号时一次选 1–100 份本人的 Cookie 导出。逐份离线检查格式、域名、有效期、批内重复及写入结果。对支持协议刷新的账号，写入成功后立即排队核验，结果行更新登录状态或错误。 | `sm/batch.rs`、`sharky_commands.rs`、`src/main.ts` |
 | 9 桌面扩展 | 复用原有页签和搜索框，内置注册表提供本地网关入口。 | [扩展注册表](../../src/extensions/builtin/sharky/index.ts)、`src/extensions/index.ts`、`extensions.rs` |
-| 10 海洋皮肤 | 保留 v0.9.0 布局和缩放，覆盖深海底色、青蓝和橙色、硬阴影及鲨鱼鳍。Zpix 仅用于标志、标题、按钮、标签等。聊天正文与输入沿用易读字体。 | `src/styles.css`、`src/ocean.css`、`public/logos/reef.svg`、`scripts/fetch-zpix.mjs` |
+| 10 海洋皮肤 | 沿用 v0.9.1 的气泡、行高和缩放，手机列表按新需求收紧，覆盖深海底色、青蓝和橙色、硬阴影及鲨鱼鳍。Zpix 仅用于标志、标题、按钮、标签等。聊天正文与输入沿用易读字体。 | `src/styles.css`、`src/ocean.css`、`public/logos/reef.svg`、`scripts/fetch-zpix.mjs` |
 | 11 品牌 | 窗口、应用、浏览器扩展、安装程序和原生页改为 Sharky。保留原存储目录、账号 ID、备份格式及许可证。 | `index.html`、`src/main.ts`、`src-tauri/tauri.conf.json`、`src-tauri/nsis/installer.nsi`、`browser-extension/` |
 | 12 图标 | 使用用户 ZIP 中的 1024 母图、各尺寸 PNG 和 ICO。同尺寸直接用原文件，其他平台所需尺寸从母图生成。16 个提供文件的 SHA-256 与全部 18 个 iOS 图标槽位在打包前校验。 | [图标校验脚本](../../scripts/check-sharky-assets.mjs)、`src-tauri/icons/`、`public/logos/`、`scripts/build-ios-ipa.sh` |
-| 13 Muse 对话抽屉 | 从原生账号网页左边缘起滑，主聊、旁聊列表随手展开。读取 `/api/session/list`，显示置顶和未读。优先同站深链，无深链时按会话定位页内入口。 | `protocol_muse/drawer.rs`、`sm/session_jump.js`、`SharkyDrawer.swift`、`SharkyDrawer.kt` |
-| 14 切号和刷新 | 原生账号网页顶栏右侧提供独立按钮。切号事件回到管理器的账号选择和切换流程。 | `AccountWebViewController.swift`、`AccountWebActivity.kt`、`AccountSessionCoordinator.kt`、`sm/webview_lifecycle.rs`、`src/main.ts` |
+| 13 Muse 对话抽屉 | 仅从左边缘右滑跟手展开官方对话侧栏。网页未能展开时读取 `/api/session/list`，显示置顶和未读。优先同站深链，无深链时按会话定位页内入口。 | `protocol_muse/drawer.rs`、`sm/session_jump.js`、`SharkyDrawer.swift`、`SharkyDrawer.kt` |
+| 14 切号和刷新 | 原生账号网页顶栏右侧提供独立按钮。右缘左滑和右上角按钮共用右抽屉，滑过半宽打开。点选向管理器发切号事件，复用预热页面。 | `AccountWebViewController.swift`、`AccountWebActivity.kt`、`AccountSessionCoordinator.kt`、`sm/webview_lifecycle.rs`、`src/main.ts` |
 | 15 快捷模板 | 保留 `/sum`、`/tr`、`/code`、`/polish`，新增派单、验收、根治、汇报、文案、查表、开奖、复盘、计划、风险、对比、标题。支持编辑和删除，迁移只补一次。 | `storage.rs`、`src/main.ts`、测试 `sharky_prompt_migration_respects_edited_and_deleted_commands` |
 | 16 各号官方头像 | Muse 读账号资料，额度失败仍可更新头像。Dot 按当前成员身份匹配头像。移动和桌面网页身份探针补充协议数据。按账号更新缓存，定时及手动刷新后同步消息、联系人、群消息、成员按钮、独立代理行和切号列表。缺图时才使用回退。 | `sm/account_refresh.rs`、`protocol_client.rs`、`protocol_dot.rs`、`sm/avatar.js`、`sm/webview_scripts.rs`、原生插件、`src/main.ts` |
-| 17 F · Everest | 对应 Muse 账号锁定 `America/Denver`，显示 Denver。其他账号缺省 `Asia/Shanghai`，已有手动时区保留。单独代理或固定池节点由用户的加密备份提供。缺配置时禁止直连、换线和中继，改名保留专用约束。 | `storage.rs` 的 `apply_sharky_defaults`、`validate_dedicated_route`，`sm/accounts_proxy.rs`、`proxy_bridge.rs`、`sm/mod.rs` |
+| 17 F · Everest | 对应 Muse 账号锁定 `America/Denver`，显示 Denver。其他账号缺省 `Asia/Shanghai`，已有手动时区保留。从本地配置或加密备份中匹配美国 15Z，若无对应配置需通过「配置节点」指定专用出口。缺配置时禁止直连、换线和中继，改名保留专用约束。 | `storage.rs` 的 `apply_sharky_defaults`、`validate_dedicated_route`，`sm/accounts_proxy.rs`、`proxy_bridge.rs`、`sm/mod.rs` |
 | 18 移除入口 | 移除「我」页原社群和赞助入口、关联调用、权限、二维码和站点链接。 | `src/main.ts`、`src/locales/en.ts`、`lib.rs`、`src-tauri/capabilities/manager.json`、`website/`、`public/` |
 | 19 消息列表 | 手机和桌面的消息列表都只给明确退出登录的账号显示移除按钮。在线、低额度或临时线路异常时不显示。 | `src/main.ts`、`scripts/sharky-smoke.mjs` 的 `data-remove-uuid` 断言 |
 | 20 键盘 | iOS 对应用内 WKWebView 的输入附件做局部处理，移除 Done 工具条。单聊、群聊跟踪可视视口和高度变化，最新消息随输入区保持可见。 | `SharkyPages.swift`、`AccountSessionPlugin.swift`、`AccountWebViewController.swift`、[chatViewport.ts](../../src/chatViewport.ts)、`src/ocean.css` |

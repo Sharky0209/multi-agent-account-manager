@@ -1,766 +1,3758 @@
 {
-  "original393": {
-    "#group-chat-input": [
-      161,
-      34,
-      "14px",
-      "20px",
-      "7px 12px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-input-wrap": [
-      351,
-      36,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg .avatar-photo": [
-      30,
-      30,
-      "12.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.user .group-bubble": [
-      290.23,
-      62,
-      "14px",
-      "22.120001px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "100%",
-      "1"
-    ],
-    ".group-messages": [
-      393,
-      635,
-      "13.5px",
-      "normal",
-      "12px 10px 24px",
-      "0px",
-      "10px",
-      "none",
-      "1"
-    ],
-    ".group-composer": [
-      373,
-      158,
-      "13.5px",
-      "normal",
-      "8px 10px",
-      "0px 10px 10px",
-      "6px",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-bubble": [
-      312.61,
-      62,
-      "14px",
-      "22.120001px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "100%",
-      "1"
-    ],
-    ".group-msg.assistant .group-msg-text p": [
-      284.61,
-      42,
-      "14px",
-      "21.84px",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg": [
-      328.23,
-      62,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "8px",
-      "88%",
-      "1"
-    ],
-    ".wx-mobile": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ]
+  "group320": {
+    "original": {
+      ".group-input-wrap": [
+        278,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        226,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        320,
+        640,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        244,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        216,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        264,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        320,
+        320,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        278,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        226,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        320,
+        640,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        244,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        216,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        264,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        320,
+        320,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "originalrows": {
-    ".mobile-im-body": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-mob-chat-row": [
-      369,
-      73,
-      "13.5px",
-      "normal",
-      "11px 10px 11px 13px",
-      "0px",
-      "12px",
-      "none",
-      "1"
-    ],
-    ".mobile-im-header": [
-      393,
-      46,
-      "13.5px",
-      "normal",
-      "0px 12px 0px 16px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-chat-avatar": [
-      40,
-      44,
-      "14px",
-      "normal",
-      "2px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ]
+  "direct320": {
+    "original": {
+      ".wx-chat-row": [
+        296,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        320,
+        640,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        320,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        320,
+        320,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        294,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        320,
+        640,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        320,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        320,
+        320,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "originalpeople": {
-    ".account-meta": [
-      154,
-      20,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".avatar-wrap": [
-      30,
-      30,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".qq-section": [
-      369,
-      154,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".mobile-im-body": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".mobile-im-header": [
-      393,
-      46,
-      "13.5px",
-      "normal",
-      "0px 12px 0px 16px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".account-header": [
-      339,
-      32,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "8px",
-      "none",
-      "1"
-    ],
-    "[data-switch-uuid]": [
-      367,
-      129,
-      "13.5px",
-      "normal",
-      "10px 14px",
-      "0px",
-      "6px",
-      "none",
-      "1"
-    ]
+  "group360": {
+    "original": {
+      ".group-input-wrap": [
+        318,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        261.19,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        360,
+        780,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        281.59,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        253.59,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        299.19,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        360,
+        360,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        318,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        261.19,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        360,
+        780,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        281.59,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        253.59,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        299.19,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        360,
+        360,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "original1344": {
-    ".group-input-wrap": [
-      920,
-      52,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-chat-row": [
-      261,
-      64,
-      "13.5px",
-      "normal",
-      "10px 12px",
-      "0px",
-      "10px",
-      "none",
-      "1"
-    ],
-    ".group-msg .avatar-photo": [
-      30,
-      30,
-      "12.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-messages": [
-      956,
-      572,
-      "13.5px",
-      "normal",
-      "18px 20px",
-      "0px",
-      "14px",
-      "none",
-      "1"
-    ],
-    ".group-composer": [
-      956,
-      146,
-      "13.5px",
-      "normal",
-      "10px 18px 14px",
-      "0px",
-      "6px",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-bubble": [
-      448,
-      41,
-      "13.5px",
-      "21.33px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg": [
-      452,
-      39,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "10px",
-      "88%",
-      "1"
-    ],
-    "#group-chat-input": [
-      694,
-      36,
-      "13px",
-      "20px",
-      "8px 12px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-desktop": [
-      1344,
-      864,
-      "13.5px",
-      "normal",
-      "14px",
-      "0px",
-      "14px",
-      "none",
-      "1"
-    ],
-    ".wx-chat-avatar": [
-      40,
-      40,
-      "14px",
-      "normal",
-      "2px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.user .group-bubble": [
-      410,
-      39,
-      "13.5px",
-      "21.33px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-msg-text p": [
-      420,
-      21,
-      "13.5px",
-      "21.059999px",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-rail": [
-      62,
-      772,
-      "13.5px",
-      "normal",
-      "10px 8px",
-      "0px",
-      "8px",
-      "none",
-      "1"
-    ]
+  "direct360": {
+    "original": {
+      ".wx-chat-row": [
+        336,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        360,
+        780,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        360,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        360,
+        360,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        334,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        360,
+        780,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        360,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        360,
+        360,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "sharky393": {
-    "#group-chat-input": [
-      161,
-      36,
-      "14px",
-      "20px",
-      "7px 12px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-input-wrap": [
-      351,
-      36,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg .avatar-photo": [
-      30,
-      30,
-      "12.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.user .group-bubble": [
-      290.23,
-      62,
-      "14px",
-      "22.120001px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "100%",
-      "1"
-    ],
-    ".group-messages": [
-      393,
-      673,
-      "13.5px",
-      "normal",
-      "12px 10px 24px",
-      "0px",
-      "10px",
-      "none",
-      "1"
-    ],
-    ".group-composer": [
-      373,
-      120,
-      "13.5px",
-      "normal",
-      "8px 10px",
-      "0px 10px 10px",
-      "6px",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-bubble": [
-      312.61,
-      62,
-      "14px",
-      "22.120001px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "100%",
-      "1"
-    ],
-    ".group-msg.assistant .group-msg-text p": [
-      284.61,
-      42,
-      "14px",
-      "21.84px",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg": [
-      328.23,
-      62,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "8px",
-      "88%",
-      "1"
-    ],
-    ".wx-mobile": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ]
+  "group375": {
+    "original": {
+      ".group-input-wrap": [
+        333,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        274.39,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        375,
+        812,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        295.69,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        267.69,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        312.39,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        375,
+        375,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        333,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        274.39,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        375,
+        812,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        295.69,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        267.69,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        312.39,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        375,
+        375,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "sharkyrows": {
-    ".mobile-im-body": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-mob-chat-row": [
-      369,
-      73,
-      "13.5px",
-      "normal",
-      "11px 10px 11px 13px",
-      "0px",
-      "12px",
-      "none",
-      "1"
-    ],
-    ".mobile-im-header": [
-      393,
-      46,
-      "13.5px",
-      "normal",
-      "0px 12px 0px 16px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-chat-avatar": [
-      40,
-      44,
-      "14px",
-      "normal",
-      "2px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ]
+  "direct375": {
+    "original": {
+      ".wx-chat-row": [
+        351,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        375,
+        812,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        375,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        375,
+        375,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        349,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        375,
+        812,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        375,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        375,
+        375,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "sharkypeople": {
-    ".account-meta": [
-      154,
-      19,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".avatar-wrap": [
-      30,
-      30,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".qq-section": [
-      369,
-      154,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".mobile-im-body": [
-      393,
-      852,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".mobile-im-header": [
-      393,
-      46,
-      "13.5px",
-      "normal",
-      "0px 12px 0px 16px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".account-header": [
-      339,
-      32,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "8px",
-      "none",
-      "1"
-    ],
-    "[data-switch-uuid]": [
-      367,
-      129,
-      "13.5px",
-      "normal",
-      "10px 14px",
-      "0px",
-      "6px",
-      "none",
-      "1"
-    ]
+  "group390": {
+    "original": {
+      ".group-input-wrap": [
+        348,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        287.59,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        390,
+        844,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        309.8,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        281.8,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        325.59,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        390,
+        390,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        348,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        287.59,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        390,
+        844,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        309.8,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        281.8,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        325.59,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        390,
+        390,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   },
-  "sharky1344": {
-    ".group-input-wrap": [
-      920,
-      52,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-chat-row": [
-      261,
-      64,
-      "13.5px",
-      "normal",
-      "10px 12px",
-      "0px",
-      "10px",
-      "none",
-      "1"
-    ],
-    ".group-msg .avatar-photo": [
-      30,
-      30,
-      "12.5px",
-      "normal",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-messages": [
-      956,
-      575,
-      "13.5px",
-      "normal",
-      "18px 20px",
-      "0px",
-      "14px",
-      "none",
-      "1"
-    ],
-    ".group-composer": [
-      956,
-      143,
-      "13.5px",
-      "normal",
-      "10px 18px 14px",
-      "0px",
-      "6px",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-bubble": [
-      448,
-      41,
-      "13.5px",
-      "21.33px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg": [
-      452,
-      39,
-      "13.5px",
-      "normal",
-      "0px",
-      "0px",
-      "10px",
-      "88%",
-      "1"
-    ],
-    "#group-chat-input": [
-      694,
-      38,
-      "13px",
-      "20px",
-      "8px 12px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-desktop": [
-      1344,
-      864,
-      "13.5px",
-      "normal",
-      "14px",
-      "0px",
-      "14px",
-      "none",
-      "1"
-    ],
-    ".wx-chat-avatar": [
-      40,
-      40,
-      "14px",
-      "normal",
-      "2px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.user .group-bubble": [
-      410,
-      39,
-      "13.5px",
-      "21.33px",
-      "9px 13px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".group-msg.assistant .group-msg-text p": [
-      420,
-      21,
-      "13.5px",
-      "21.059999px",
-      "0px",
-      "0px",
-      "normal",
-      "none",
-      "1"
-    ],
-    ".wx-rail": [
-      62,
-      772,
-      "13.5px",
-      "normal",
-      "10px 8px",
-      "0px",
-      "8px",
-      "none",
-      "1"
-    ]
+  "direct390": {
+    "original": {
+      ".wx-chat-row": [
+        366,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        390,
+        844,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        390,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        390,
+        390,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        364,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        390,
+        844,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        390,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        390,
+        390,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group393": {
+    "original": {
+      ".group-input-wrap": [
+        351,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        290.23,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        393,
+        852,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        312.61,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        284.61,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        328.23,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        393,
+        393,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        351,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        290.23,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        393,
+        852,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        312.61,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        284.61,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        328.23,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        393,
+        393,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "direct393": {
+    "original": {
+      ".wx-chat-row": [
+        369,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        393,
+        852,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        393,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        393,
+        393,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        367,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        393,
+        852,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        393,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        393,
+        393,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group414": {
+    "original": {
+      ".group-input-wrap": [
+        372,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        308.72,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        414,
+        896,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        332.36,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        304.36,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        346.72,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        414,
+        414,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        372,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        308.72,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        414,
+        896,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        332.36,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        304.36,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        346.72,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        414,
+        414,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "direct414": {
+    "original": {
+      ".wx-chat-row": [
+        390,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        414,
+        896,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        414,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        414,
+        414,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        388,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        414,
+        896,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        414,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        414,
+        414,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group430": {
+    "original": {
+      ".group-input-wrap": [
+        388,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        322.8,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        430,
+        932,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        347.39,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        319.39,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        360.8,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        430,
+        430,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        388,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        322.8,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        430,
+        932,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        347.39,
+        62,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        319.39,
+        42,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        360.8,
+        62,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        430,
+        430,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "direct430": {
+    "original": {
+      ".wx-chat-row": [
+        406,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        430,
+        932,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        430,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        430,
+        430,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        404,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        430,
+        932,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        430,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        430,
+        430,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group768": {
+    "original": {
+      ".group-input-wrap": [
+        726,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        412,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        768,
+        1024,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        451,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        423,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        450,
+        41,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        768,
+        768,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        726,
+        36,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        412,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        768,
+        1024,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        451,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        423,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        450,
+        41,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        768,
+        768,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "direct768": {
+    "original": {
+      ".wx-chat-row": [
+        744,
+        73,
+        "13.5px",
+        "normal",
+        "11px 10px 11px 13px",
+        "0px",
+        "12px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        44,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        768,
+        1024,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        768,
+        46,
+        "13.5px",
+        "normal",
+        "0px 12px 0px 16px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        768,
+        768,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".wx-chat-row": [
+        742,
+        66,
+        "13.5px",
+        "normal",
+        "9px 0px 9px 8px",
+        "0px",
+        "11px",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        38,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        140,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".wx-mobile": [
+        768,
+        1024,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".mobile-im-header": [
+        768,
+        54,
+        "13.5px",
+        "normal",
+        "0px 14px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        223,
+        41,
+        "14px",
+        "22.120001px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "100%",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        195,
+        21,
+        "14px",
+        "21.84px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        178,
+        60,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "8px",
+        "88%",
+        "1"
+      ],
+      "gap": "10px",
+      "page": [
+        768,
+        768,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group1024": {
+    "original": {
+      ".group-input-wrap": [
+        600,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1024,
+        768,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        676,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1024,
+        1024,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        600,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1024,
+        768,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        676,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1024,
+        1024,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group1200": {
+    "original": {
+      ".group-input-wrap": [
+        776,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1200,
+        800,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        708,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1200,
+        1200,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        776,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1200,
+        800,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        708,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1200,
+        1200,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
+  },
+  "group1344": {
+    "original": {
+      ".group-input-wrap": [
+        920,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1344,
+        864,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        772,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1344,
+        1344,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    },
+    "sharky": {
+      ".group-input-wrap": [
+        920,
+        52,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-row": [
+        261,
+        64,
+        "13.5px",
+        "normal",
+        "10px 12px",
+        "0px",
+        "10px",
+        "none",
+        "1"
+      ],
+      ".wx-desktop": [
+        1344,
+        864,
+        "13.5px",
+        "normal",
+        "14px",
+        "0px",
+        "14px",
+        "none",
+        "1"
+      ],
+      ".group-msg .avatar-photo": [
+        30,
+        30,
+        "12.5px",
+        "normal",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".wx-chat-avatar": [
+        40,
+        40,
+        "14px",
+        "normal",
+        "2px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.user .group-bubble": [
+        410,
+        39,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-bubble": [
+        448,
+        41,
+        "13.5px",
+        "21.33px",
+        "9px 13px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg.assistant .group-msg-text p": [
+        420,
+        21,
+        "13.5px",
+        "21.059999px",
+        "0px",
+        "0px",
+        "normal",
+        "none",
+        "1"
+      ],
+      ".group-msg": [
+        452,
+        39,
+        "13.5px",
+        "normal",
+        "0px",
+        "0px",
+        "10px",
+        "88%",
+        "1"
+      ],
+      ".wx-rail": [
+        62,
+        772,
+        "13.5px",
+        "normal",
+        "10px 8px",
+        "0px",
+        "8px",
+        "none",
+        "1"
+      ],
+      "gap": "14px",
+      "page": [
+        1344,
+        1344,
+        0,
+        0,
+        null
+      ],
+      "text": "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"PingFang SC\", \"Microsoft YaHei\", sans-serif"
+    }
   }
 }

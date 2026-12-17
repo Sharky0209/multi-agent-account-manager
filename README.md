@@ -2,11 +2,15 @@
 
 **简体中文** | [English](README.en.md)
 
-Sharky 是基于 [ldjx7 / Multi-Agent Account Manager v0.9.0](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.0) 的个人自用分支。保留上游作者 ldjx7 与贡献者署名及 [Apache-2.0 许可证](LICENSE)。下文沿用上游使用说明，构建和功能差异见 [Sharky 验收记录](docs/sharky/README.md)。
+Sharky 是基于 [ldjx7 / Multi-Agent Account Manager v0.9.1](https://github.com/ldjx7/multi-agent-account-manager/tree/v0.9.1) 的个人自用分支。保留上游作者 ldjx7 与贡献者署名及 [Apache-2.0 许可证](LICENSE)。下文沿用上游使用说明，构建和功能差异见 [Sharky 验收记录](docs/sharky/README.md)。
 
 个人版构建会校验并打包 SolidZORO 的 [Zpix 原版字体](public/fonts/NOTICE.txt)。定版鲨鱼图标由 Sharky 提供。不要提交账号、备份、代理节点或密码。
 
 [支持服务](#支持服务与核心特性) · [使用说明](#核心功能使用说明) · [电脑操控与 MCP](#10-内置大脑与本地--远程电脑操控computer-use) · [界面预览](#界面预览) · [下载与安装](#下载与安装) · [本地开发](#本地开发)
+
+[下载 v0.9.2-sharky](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.2-sharky) · [本轮修复与实渲图](docs/sharky/README.md) · [验证结果](docs/sharky/verification.md)
+
+已合并上游 Gemini 协议、Muse 和 Dot 更新。iOS 使用未签名 IPA，需自行签名。Windows 使用 x64 NSIS 安装包。
 
 ---
 
