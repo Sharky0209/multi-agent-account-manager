@@ -1,0 +1,7 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> multi-agent-account-manager@0.9.0 test:ui
+> node scripts/sharky-smoke.mjs
+
+Home dock evidence: ios / candidate / 4 viewports
+Sharky UI smoke passed

@@ -1,0 +1,90 @@
+{
+  "base_commit": "6270524db677f2616586ec3c1273d324a1f0ab0d",
+  "patch_commit": "5e95ffbb30c8a8edd95e822cad4ac96e7aa283a6",
+  "patch_tree": "ad03886ecce4a7ff70900d82a9ea0a5cf9e0ae4b",
+  "original_tidalscreenshot_commit": "ee9050532d5d4aa9191126acf70c72db2ed04b7b",
+  "patch_changes": [
+    "A\tdocs/sharky/v092-dabao.md",
+    "A\tscripts/sharky-check-v92-drawer.mjs",
+    "A\tscripts/sharky-muse-sidebar.js",
+    "M\tscripts/sharky-smoke.mjs",
+    "A\tscripts/sharky-sync-drawer-probe.mjs",
+    "M\tsrc-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt",
+    "M\tsrc-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt",
+    "M\tsrc-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift",
+    "M\tsrc-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift",
+    "M\tsrc-tauri/src/session_manager/session_jump.js",
+    "M\tsrc/main.ts",
+    "A\tsrc/sharky-v92.css"
+  ],
+  "files": {
+    "README.md": {
+      "bytes": 1589,
+      "sha256": "0f9c1c3f9b91b3e5bb0e975aad66f4355efa266c34046cd6bef4fa92eafb30b1"
+    },
+    "Sharky-v0.9.2-dabao.patch": {
+      "bytes": 99938,
+      "sha256": "e4d5abcded7782af70cf9ce740f0b8494d065c7a234d262dc584e8fb6ca9b38c"
+    },
+    "logs/5e95ffb/assets.log": {
+      "bytes": 300,
+      "sha256": "81080c03fd43cd60738f4166da0dc2a32553f6ab8cbe949d346b4f0236601dfb"
+    },
+    "logs/5e95ffb/build.log": {
+      "bytes": 1186,
+      "sha256": "70086b0c62aa1511f7c769111cc70985bccb3fdca02eacbfa34bcf675c155423"
+    },
+    "logs/5e95ffb/drawer.log": {
+      "bytes": 92,
+      "sha256": "df00b90920f3597e74bd577605c4891d828ed76a9111819c19e39c74457c13f3"
+    },
+    "logs/5e95ffb/final-android.log": {
+      "bytes": 251,
+      "sha256": "5b169b9720f0cd63eb82453e2d715d693bf37983c1c258a5c8176e02b2c723a2"
+    },
+    "logs/5e95ffb/final-ios.log": {
+      "bytes": 251,
+      "sha256": "5b169b9720f0cd63eb82453e2d715d693bf37983c1c258a5c8176e02b2c723a2"
+    },
+    "logs/5e95ffb/native-parse.log": {
+      "bytes": 197,
+      "sha256": "e2537b7d7087d6217841c91b1aede456a091b758497682f1af7b438c14b1663b"
+    },
+    "logs/ee90505/build.log": {
+      "bytes": 1186,
+      "sha256": "7b6b0e39ea3ea51e1a02beef5f60636641f30bfc080dd46bc067111ef3b31906"
+    },
+    "logs/ee90505/regression-android.log": {
+      "bytes": 305,
+      "sha256": "764d09390455c9e58a0780ce089412315ce1acd85dc4dae6eabef442cfbfe43f"
+    },
+    "logs/ee90505/regression-ios.log": {
+      "bytes": 301,
+      "sha256": "5fa419238aac0feb1c6e916161ac7efbdc89f9c304a57eb394d6bfbd2a5ac295"
+    },
+    "logs/ee90505/style.log": {
+      "bytes": 598,
+      "sha256": "3fdd6cefa821150f960fca2e9eec7205f7bba37576c4417e6094676f165e1345"
+    },
+    "logs/ee90505/triptych-result.json": {
+      "bytes": 1121,
+      "sha256": "31aefa6b5e1ece6ae70f76b424ad8e9dfebf749c0fa8fbbe867177c92f9bf7e7"
+    },
+    "logs/ee90505/triptych.log": {
+      "bytes": 810,
+      "sha256": "7b9aef85957c48246186dc48e1a5ec1e69f1b4f1c16de5871ddda5fc3b57df09"
+    },
+    "screenshots/Sharky-V21-01-Light-Home.png": {
+      "bytes": 73435,
+      "sha256": "e0808b34c465ae7e61617d722a38173da20725683a36e0a78cf387be96bcdef8"
+    },
+    "screenshots/Sharky-V21-02-Deep-Home.png": {
+      "bytes": 74210,
+      "sha256": "546ffb6845908f4b4c5d07281e3e4a7bb9a28b5cd65168db26e82bb1ac2bd42d"
+    },
+    "screenshots/Sharky-V21-03-Deep-Group.png": {
+      "bytes": 66791,
+      "sha256": "79aa5f8d5a25583eccecde31481a9f48f34ef6dd25d4eb81b5fa2527563c9307"
+    }
+  }
+}

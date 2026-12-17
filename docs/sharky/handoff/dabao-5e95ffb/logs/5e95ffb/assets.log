@@ -1,0 +1,6 @@
+npm warn Unknown env config "http-proxy". This will stop working in the next major version of npm. See `npm help npmrc` for supported config options.
+
+> multi-agent-account-manager@0.9.0 test:assets
+> node scripts/check-sharky-assets.mjs
+
+16 supplied files verified, including all 18 iOS icon slots.

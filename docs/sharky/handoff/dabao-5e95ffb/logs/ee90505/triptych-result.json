@@ -1,0 +1,47 @@
+{
+  "screenshots": 3,
+  "syntheticFixtures": true,
+  "realAccounts": 0,
+  "realSends": 0,
+  "externalRequestsAllowed": 0,
+  "blockedExternal": 0,
+  "records": [
+    {
+      "name": "01-tidal-v21-light-home",
+      "theme": "light",
+      "width": 393,
+      "height": 852,
+      "dockY": 852,
+      "narrowDockY": 568,
+      "quotaFixture": "日18% 周26%",
+      "validAvatarUnchanged": true,
+      "placeholderOnlyOnMissing": true,
+      "retainsExistingQuickMenu": true
+    },
+    {
+      "name": "02-tidal-v21-deep-home",
+      "theme": "dark",
+      "width": 393,
+      "height": 852,
+      "dockY": 852,
+      "narrowDockY": 568,
+      "quotaFixture": "日18% 周26%",
+      "validAvatarUnchanged": true,
+      "placeholderOnlyOnMissing": true,
+      "retainsExistingQuickMenu": true
+    },
+    {
+      "name": "03-tidal-v21-deep-group",
+      "theme": "dark",
+      "width": 393,
+      "height": 852,
+      "stages": [
+        "A2A · 第 1 跳 · 1/3",
+        "A2A · 第 2 跳 · 2/3"
+      ],
+      "actualWorkflowOptions": 4,
+      "notesAndMemberControlsVisible": true,
+      "localSendCalls": 0
+    }
+  ]
+}

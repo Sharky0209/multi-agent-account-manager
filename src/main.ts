@@ -19,6 +19,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
 }
 import "./styles.css";
 import "./ocean.css";
+import "./sharky-v92.css";
 import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
 import {
@@ -1542,7 +1543,35 @@ let cueStageBusy = false;
 let cueTokenDraft = "";
 let cueStageError = "";
 let cueShowTokenPaste = false;
-let cueDirectSending = false;
+// The native reply carries a snapshot captured when this invocation queued.
+// Its UI effects belong to the account and the visit that initiated it.
+type CueDirectSendOwner = { key: string; navigation: number; layer: ModalMode };
+const cueDirectSends = new Map<string, CueDirectSendOwner>();
+let cueDirectSendError: { owner: CueDirectSendOwner; message: string } | null = null;
+
+function currentDirectSendKey(): string | null {
+  if (modal.kind === "cue-auth") return `${modal.providerId ?? "cue"}:${modal.uuid}`;
+  const active = snapshot?.activeAccount;
+  return active ? `${active.providerId}:${active.uuid}` : null;
+}
+
+function directSendOwnerIsCurrent(owner: CueDirectSendOwner): boolean {
+  return owner.navigation === navSwitchGen && owner.layer === modal && owner.key === currentDirectSendKey();
+}
+
+function beginDirectSend(key: string): CueDirectSendOwner {
+  const owner = { key, navigation: navSwitchGen, layer: modal };
+  cueDirectSends.set(key, owner);
+  cueDirectSendError = null;
+  cueStageError = "";
+  return owner;
+}
+
+function finishDirectSend(owner: CueDirectSendOwner): void {
+  if (cueDirectSends.get(owner.key) !== owner) return;
+  cueDirectSends.delete(owner.key);
+  if (owner.key === currentDirectSendKey()) rerenderPreservingScroll();
+}
 let dotCallbackDraft = "";
 let dotShowManualPaste = false;
 let geminiCookieDraft = "";
@@ -7327,7 +7356,6 @@ async function setModal(
   }
   if (prevKind === "cue-auth" && next.kind !== "cue-auth") {
     cueStageBusy = false;
-    cueDirectSending = false;
   }
   if (next.kind !== prevKind) {
     if (prevKind === "settings" && modal.kind === "settings" && next.kind !== "settings") {
@@ -12770,6 +12798,11 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
   const allMessages = directChat?.messages ?? [];
   const q = directSearchQuery.trim().toLowerCase();
   const draftKey = `${cfg.providerId}:${cfg.uuid}`;
+  const cueDirectSending = cueDirectSends.has(draftKey);
+  const sendFailure = cueDirectSendError;
+  const directError = sendFailure?.owner.key === draftKey && directSendOwnerIsCurrent(sendFailure.owner)
+    ? sendFailure.message
+    : cueStageError;
   const owner = `direct:${draftKey}:${directChat?.activeTopicId ?? ""}`;
   const page = chatPage(state, owner, allMessages, q);
   const draftVal = cueDirectDrafts[draftKey] ?? "";
@@ -13021,7 +13054,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
           : ""
       }
       ${cfg.drawerHtml ?? ""}
-      ${cueStageError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(tBackend(cueStageError))}</div>` : ""}
+      ${directError ? `<div class="update-error-box cue-direct-err" role="alert">${escapeHtml(tBackend(directError))}</div>` : ""}
       <div class="group-messages" data-chat-scroll-key="direct:${escapeHtml(cfg.providerId)}:${escapeHtml(cfg.uuid)}">${renderHistory(page)}${msgsHtml}</div>
       <div class="group-composer cue-direct-composer">
         <input id="direct-file-input" type="file" multiple hidden />
@@ -15456,6 +15489,8 @@ function installMobileGroupSwipe(): void {
       const state = snapshot!;
       const underlay = document.createElement("div");
       underlay.className = "mobile-shell mobile-im-shell wx-mobile sharky-swipe-list";
+      underlay.dataset.skin = "sharky-v92";
+      underlay.dataset.screen = "messages";
       underlay.inert = true;
       underlay.setAttribute("aria-hidden", "true");
       underlay.innerHTML = `<div class="mobile-im-body">${renderMobileMessagesTab(state)}</div>${mobileNavHtml(state, "messages")}`;
@@ -15605,7 +15640,7 @@ function render(): void {
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
-        <div class="mobile-shell wx-mobile sharky-group-screen">
+        <div class="mobile-shell wx-mobile sharky-group-screen" data-skin="sharky-v92" data-platform="${snapshot.platform}">
           ${renderGroupRightStage(snapshot)}
           ${renderBoardOverlay(snapshot, provider)}
           ${renderDesktopNoticeToast(snapshot)}
@@ -15621,7 +15656,7 @@ function render(): void {
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
       root.innerHTML = `
-        <div class="mobile-shell mobile-im-shell wx-mobile">
+        <div class="mobile-shell mobile-im-shell wx-mobile" data-skin="sharky-v92" data-screen="${mobileTab}" data-platform="${snapshot.platform}">
           <div class="mobile-im-body">${mobileBodyHtml}</div>
           ${mobileNavHtml(snapshot, mobileTab)}
           ${renderDesktopNoticeToast(snapshot)}
@@ -21555,7 +21590,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
     document.querySelectorAll<HTMLButtonElement>("[data-resend-direct-msg-id]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        if (cueDirectSending) return;
+        if (cueDirectSends.has(activeDraftKey)) return;
         const mid = btn.dataset.resendDirectMsgId;
         const chat = (state.cueDirectChats ?? []).find(
           (c) => (c.providerId ?? "cue") === activeDirectPid && c.accountUuid === activeCueUuid
@@ -21563,25 +21598,25 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         const msg = chat?.messages.find((m) => m.id === mid);
         if (!msg) return;
         const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
-        cueDirectSending = true;
-        cueStageError = "";
+        const owner = beginDirectSend(activeDraftKey);
         forceChatScrollBottomKeys.add(directScrollKey);
         rerenderPreservingScroll();
         try {
           const uploadAttachments = await rebuildAttachmentsFromMessageMedia(msg.media);
-          if (!msg.content.trim() && uploadAttachments.length === 0) return;
-          snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+          if (!directSendOwnerIsCurrent(owner) || (!msg.content.trim() && uploadAttachments.length === 0)) return;
+          const result = await invoke<ManagerSnapshot>("send_direct_message", {
             providerId: activeDirectPid,
             uuid: activeCueUuid,
             content: msg.content,
             attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
           });
+          if (!directSendOwnerIsCurrent(owner)) return;
+          snapshot = result;
           forceChatScrollBottomKeys.add(directScrollKey);
         } catch (err) {
-          cueStageError = String(err);
+          if (directSendOwnerIsCurrent(owner)) cueDirectSendError = { owner, message: String(err) };
         } finally {
-          cueDirectSending = false;
-          rerenderPreservingScroll();
+          finishDirectSend(owner);
         }
       });
     });
@@ -22082,7 +22117,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     const cueDirectInput = document.querySelector<HTMLTextAreaElement>("#cue-direct-input");
     const submitCueDirect = async () => {
-      if (cueDirectSending || document.querySelector("#cue-direct-stop-btn")) return;
+      if (cueDirectSends.has(activeDraftKey) || document.querySelector("#cue-direct-stop-btn")) return;
       const baseText = (cueDirectDrafts[activeDraftKey] ?? cueDirectInput?.value ?? "").trim();
       const files = directAttachedFiles[activeDraftKey] ?? [];
       if (!baseText && files.length === 0) return;
@@ -22098,27 +22133,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         })
         .join("\n\n");
       const text = [baseText, attachBlock].filter(Boolean).join("\n\n");
-      const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
       const directScrollKey = `direct:${activeDirectPid}:${activeCueUuid}`;
-      cueDirectSending = true;
-      cueStageError = "";
+      const owner = beginDirectSend(activeDraftKey);
       forceChatScrollBottomKeys.add(directScrollKey);
       rerenderPreservingScroll();
       try {
-        snapshot = await invoke<ManagerSnapshot>("send_direct_message", {
+        const uploadAttachments = await buildUploadAttachmentsWithPdfText(binFiles);
+        if (!directSendOwnerIsCurrent(owner)) return;
+        const result = await invoke<ManagerSnapshot>("send_direct_message", {
           providerId: activeDirectPid,
           uuid: activeCueUuid,
           content: text,
           attachments: uploadAttachments.length > 0 ? uploadAttachments : undefined,
         });
+        // The native manager publishes account-scoped state separately.
+        if (!directSendOwnerIsCurrent(owner)) return;
+        snapshot = result;
         forceChatScrollBottomKeys.add(directScrollKey);
         cueDirectDrafts[activeDraftKey] = "";
         directAttachedFiles[activeDraftKey] = [];
       } catch (err) {
-        cueStageError = String(err);
+        if (directSendOwnerIsCurrent(owner)) cueDirectSendError = { owner, message: String(err) };
       } finally {
-        cueDirectSending = false;
-        rerenderPreservingScroll();
+        finishDirectSend(owner);
       }
     };
 

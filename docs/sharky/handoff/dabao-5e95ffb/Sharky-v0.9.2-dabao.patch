@@ -1,0 +1,1837 @@
+From 5e95ffbb30c8a8edd95e822cad4ac96e7aa283a6 Mon Sep 17 00:00:00 2001
+From: Dot Candidate <candidate@users.noreply.github.com>
+Date: Fri, 18 Dec 2026 01:35:44 +0900
+Subject: [PATCH] Polish mobile chat and split native drawer sides
+
+---
+ docs/sharky/v092-dabao.md                     |  27 ++
+ scripts/sharky-check-v92-drawer.mjs           | 101 +++++
+ scripts/sharky-muse-sidebar.js                |  64 ++++
+ scripts/sharky-smoke.mjs                      |  25 +-
+ scripts/sharky-sync-drawer-probe.mjs          |  23 ++
+ .../ldjx/accountmanager/AccountWebActivity.kt |  39 +-
+ .../com/ldjx/accountmanager/SharkyDrawer.kt   | 354 +++++++++++++++---
+ .../Sources/AccountWebViewController.swift    |  60 ++-
+ .../ios/Sources/SharkyDrawer.swift            | 340 ++++++++++++++---
+ src-tauri/src/session_manager/session_jump.js |  56 ++-
+ src/main.ts                                   |   7 +-
+ src/sharky-v92.css                            | 156 ++++++++
+ 12 files changed, 1106 insertions(+), 146 deletions(-)
+ create mode 100644 docs/sharky/v092-dabao.md
+ create mode 100644 scripts/sharky-check-v92-drawer.mjs
+ create mode 100644 scripts/sharky-muse-sidebar.js
+ create mode 100644 scripts/sharky-sync-drawer-probe.mjs
+ create mode 100644 src/sharky-v92.css
+
+diff --git a/docs/sharky/v092-dabao.md b/docs/sharky/v092-dabao.md
+new file mode 100644
+index 0000000..3bcc4cd
+--- /dev/null
++++ b/docs/sharky/v092-dabao.md
+@@ -0,0 +1,27 @@
++# v0.9.2 候选：移动界面和双侧抽屉
++
++本补丁以公开的 6270524db677f2616586ec3c1273d324a1f0ab0d 为接入基线。适用范围为首页/群聊移动皮肤、iOS/Android 原生抽屉、移动抽屉专用的备选行跳转及其测试。不含发布、更换账号数据、群聊调度、更新器或版本修改。
++
++## 交互契约
++
++- Mac/Windows 页面不启用移动皮肤。移动皮肤应用于程序自己的会话视图及群聊，不能进入服务商网页。
++- 左缘向右滑先让 Muse 网页接收，再确认官方网页菜单。在同源主文档、唯一实际可点击的明确侧栏按钮上最多点一次。CSS 目录可见、在屏、含实际条目才返回 visible。点击只返回 pending；只读轮询约 1.1 秒还没看到时，询问是否用备用列表。身份验证、非官方来源或已切换文档不自动降级。
++- 右缘向左滑切号。右侧面板和左侧备用面板的宽度/位移符号独立；Android 仅在约 180dp 的中央边带请求系统手势排除，顶部与底部仍由系统处理。头栏保留对话及切号按钮。原生读取加载 120ms 以上才显示骨架，32 秒无有效回包转显式超时。减少动态时不做普通开合动画。
++- 不改变账号、登录态和路由存储。沿用 requestPanel 和 requestSwitch；活动会话的服务商、账号、切换代次、viewInstanceId 与唯一 requestId 必须同时匹配。切号、关闭和超时后丢旧回包。备用选择拒绝标题猜测、重复 ID 和隐藏行；原生收到 true 只代表精确目标被点击，不证明网页导航已完成。
++- 原生颜色当前跟系统的深/浅模式，应用 Web 皮肤跟应用主题；如果用户手动指定了与系统相反的主题，仍需要集成时核对是否统一，不为此增加账号状态字段。
++
++## Felix 集成
++
++先把上游 v0.9.1 合并到候选，再用本轮的单提交补丁在新分支三方应用；任何共享文件冲突由 Felix 处理。src/main.ts 只有移动样式入口和数据属性；src-tauri/src/session_manager/session_jump.js 只有移动侧抽屉消费。不要放宽 ID、WebView、来源、可见度检查。如果要回退，在尚未集成时直接弃用补丁；已集成但未发布时单独撤销此提交/改动，不覆盖生产工作树或账号数据。
++
++本地可执行（SHARKY_CHROMIUM 必须指向已有、受信任的 Chromium 可执行文件，示例变量不是实际部署路径）：
++
++    npm ci --ignore-scripts
++    npm run build
++    npm run test:assets
++    node scripts/sharky-sync-drawer-probe.mjs --check
++    SHARKY_CHROMIUM=... node scripts/sharky-check-v92-drawer.mjs
++    SHARKY_CHROMIUM=... SHARKY_MOBILE=ios SHARKY_SHOTS=/tmp/ios npm run test:ui
++    SHARKY_CHROMIUM=... SHARKY_MOBILE=android SHARKY_SHOTS=/tmp/android npm run test:ui
++
++验收前仍须从同一候选编译 iOS/Android 并在真机无剪辑录屏：左/右各 10 次、半滑取消、系统返回、竖滚、键盘、切号后迟到结果、弱网加载和错误。真实左侧必须由已授权的 Muse 网页本身绘制，复核官方控件的实际名称/结构。四图的前两张是应用首页/群聊，后两张必须是同一真正原生切号抽屉加载态/就绪态，不得用群聊任务抽屉代替。方向稿缺失时不判视觉超稿。已知未证项：UIKit/Android SDK 编译和实机手势、真实登录后的 Muse 控件、两个原生抽屉态截图。
+diff --git a/scripts/sharky-check-v92-drawer.mjs b/scripts/sharky-check-v92-drawer.mjs
+new file mode 100644
+index 0000000..ee3942c
+--- /dev/null
++++ b/scripts/sharky-check-v92-drawer.mjs
+@@ -0,0 +1,101 @@
++// Test the identical UI probe embedded in both native candidates.
++// Routes are intercepted before navigation; no Muse servers or logins are used.
++import { chromium } from "playwright-core";
++import { readFileSync } from "node:fs";
++import { execFileSync } from "node:child_process";
++import assert from "node:assert/strict";
++execFileSync(process.execPath, ["scripts/sharky-sync-drawer-probe.mjs", "--check"]);
++const source = readFileSync(new URL("./sharky-muse-sidebar.js", import.meta.url), "utf8");
++const browser = await chromium.launch({ executablePath: process.env.SHARKY_CHROMIUM, headless: true });
++const spec = { total: 0 };
++const control = '<button id="open" aria-label="打开侧边栏" aria-controls="chats" aria-expanded="false">对话</button>';
++const list = '<aside id="chats" hidden><nav><a href="/thread/sample">会话示例</a></nav></aside>';
++const instrument = '<script>window.clicked = 0; document.querySelectorAll("button").forEach(b=>b.onclick=()=>++window.clicked);</script>';
++const showCode = 'document.querySelector("#chats").hidden=false; document.querySelector("#open").setAttribute("aria-expanded","true");';
++const html = (body) => '<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>' +
++  'body{margin:0;padding:16px}button{height:42px;padding:0 12px} aside{width:200px;padding:12px} a{display:block;height:24px}' +
++  '</style>' + body;
++async function fixture(body, fn, url = "https://muse.ai/thread/t") {
++  const page = await browser.newPage({ viewport: {width:393, height:852}, isMobile:true, hasTouch:true });
++  let reqs = 0;
++  try {
++    await page.route("**/*", async route => {
++      if (route.request().isNavigationRequest() && route.request().url() === url) {
++        reqs++;
++        await route.fulfill({contentType:"text/html; charset=utf-8",body:html(body)});
++      } else await route.abort();
++    });
++    await page.goto(url);
++    const call = (action = "open") => page.evaluate(source.replace("__SHARKY_ACTION__", JSON.stringify(action)));
++    await fn(page, call);
++    assert.equal(reqs, 1, "fixture navigation only");
++    spec.total++;
++  } finally { await page.close(); }
++}
++try {
++  await fixture(control + list + instrument, async (p, run) => {
++    assert.equal(await run("read"), "unavailable");
++    assert.equal(await run(), "pending");
++    assert.equal(await p.evaluate(() => clicked), 1);
++    assert.equal(await run("read"), "unavailable", "click alone is not success");
++    await p.evaluate(showCode);
++    assert.equal(await run("read"), "visible");
++    assert.equal(await run(), "visible", "a visible provider panel is never toggled shut");
++    assert.equal(await p.evaluate(() => clicked), 1);
++  });
++  await fixture(control + list + instrument + "<script>"+showCode+"</script>", async (p, run) => {
++    assert.equal(await run(), "visible", "already opened by the official gesture");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture(control + control.replace('id="open"', 'id="other"') + list + instrument, async (p, run) => {
++    assert.equal(await run(), "ambiguous");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture(control + list + instrument + '<div style="position:fixed;inset:0;background:#fff"></div>', async (p, run) => {
++    assert.equal(await run(), "unavailable", "no click through a visible cover");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture(control + list + instrument + '<input type="password">', async (p, run) => {
++    assert.equal(await run(), "blocked");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture(control + list + instrument + '<div aria-modal="true">验证</div>', async (p, run) => {
++    assert.equal(await run(), "blocked");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  for (const url of ["https://muse.ai/sign-in", "https://elsewhere.example/thread", "http://muse.ai/thread"]) {
++    await fixture(control + list + instrument, async (p, run) => {
++      assert.equal(await run(), "blocked");
++      assert.equal(await p.evaluate(() => clicked), 0);
++    }, url);
++  }
++  await fixture(control + list + instrument + '<script>'+showCode+
++    'document.querySelector("#chats").style.transform="translateX(-205px)";</script>', async (p, run) => {
++    assert.equal(await run("read"), "unavailable", "off-canvas and partly exposed panels do not count");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture(control + list + instrument + '<script>'+showCode+
++    'document.querySelector("#chats").style.opacity="0";</script>', async (p, run) => {
++    assert.equal(await run("read"), "unavailable");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture('<button aria-label="关闭侧边栏">关闭</button>' + instrument, async (p, run) => {
++    assert.equal(await run(), "unavailable");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture('<button aria-label="New conversation">新建对话</button>' + instrument, async (p, run) => {
++    assert.equal(await run(), "unavailable");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture('<form>' + control + '</form>' + list + instrument, async (p, run) => {
++    assert.equal(await run(), "unavailable", "a form submit button must never be clicked");
++    assert.equal(await p.evaluate(() => clicked), 0);
++  });
++  await fixture('<nav><a href="/ordinary">普通导航</a></nav>', async (p, run) => {
++    assert.equal(await run(), "unavailable");
++  });
++  await fixture('<aside data-testid="conversation-sidebar"><button>示例</button></aside>', async (p, run) => {
++    assert.equal(await run(), "visible", "known official panel with visible content");
++  }, "https://www.muse.ai/thread/t");
++  console.log(JSON.stringify({ ...spec, passed: spec.total, embeddedNativeProbeParity: true, realRequests: 0, liveAccounts: 0 }));
++} finally { await browser.close(); }
+diff --git a/scripts/sharky-muse-sidebar.js b/scripts/sharky-muse-sidebar.js
+new file mode 100644
+index 0000000..516cbda
+--- /dev/null
++++ b/scripts/sharky-muse-sidebar.js
+@@ -0,0 +1,64 @@
++/* UI only. Evaluated in the current main-frame official page, never during auth. */
++((action) => {
++  if (self !== top || location.protocol !== "https:" ||
++      !["muse.ai", "www.muse.ai"].includes(location.hostname) ||
++      /(?:^|\/)(?:log-?in|sign-?in|oauth|auth|verify|challenge)(?:\/|$)/i.test(location.pathname) ||
++      document.querySelector('input[type="password"],[aria-modal="true"]')) return "blocked";
++  const onScreen = (node) => {
++    if (!node || node.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
++    const rect = node.getBoundingClientRect();
++    if (Math.min(rect.right, innerWidth) - Math.max(rect.left, 0) < 12 ||
++        Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) < 12) return false;
++    for (let n = node; n; n = n.parentElement) {
++      const style = getComputedStyle(n);
++      if (style.display === "none" || style.visibility !== "visible" ||
++          Number(style.opacity) < 0.1) return false;
++    }
++    return true;
++  };
++  // Never click a generic “conversation” button (e.g. New conversation),
++  // arbitrary icon, or form submit. The native caller only permits one tap.
++  const labels = new Set([
++    "sidebar", "open sidebar", "show sidebar", "toggle sidebar", "conversation list", "show conversations",
++    "chat history", "show chat history", "侧边栏", "打开侧边栏", "展开侧边栏", "切换侧边栏", "对话列表",
++    "打开对话列表", "展开对话列表", "会话列表", "打开会话列表", "展开会话列表",
++  ]);
++  const knownControl = new Set(["open-sidebar-button", "sidebar-toggle"]);
++  const controls = Array.from(document.querySelectorAll("button[aria-controls],button[aria-label],button[data-testid]"))
++    .filter(button => !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
++      !(button.type === "submit" && button.form) &&
++      (labels.has((button.getAttribute("aria-label") || "").trim().toLowerCase()) ||
++       knownControl.has(button.dataset.testid || "")));
++  const panels = new Set(document.querySelectorAll(
++    '[data-testid="conversation-sidebar"],[data-testid="session-sidebar"],[data-testid="chat-sidebar"]'
++  ));
++  for (const button of controls) {
++    if (button.getAttribute("aria-expanded") === "false") continue;
++    const id = (button.getAttribute("aria-controls") || "").trim();
++    const linked = id && !/\s/.test(id) && document.getElementById(id);
++    if (linked && (linked.matches('nav,aside,[role="navigation"],[role="complementary"]') ||
++        linked.querySelector('nav,[role="navigation"],[data-session-id],[data-thread-id]'))) panels.add(linked);
++  }
++  const visible = [...panels].filter(panel => {
++    if (!onScreen(panel)) return false;
++    const rect = panel.getBoundingClientRect();
++    const width = Math.min(rect.right, innerWidth) - Math.max(rect.left, 0);
++    if (width < Math.max(72, Math.min(rect.width * 0.8, innerWidth * 0.8))) return false;
++    const list = panel.querySelectorAll('a[href],button,[data-session-id],[data-thread-id],[role="listitem"]');
++    return [...list].some(row => onScreen(row));
++  });
++  if (visible.length === 1) return "visible";
++  if (visible.length > 1) return "ambiguous";
++  if (action !== "open") return "unavailable";
++  const candidates = controls.filter(button => {
++    if (!onScreen(button)) return false;
++    const rect = button.getBoundingClientRect();
++    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
++    return hit && button.contains(hit);
++  }).filter(button =>
++    button.getAttribute("aria-expanded") !== "true" &&
++    !/close|collapse|hide|关闭|收起/i.test(button.getAttribute("aria-label") || ""));
++  if (candidates.length !== 1) return candidates.length ? "ambiguous" : "unavailable";
++  candidates[0].click();
++  return "pending"; // A click is never success. Native polls actual panel geometry.
++})(__SHARKY_ACTION__)
+diff --git a/scripts/sharky-smoke.mjs b/scripts/sharky-smoke.mjs
+index 7c3ce71..cd37405 100644
+--- a/scripts/sharky-smoke.mjs
++++ b/scripts/sharky-smoke.mjs
+@@ -252,7 +252,7 @@ async function checkNativeScripts() {
+   const jump = await readFile("src-tauri/src/session_manager/session_jump.js", "utf8");
+   const openSession = args => p.evaluate(jump.replace("__SHARKY_SESSION__", () => JSON.stringify(args)));
+   await p.evaluate(() => {
+-    document.body.innerHTML = '<nav><button data-session-id="a">同名</button><button data-session-id="b">同名</button><button data-session-id="c">主聊</button></nav>';
++    document.body.innerHTML = '<nav><button data-session-id="a">同名</button><button data-session-id="b">同名</button><button data-session-id="c" data-main-session="true">主聊</button></nav>';
+     window.tapped = [];
+     document.addEventListener("click", ev => window.tapped.push(ev.target.dataset.sessionId));
+   });
+@@ -260,6 +260,14 @@ async function checkNativeScripts() {
+   assert.equal(await openSession({ id: "b", title: "同名", main: false }), true);
+   assert.equal(await openSession({ id: "root", title: "Main chat", main: true }), true);
+   assert.deepEqual(await p.evaluate(() => window.tapped), ["b", "c"]);
++  await p.evaluate(() => {
++    const nav = document.querySelector("nav");
++    nav.insertAdjacentHTML("beforeend", '<button data-session-id="b">重复 ID</button><button aria-label="Open sidebar">菜单</button><button data-session-id="d" hidden>隐藏</button>');
++  });
++  assert.equal(await openSession({ id: "b", title: "同名", main: false }), false, "duplicate exact identifiers stay blocked");
++  assert.equal(await openSession({ id: "d", main: false }), false, "hidden row cannot be selected");
++  assert.equal(await openSession({ id: "missing", main: false }), false, "no early success after opening another menu");
++  assert.deepEqual(await p.evaluate(() => window.tapped), ["b", "c"]);
+   await p.close();
+ }
+ 
+@@ -270,9 +278,10 @@ async function checkProse(page, mobile) {
+       getComputedStyle(node.closest(".group-messages")).rowGap];
+   }));
+   assert.ok(sizes.length);
++  const groupV92 = mobile && (await page.locator('[data-skin="sharky-v92"].sharky-group-screen').count()) > 0;
+   for (const [family, size, padding, bottom, gap] of sizes) {
+     assert.doesNotMatch(family, /zpix/i);
+-    assert.equal(size, mobile ? "14px" : "13.5px");
++    assert.equal(size, groupV92 ? "15px" : mobile ? "14px" : "13.5px");
+     assert.equal(padding, "9px 13px");
+     assert.equal(bottom, "0px");
+     assert.equal(gap, mobile ? "10px" : "14px");
+@@ -545,7 +554,17 @@ try {
+     if (width === 320) await shot(group, "small-group");
+     const rowHeights = await group.locator(".group-composer > :is(.group-workflow-bar,.group-target-chips,.group-input-wrap)").evaluateAll(nodes => nodes.map(n => n.offsetHeight));
+     assert.equal(rowHeights.length, 3);
+-    assert.ok(rowHeights[0] <= 40 && rowHeights[1] <= 40, JSON.stringify(rowHeights));
++    const touchMin = mobilePlatform === "android" ? 48 : 44;
++    assert.ok(rowHeights[0] >= touchMin && rowHeights[0] <= touchMin + 2 &&
++      rowHeights[1] >= touchMin && rowHeights[1] <= touchMin + 2, JSON.stringify(rowHeights));
++    const quality = await group.evaluate(() => {
++      const node = document.querySelector(".group-composer");
++      const send = node.querySelector(".group-send-btn").getBoundingClientRect();
++      return { h: node.getBoundingClientRect().height, sendH: send.height,
++        sendR: send.right, x: document.documentElement.scrollWidth - innerWidth };
++    });
++    assert.ok(quality.h <= (mobilePlatform === "android" ? 156 : 144), JSON.stringify(quality));
++    assert.ok(quality.sendH >= touchMin && quality.sendR <= width + 1 && quality.x <= 1, JSON.stringify(quality));
+     await group.locator(".sharky-flow-options summary").click();
+     const bounds = await group.locator("[data-relay-hops]").evaluateAll(buttons =>
+       buttons.map(b => { const r = b.getBoundingClientRect(); return [r.left, r.right, r.width]; }));
+diff --git a/scripts/sharky-sync-drawer-probe.mjs b/scripts/sharky-sync-drawer-probe.mjs
+new file mode 100644
+index 0000000..547d768
+--- /dev/null
++++ b/scripts/sharky-sync-drawer-probe.mjs
+@@ -0,0 +1,23 @@
++import { readFileSync, writeFileSync } from "node:fs";
++import assert from "node:assert/strict";
++const at = name => new URL(name, import.meta.url);
++const source = readFileSync(at("./sharky-muse-sidebar.js"), "utf8").trim();
++const marker = /(?<=\/\/ BEGIN SHARKY MUSE PROBE\n)[\s\S]+?(?=\n\/\/ END SHARKY MUSE PROBE)/;
++const variants = [
++  [at("../src-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift"),
++    text => 'private let museSidebarProbe = #"""\n' + text + '\n"""#',
++    snippet => snippet.split("\n").slice(1, -1).join("\n")],
++  [at("../src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt"),
++    text => 'private val museSidebarProbe =\n' + text.split("\n").map((line, i) =>
++      '    ' + JSON.stringify((i ? '\n' : '') + line).replaceAll("$", () => "\\$")).join(" +\n"),
++    snippet => snippet.split("\n").slice(1).map(line =>
++      JSON.parse(line.trim().replace(/ \+$/, "").replaceAll("\\$", () => "$"))).join("")],
++];
++for (const [file, render, decode] of variants) {
++  const old = readFileSync(file, "utf8");
++  assert.match(old, marker, file.pathname);
++  const next = old.replace(marker, () => render(source));
++  assert.equal(decode(next.match(marker)[0]), source, file.pathname + " native round trip");
++  if (process.argv.includes("--check")) assert.equal(old, next, file.pathname);
++  else writeFileSync(file, next);
++}
+diff --git a/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt b/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt
+index 61cb65c..3590b08 100644
+--- a/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt
++++ b/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/AccountWebActivity.kt
+@@ -78,6 +78,7 @@ class AccountWebActivity : AppCompatActivity() {
+     private lateinit var backBtn: Button
+     private lateinit var refreshBtn: Button
+     private lateinit var drawer: SharkyDrawer
++    private lateinit var conversationsBtn: Button
+     private lateinit var closePopupBtn: Button
+     private lateinit var mainWebContainer: FrameLayout
+     private lateinit var loadingView: ProgressBar
+@@ -1310,6 +1311,12 @@ class AccountWebActivity : AppCompatActivity() {
+             }
+         }
+ 
++        conversationsBtn = Button(this).apply {
++            text = AccountSessionLanguage.text("对话", "Chats")
++            contentDescription = AccountSessionLanguage.text("打开 Muse 对话", "Open Muse conversations")
++            textSize = 13f
++            setOnClickListener { if (popupWebView == null && customView == null) drawer.showConversations() }
++        }
+         val switchBtn = Button(this).apply {
+             text = AccountSessionLanguage.text("切号", "Switch")
+             textSize = 13f
+@@ -1323,6 +1330,7 @@ class AccountWebActivity : AppCompatActivity() {
+         headerTitleView.setTextColor(Color.WHITE)
+         topBar.addView(backBtn)
+         topBar.addView(headerTitleView)
++        topBar.addView(conversationsBtn)
+         topBar.addView(refreshBtn)
+         topBar.addView(switchBtn, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+ 
+@@ -1351,7 +1359,34 @@ class AccountWebActivity : AppCompatActivity() {
+ 
+         contentFrame.addView(loadingView)
+         contentFrame.addView(mainWebContainer)
+-        drawer = SharkyDrawer(contentFrame, { currentSpec }) { link, script ->
++        drawer = SharkyDrawer(contentFrame, { currentSpec },
++            evaluateOfficial = { script, complete ->
++                val spec = currentSpec
++                val page = mainWebView
++                val url = page?.url
++                val uri = url?.let { Uri.parse(it) }
++                if (page == null || spec == null || !ownsMainView(page, spec) || !mainInputEnabled ||
++                    popupWebView != null || customView != null || spec.providerId != "muse" ||
++                    uri == null || uri.scheme != "https" || uri.host !in setOf("muse.ai", "www.muse.ai")) {
++                    complete("blocked")
++                } else {
++                    page.evaluateJavascript(script) { result ->
++                        if (!ownsMainView(page, spec) || page.url != url || popupWebView != null || customView != null)
++                            complete("stale")
++                        else complete(result?.trim('"') ?: "stale")
++                    }
++                }
++            },
++            offerDelayedFallback = { show ->
++                if (popupWebView == null && customView == null && !isFinishing && !isDestroyed) {
++                    AlertDialog.Builder(this).setTitle("未确认 Muse 侧栏已打开")
++                        .setMessage("可以继续留在网页，或改用 Sharky 备用列表。")
++                        .setNegativeButton("留在网页", null)
++                        .setPositiveButton("打开备用列表") { _, _ -> show() }
++                        .show()
++                }
++            }
++        ) { link, script ->
+             val web = mainWebView
+             if (link != null) web?.loadUrl(link)
+             else if (script.isNotBlank()) web?.evaluateJavascript(script) { result ->
+@@ -1361,6 +1396,7 @@ class AccountWebActivity : AppCompatActivity() {
+             }
+         }
+         drawer.pixelButton(refreshBtn)
++        drawer.pixelButton(conversationsBtn)
+         drawer.pixelButton(switchBtn, accent = true)
+         headerTitleView.typeface = drawer.pixelFont
+         drawer.pixelButton(backBtn)
+@@ -1556,6 +1592,7 @@ class AccountWebActivity : AppCompatActivity() {
+         if (!spec.proxyUrl.isNullOrBlank()) RecentAccountPages.beforeRouteChange()
+ 
+         currentSpec = spec
++        conversationsBtn.visibility = if (spec.providerId == "muse") View.VISIBLE else View.GONE
+         drawer.reset()
+         activeSessionGeneration.incrementAndGet()
+         mainInputEnabled = false
+diff --git a/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt b/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt
+index 7369941..0ad43ae 100644
+--- a/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt
++++ b/src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt
+@@ -1,5 +1,7 @@
+ package com.ldjx.accountmanager
+ 
++import android.animation.ValueAnimator
++import android.content.res.Configuration
+ import android.graphics.BitmapFactory
+ import android.graphics.Color
+ import android.graphics.Rect
+@@ -12,13 +14,84 @@ import android.view.Gravity
+ import android.view.MotionEvent
+ import android.view.View
+ import android.view.ViewConfiguration
++import java.util.concurrent.atomic.AtomicLong
+ import android.widget.*
+ import org.json.JSONObject
+ import kotlin.math.abs
+ 
++// BEGIN SHARKY MUSE PROBE
++private val museSidebarProbe =
++    "/* UI only. Evaluated in the current main-frame official page, never during auth. */" +
++    "\n((action) => {" +
++    "\n  if (self !== top || location.protocol !== \"https:\" ||" +
++    "\n      ![\"muse.ai\", \"www.muse.ai\"].includes(location.hostname) ||" +
++    "\n      /(?:^|\\/)(?:log-?in|sign-?in|oauth|auth|verify|challenge)(?:\\/|\$)/i.test(location.pathname) ||" +
++    "\n      document.querySelector('input[type=\"password\"],[aria-modal=\"true\"]')) return \"blocked\";" +
++    "\n  const onScreen = (node) => {" +
++    "\n    if (!node || node.closest('[hidden],[inert],[aria-hidden=\"true\"]')) return false;" +
++    "\n    const rect = node.getBoundingClientRect();" +
++    "\n    if (Math.min(rect.right, innerWidth) - Math.max(rect.left, 0) < 12 ||" +
++    "\n        Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) < 12) return false;" +
++    "\n    for (let n = node; n; n = n.parentElement) {" +
++    "\n      const style = getComputedStyle(n);" +
++    "\n      if (style.display === \"none\" || style.visibility !== \"visible\" ||" +
++    "\n          Number(style.opacity) < 0.1) return false;" +
++    "\n    }" +
++    "\n    return true;" +
++    "\n  };" +
++    "\n  // Never click a generic “conversation” button (e.g. New conversation)," +
++    "\n  // arbitrary icon, or form submit. The native caller only permits one tap." +
++    "\n  const labels = new Set([" +
++    "\n    \"sidebar\", \"open sidebar\", \"show sidebar\", \"toggle sidebar\", \"conversation list\", \"show conversations\"," +
++    "\n    \"chat history\", \"show chat history\", \"侧边栏\", \"打开侧边栏\", \"展开侧边栏\", \"切换侧边栏\", \"对话列表\"," +
++    "\n    \"打开对话列表\", \"展开对话列表\", \"会话列表\", \"打开会话列表\", \"展开会话列表\"," +
++    "\n  ]);" +
++    "\n  const knownControl = new Set([\"open-sidebar-button\", \"sidebar-toggle\"]);" +
++    "\n  const controls = Array.from(document.querySelectorAll(\"button[aria-controls],button[aria-label],button[data-testid]\"))" +
++    "\n    .filter(button => !button.disabled && button.getAttribute(\"aria-disabled\") !== \"true\" &&" +
++    "\n      !(button.type === \"submit\" && button.form) &&" +
++    "\n      (labels.has((button.getAttribute(\"aria-label\") || \"\").trim().toLowerCase()) ||" +
++    "\n       knownControl.has(button.dataset.testid || \"\")));" +
++    "\n  const panels = new Set(document.querySelectorAll(" +
++    "\n    '[data-testid=\"conversation-sidebar\"],[data-testid=\"session-sidebar\"],[data-testid=\"chat-sidebar\"]'" +
++    "\n  ));" +
++    "\n  for (const button of controls) {" +
++    "\n    if (button.getAttribute(\"aria-expanded\") === \"false\") continue;" +
++    "\n    const id = (button.getAttribute(\"aria-controls\") || \"\").trim();" +
++    "\n    const linked = id && !/\\s/.test(id) && document.getElementById(id);" +
++    "\n    if (linked && (linked.matches('nav,aside,[role=\"navigation\"],[role=\"complementary\"]') ||" +
++    "\n        linked.querySelector('nav,[role=\"navigation\"],[data-session-id],[data-thread-id]'))) panels.add(linked);" +
++    "\n  }" +
++    "\n  const visible = [...panels].filter(panel => {" +
++    "\n    if (!onScreen(panel)) return false;" +
++    "\n    const rect = panel.getBoundingClientRect();" +
++    "\n    const width = Math.min(rect.right, innerWidth) - Math.max(rect.left, 0);" +
++    "\n    if (width < Math.max(72, Math.min(rect.width * 0.8, innerWidth * 0.8))) return false;" +
++    "\n    const list = panel.querySelectorAll('a[href],button,[data-session-id],[data-thread-id],[role=\"listitem\"]');" +
++    "\n    return [...list].some(row => onScreen(row));" +
++    "\n  });" +
++    "\n  if (visible.length === 1) return \"visible\";" +
++    "\n  if (visible.length > 1) return \"ambiguous\";" +
++    "\n  if (action !== \"open\") return \"unavailable\";" +
++    "\n  const candidates = controls.filter(button => {" +
++    "\n    if (!onScreen(button)) return false;" +
++    "\n    const rect = button.getBoundingClientRect();" +
++    "\n    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);" +
++    "\n    return hit && button.contains(hit);" +
++    "\n  }).filter(button =>" +
++    "\n    button.getAttribute(\"aria-expanded\") !== \"true\" &&" +
++    "\n    !/close|collapse|hide|关闭|收起/i.test(button.getAttribute(\"aria-label\") || \"\"));" +
++    "\n  if (candidates.length !== 1) return candidates.length ? \"ambiguous\" : \"unavailable\";" +
++    "\n  candidates[0].click();" +
++    "\n  return \"pending\"; // A click is never success. Native polls actual panel geometry." +
++    "\n})(__SHARKY_ACTION__)"
++// END SHARKY MUSE PROBE
++
+ internal class SharkyDrawer(
+     private val host: FrameLayout,
+     private val account: () -> AndroidAccountSessionSpec?,
++    private val evaluateOfficial: (String, (String) -> Unit) -> Unit,
++    private val offerDelayedFallback: (() -> Unit) -> Unit,
+     private val navigate: (String?, String) -> Unit,
+ ) {
+     private val context = host.context
+@@ -28,33 +101,53 @@ internal class SharkyDrawer(
+     private val shade = View(context)
+     private val sheet = LinearLayout(context)
+     private val title = TextView(context)
++    private val contextLabel = TextView(context)
+     private val notice = TextView(context)
+     private val rows = LinearLayout(context)
+     private val scroll = ScrollView(context)
++    private companion object {
++        val serial = AtomicLong()
++    }
+     private var mode = ""
+     private var request = 0L
++    private var requested: AndroidAccountSessionSpec? = null
++    private var intent = 0L
++    private var committed = false
++    private var loading = false
+     private var width = dp(320)
+     private var x0 = 0f
+     private var y0 = 0f
+     private var tracking = false
+     private var dragging = false
+     private var fromOpen = false
+-    private val slop = ViewConfiguration.get(context).scaledTouchSlop
+-    private val sea = Color.parseColor("#081423")
+-    private val cyan = Color.parseColor("#6fe7ee")
+-    private val orange = Color.parseColor("#ffb95d")
+-    private val tile = Color.parseColor("#102b43")
++    private var leftObservation = false
++    private var side = 1
++    private var progress = 0f
++    private val slop = maxOf(dp(10), ViewConfiguration.get(context).scaledTouchSlop)
++    private val dark get() = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
++    private fun tone(night: String, day: String) = Color.parseColor(if (dark) night else day)
++    private val sea get() = tone("#0e2133", "#f6fbf8")
++    private val cyan get() = tone("#75e3db", "#006a62")
++    private val orange get() = tone("#ffc77b", "#784600")
++    private val tile get() = tone("#152f43", "#ddece8")
++    private val ink get() = tone("#eaf5f4", "#122838")
++    private val muted get() = tone("#aec7d0", "#466873")
++    private val selection get() = tone("#1a3b4a", "#c9e9e2")
++    private val line get() = tone("#385569", "#92b1af")
+ 
+     init {
+-        shade.setBackgroundColor(Color.argb(155, 0, 0, 0))
++        shade.setBackgroundColor(Color.argb(107, 0, 0, 0))
+         shade.setOnClickListener { close() }
+         shade.contentDescription = "关闭抽屉"
+         sheet.orientation = LinearLayout.VERTICAL
+-        sheet.background = GradientDrawable().apply { setColor(sea); setStroke(dp(1), cyan) }
++        sheet.background = GradientDrawable().apply { setColor(sea); setStroke(dp(1), line) }
+         sheet.isClickable = true
+         sheet.setPadding(dp(10), dp(12), dp(10), dp(8))
+         val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
+-        title.setTextColor(cyan)
++        title.setTextColor(ink)
++        title.maxLines = 2
++        title.ellipsize = android.text.TextUtils.TruncateAt.END
++        if (Build.VERSION.SDK_INT >= 28) title.isAccessibilityHeading = true
+         title.textSize = 18f
+         title.typeface = pixelFont
+         bar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
+@@ -69,21 +162,30 @@ internal class SharkyDrawer(
+             setOnClickListener { close() }
+         }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
+         sheet.addView(bar)
+-        notice.setTextColor(orange)
++        contextLabel.setTextColor(muted)
++        contextLabel.textSize = 12f
++        contextLabel.setPadding(dp(4), 0, dp(4), 0)
++        contextLabel.minimumHeight = dp(22)
++        contextLabel.maxLines = 1
++        contextLabel.ellipsize = android.text.TextUtils.TruncateAt.END
++        sheet.addView(contextLabel)
++        notice.setTextColor(muted)
++        notice.minimumHeight = dp(32)
+         notice.setPadding(dp(4), dp(8), dp(4), dp(6))
+         sheet.addView(notice)
+         rows.orientation = LinearLayout.VERTICAL
+         scroll.addView(rows)
+         sheet.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+         host.addView(shade, FrameLayout.LayoutParams(-1, -1))
+-        host.addView(sheet, FrameLayout.LayoutParams(width, -1))
++        host.addView(sheet, FrameLayout.LayoutParams(width, -1, Gravity.RIGHT))
+         shade.visibility = View.GONE
+         sheet.visibility = View.GONE
+         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
+-            val newWidth = minOf(dp(380), (host.width * 0.86f).toInt())
++            val newWidth = minOf(dp(380), (host.width * 0.88f).toInt(), host.width - dp(40))
+             if (newWidth > 0 && width != newWidth) {
+                 width = newWidth
+-                sheet.layoutParams = FrameLayout.LayoutParams(width, -1)
++                sheet.layoutParams = FrameLayout.LayoutParams(width, -1, if (side > 0) Gravity.RIGHT else Gravity.LEFT)
++                move(progress)
+             }
+             edgeExclusion()
+         }
+@@ -92,33 +194,41 @@ internal class SharkyDrawer(
+     private fun edgeExclusion() {
+         if (Build.VERSION.SDK_INT >= 29) {
+             val mid = host.height / 2
+-            host.systemGestureExclusionRects = if (account()?.providerId == "muse")
+-                listOf(Rect(0, maxOf(0, mid - dp(100)), dp(20), mid + dp(100))) else emptyList()
++            val top = maxOf(0, mid - dp(90))
++            val bottom = minOf(host.height, mid + dp(90))
++            host.systemGestureExclusionRects = if (host.width > 0 && bottom > top && account() != null) {
++                val right = Rect(maxOf(0, host.width - dp(20)), top, host.width, bottom)
++                if (account()?.providerId == "muse") listOf(Rect(0, top, dp(20), bottom), right)
++                else listOf(right)
++            } else emptyList()
+         }
+     }
+ 
+     fun pixelButton(button: Button, accent: Boolean = false) {
+         button.apply {
+-            setTextColor(if (accent) sea else cyan)
++            setTextColor(if (accent) { if (dark) sea else Color.parseColor("#102731") } else cyan)
+             typeface = pixelFont
+             isAllCaps = false
+             minimumWidth = dp(53)
+             minWidth = dp(53)
+-            minimumHeight = dp(38)
+-            minHeight = dp(38)
++            minimumHeight = dp(48)
++            minHeight = dp(48)
+             setPadding(dp(8), dp(4), dp(8), dp(4))
+             backgroundTintList = null
+             background = GradientDrawable().apply {
+                 setColor(if (accent) orange else tile)
+-                setStroke(dp(1), if (accent) Color.parseColor("#c8641e") else cyan)
++                setStroke(dp(1), if (accent) orange else line)
+             }
+             elevation = dp(3).toFloat()
+         }
+     }
+ 
+     fun reset() {
+-        request++
++        intent++
++        requested = null
+         mode = ""
++        committed = false
++        loading = false
+         rows.removeAllViews()
+         sheet.animate().cancel()
+         shade.animate().cancel()
+@@ -126,49 +236,133 @@ internal class SharkyDrawer(
+         shade.visibility = View.GONE
+         tracking = false
+         dragging = false
++        leftObservation = false
++        progress = 0f
+         edgeExclusion()
+     }
+ 
+     fun close(): Boolean {
+-        if (sheet.visibility != View.VISIBLE) return false
++        if (sheet.visibility != View.VISIBLE) {
++            intent++ // Also invalidate an official-sidebar callback during Back.
++            return false
++        }
+         settle(false)
+         return true
+     }
+-
+     private fun begin(panel: String) {
++        intent++
++        requested = null
++        committed = false
++        loading = false
++        rows.removeAllViews()
+         mode = panel
+-        title.text = if (panel == "accounts") "切号" else "对话"
++        title.text = if (panel == "accounts") "切换账号" else "Sharky 会话列表（备用）"
++        contextLabel.text = account()?.let { "当前账号：${it.alias.ifBlank { it.providerName }}" }.orEmpty()
++        notice.text = if (panel == "accounts") "选择要切换的账号" else "Sharky 备用列表"
++        side = if (panel == "accounts") 1 else -1
++        sheet.layoutParams = FrameLayout.LayoutParams(width, -1, if (side > 0) Gravity.RIGHT else Gravity.LEFT)
+         shade.visibility = View.VISIBLE
+         sheet.visibility = View.VISIBLE
+         shade.bringToFront()
+         sheet.bringToFront()
+-        sheet.translationX = -width.toFloat()
+-        shade.alpha = 0f
+-        fetch()
++        move(0f)
+     }
+ 
+     fun showAccounts() {
++        if (account() == null) return
+         begin("accounts")
+         settle(true)
++        fetch()
++    }
++    fun showConversations() {
++        if (sheet.visibility == View.VISIBLE) close() else tryOfficial()
++    }
++
++    private fun tryOfficial() {
++        val spec = account()?.takeIf { it.providerId == "muse" } ?: return
++        val token = ++intent
++        fun valid() = token == intent && sheet.visibility != View.VISIBLE &&
++            account() === spec && AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)
++        fun fallback() {
++            if (!valid()) return
++            begin("sessions")
++            settle(true)
++            fetch()
++        }
++        fun poll(action: String, remaining: Int) {
++            if (!valid()) return
++            val script = museSidebarProbe.replace("__SHARKY_ACTION__", "'" + action + "'")
++            evaluateOfficial(script) { status ->
++                if (valid()) when (status) {
++                    "visible", "blocked" -> Unit
++                    "pending", "unavailable", "ambiguous" -> {
++                        if (action == "open" && status != "pending") fallback()
++                        else if (remaining > 0) host.postDelayed({ poll("read", remaining - 1) }, 110)
++                        else offerDelayedFallback { fallback() }
++                    }
++                    else -> Unit // A changed document/account or WebView error cannot open a drawer.
++                }
++            }
++        }
++        host.postDelayed({ poll("open", 10) }, 110)
+     }
+ 
+     private fun fetch() {
+         val spec = account() ?: return
+-        request++
++        if (mode.isEmpty() || sheet.visibility != View.VISIBLE) return
++        request = serial.incrementAndGet()
++        val loadingID = request
++        requested = spec
++        committed = true
++        loading = true
+         notice.text = "正在读取…"
+         rows.removeAllViews()
++        host.postDelayed({
++            if (loading && request == loadingID && requested === account() && sheet.visibility == View.VISIBLE) {
++                repeat(3) {
++                    rows.addView(View(context).apply {
++                        setBackgroundColor(tile)
++                        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++                    }, LinearLayout.LayoutParams(-1, dp(46)).apply { bottomMargin = dp(8) })
++                }
++            }
++        }, 120)
++        host.postDelayed({
++            if (loading && request == loadingID && requested === account() && sheet.visibility == View.VISIBLE) {
++                loading = false
++                requested = null
++                rows.removeAllViews()
++                notice.text = "读取超时 · 可点刷新重试"
++            }
++        }, 32_000)
+         AccountSessionCoordinator.requestPanel(spec, mode, request)
+     }
+ 
++    private fun move(value: Float) {
++        progress = value.coerceIn(0f, 1f)
++        sheet.translationX = side * (1f - progress) * width
++        shade.alpha = progress
++    }
++
+     private fun settle(open: Boolean) {
+-        shade.animate().alpha(if (open) 1f else 0f).setDuration(180).start()
+-        sheet.animate().translationX(if (open) 0f else -width.toFloat()).setDuration(180).withEndAction {
+-            if (!open) reset()
++        if (!open) {
++            intent++
++            requested = null
++            loading = false
++        }
++        val animation = intent
++        val end = if (open) 1f else 0f
++        progress = end
++        val duration = if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) 0L
++            else if (open) 200L else 170L
++        shade.animate().alpha(end).setDuration(duration).start()
++        sheet.animate().translationX(side * (1f - end) * width).setDuration(duration).withEndAction {
++            if (!open && animation == intent) reset()
+         }.start()
+     }
+ 
+-    // The activity forwards an ACTION_CANCEL to WebView once a horizontal
+-    // edge pan wins. Touch sequences starting in content are never stolen.
++    // The Android system can still use either edge outside a bounded center strip.
++    // Left observation never cancels WebView touch; only committed right/close drags do.
+     fun touch(event: MotionEvent, cancelChild: () -> Unit): Boolean {
+         when (event.actionMasked) {
+             MotionEvent.ACTION_DOWN -> {
+@@ -177,35 +371,49 @@ internal class SharkyDrawer(
+                 y0 = event.rawY
+                 val location = IntArray(2)
+                 host.getLocationOnScreen(location)
+-                tracking = y0 >= location[1] && (fromOpen || (account()?.providerId == "muse" &&
+-                    x0 - location[0] in 0f..dp(20).toFloat()))
++                val x = x0 - location[0]
++                val y = y0 - location[1]
++                val verticalBand = abs(y - host.height / 2f) <= dp(90)
++                leftObservation = !fromOpen && account()?.providerId == "muse" &&
++                    verticalBand && x in 0f..dp(20).toFloat()
++                val rightEdge = !fromOpen && account() != null && verticalBand &&
++                    x in (host.width - dp(20)).toFloat()..host.width.toFloat()
++                tracking = y in 0f..host.height.toFloat() && (fromOpen || leftObservation || rightEdge)
+                 dragging = false
+             }
+             MotionEvent.ACTION_MOVE -> if (tracking) {
+                 val dx = event.rawX - x0
+                 val dy = event.rawY - y0
+-                if (!dragging && abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
+-                if (!dragging && tracking && (if (fromOpen) -dx else dx) > slop) {
+-                    cancelChild()
+-                    dragging = true
+-                    if (!fromOpen) begin("sessions")
+-                    sheet.animate().cancel()
+-                    shade.animate().cancel()
+-                }
+-                if (dragging) {
+-                    val p = ((if (fromOpen) 1f else 0f) + dx / width).coerceIn(0f, 1f)
+-                    sheet.translationX = (p - 1f) * width
+-                    shade.alpha = p
+-                    return true
++                if (!dragging && abs(dy) > slop && abs(dx) < abs(dy) * 1.35f) tracking = false
++                if (tracking && !leftObservation) {
++                    val direction = if (fromOpen) dx * side else -dx
++                    if (!dragging && direction > slop && abs(dx) >= 1.35f * abs(dy)) {
++                        cancelChild()
++                        dragging = true
++                        sheet.animate().cancel()
++                        shade.animate().cancel()
++                        if (!fromOpen) begin("accounts")
++                    }
++                    if (dragging) {
++                        move((if (fromOpen) 1f else 0f) - side * dx / maxOf(1, width))
++                        return true
++                    }
+                 }
+             }
+-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
++            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
++                val dx = event.rawX - x0
++                val dy = event.rawY - y0
++                if (tracking && leftObservation && event.actionMasked == MotionEvent.ACTION_UP &&
++                    dx >= dp(24) && dx >= abs(dy) * 1.35f) tryOfficial()
+                 tracking = false
++                leftObservation = false
+                 if (dragging) {
+                     dragging = false
+-                    val speed = (event.rawX - x0) / maxOf(1L, event.eventTime - event.downTime).toFloat() / scale
+-                    settle(if (event.actionMasked == MotionEvent.ACTION_CANCEL) fromOpen
+-                        else speed > 0.45f || (speed > -0.45f && shade.alpha >= 0.45f))
++                    val speed = -side * dx / maxOf(1L, event.eventTime - event.downTime).toFloat() / scale
++                    val open = if (event.actionMasked != MotionEvent.ACTION_UP) fromOpen
++                        else (abs(dx) >= dp(24) && speed > 0.5f) || (speed >= -0.5f && progress >= 0.45f)
++                    settle(open)
++                    if (open && !committed) fetch()
+                     return true
+                 }
+             }
+@@ -214,19 +422,33 @@ internal class SharkyDrawer(
+     }
+ 
+     fun receive(panel: String, body: JSONObject) {
+-        if (mode != panel || body.optLong("requestId") != request) return
+-        val items = body.optJSONArray("items")
++        val requestedAccount = requested ?: return
++        if (sheet.visibility != View.VISIBLE || mode != panel ||
++            body.optLong("requestId") != request || account() !== requestedAccount ||
++            !AccountSessionCoordinator.isCurrent(requestedAccount.switchSeq, requestedAccount.viewInstanceId)) return
++        loading = false
++        val error = body.optString("error", "")
++        val items = if (error.isEmpty()) body.optJSONArray("items") else null
+         rows.removeAllViews()
+         scroll.scrollTo(0, 0)
+-        notice.text = body.optString("error", if (items == null || items.length() == 0) "暂无可选项" else "")
++        notice.text = when {
++            error.isNotEmpty() -> "读取失败 · " + error
++            items == null || items.length() == 0 -> "暂无可选项"
++            panel == "accounts" -> "选择要切换的账号"
++            else -> "Sharky 备用列表"
++        }
+         if (items == null) return
+         for (i in 0 until items.length()) {
+             val item = items.optJSONObject(i) ?: continue
+             val label = item.optString("title")
++            val isCurrent = panel == "accounts" && item.optString("id") == requestedAccount.uuid &&
++                item.optString("providerId") == requestedAccount.providerId
+             val row = LinearLayout(context).apply {
+                 gravity = Gravity.CENTER_VERTICAL
+-                setBackgroundColor(tile)
+-                setPadding(dp(10), dp(10), dp(10), dp(10))
++                setBackgroundColor(if (isCurrent) selection else sea)
++                isSelected = isCurrent
++                minimumHeight = dp(56)
++                setPadding(dp(10), dp(6), dp(10), dp(6))
+             }
+             if (mode == "accounts") {
+                 val raw = item.optString("avatar")
+@@ -240,12 +462,13 @@ internal class SharkyDrawer(
+             }
+             val textColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
+             textColumn.addView(TextView(context).apply {
+-                text = label; maxLines = 2; textSize = 15f; setTextColor(Color.WHITE)
++                text = label; maxLines = 2; textSize = 15f; setTextColor(ink)
+             })
+             textColumn.addView(TextView(context).apply {
+-                text = (if (item.optBoolean("pinned")) "置顶 · " else "") + item.optString("detail")
++                val marker = if (isCurrent) "当前账号 · " else if (item.optBoolean("pinned")) "置顶 · " else ""
++                text = marker + item.optString("detail")
+                 textSize = 12f
+-                setTextColor(cyan)
++                setTextColor(muted)
+             })
+             row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
+             if (item.optBoolean("unread")) row.addView(View(context).apply {
+@@ -253,9 +476,14 @@ internal class SharkyDrawer(
+                 contentDescription = "未读"
+             }, LinearLayout.LayoutParams(dp(9), dp(9)))
+             row.setOnClickListener {
+-                val spec = account() ?: return@setOnClickListener
++                val spec = account()?.takeIf { it === requestedAccount } ?: return@setOnClickListener
++                if (requested !== spec || mode != panel || body.optLong("requestId") != request ||
++                    !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) return@setOnClickListener
+                 if (mode == "accounts") {
+-                    AccountSessionCoordinator.requestSwitch(spec, item.getString("providerId"), item.getString("id"))
++                    val provider = item.optString("providerId")
++                    val id = item.optString("id")
++                    if (id.isBlank() || provider.isBlank()) return@setOnClickListener
++                    if (!isCurrent) AccountSessionCoordinator.requestSwitch(spec, provider, id)
+                 } else if (spec.providerId == "muse") {
+                     val link = item.optString("link").takeIf {
+                         val uri = Uri.parse(it)
+@@ -265,7 +493,11 @@ internal class SharkyDrawer(
+                 }
+                 close()
+             }
+-            rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
++            rows.addView(row, LinearLayout.LayoutParams(-1, -2))
++            if (i + 1 < items.length()) rows.addView(View(context).apply {
++                setBackgroundColor(line)
++                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
++            }, LinearLayout.LayoutParams(-1, maxOf(1, dp(1))))
+         }
+     }
+ }
+diff --git a/src-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift b/src-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift
+index 7a42b26..5366965 100644
+--- a/src-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift
++++ b/src-tauri/plugins/account-session/ios/Sources/AccountWebViewController.swift
+@@ -499,6 +499,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+   private let titleLabel = UILabel()
+   private let reloadButton = UIButton(type: .system)
+   private let switchButton = UIButton(type: .system)
++  private let officialConversationsButton = UIButton(type: .system)
+   private var drawer: SharkyDrawer?
+   private let spinner = UIActivityIndicatorView(style: .medium)
+   private let contentContainer = UIView()
+@@ -613,6 +614,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+     switchButton.translatesAutoresizingMaskIntoConstraints = false
+     headerView.addSubview(switchButton)
+     switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
++    officialConversationsButton.setTitle(AccountSessionLanguage.text("对话", "Chats"), for: .normal)
++    officialConversationsButton.accessibilityLabel = AccountSessionLanguage.text("打开 Muse 对话", "Open Muse conversations")
++    officialConversationsButton.addTarget(self, action: #selector(conversationsTapped), for: .touchUpInside)
++    officialConversationsButton.translatesAutoresizingMaskIntoConstraints = false
++    headerView.addSubview(officialConversationsButton)
++    Ocean.button(officialConversationsButton)
+     Ocean.button(reloadButton)
+     Ocean.button(switchButton, accent: true)
+     backButton.setTitleColor(Ocean.cyan, for: .normal)
+@@ -663,7 +670,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+       reloadButton.trailingAnchor.constraint(equalTo: switchButton.leadingAnchor, constant: -8),
+       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+ 
+-      spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
++      officialConversationsButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -4),
++      officialConversationsButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
++      officialConversationsButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
++      officialConversationsButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
++      switchButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
++      spinner.trailingAnchor.constraint(equalTo: officialConversationsButton.leadingAnchor, constant: -4),
+       spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+ 
+       titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
+@@ -703,6 +715,39 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+       guard let self = self else { return }
+       AccountSessionCoordinator.shared.requestPanel(self.currentSpec, panel: kind, id: id)
+     }
++    panel.scope = { [weak self] in
++      guard let self else { return nil }
++      let spec = self.currentSpec
++      guard AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else { return nil }
++      return SharkyDrawer.Scope(provider: spec.providerId, account: spec.uuid,
++                               generation: spec.switchSeq, view: spec.viewInstanceId,
++                               alias: spec.alias.isEmpty ? spec.providerName : spec.alias)
++    }
++    panel.evaluateOfficial = { [weak self] script, completion in
++      guard let self, let page = self.mainWebView, self.popupWebView == nil,
++            self.currentSpec.providerId == "muse", let url = page.url,
++            url.scheme == "https", ["muse.ai", "www.muse.ai"].contains(url.host ?? "") else {
++        completion("blocked")
++        return
++      }
++      let spec = self.currentSpec
++      page.evaluateJavaScript(script) { [weak self, weak page] value, error in
++        guard let self, let page, self.mainWebView === page, page.url == url, self.popupWebView == nil,
++              self.currentSpec.uuid == spec.uuid,
++              AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else {
++          completion("stale")
++          return
++        }
++        completion(error == nil ? (value as? String ?? "stale") : "stale")
++      }
++    }
++    panel.offerDelayedFallback = { [weak self] next in
++      guard let self, self.presentedViewController == nil, self.popupWebView == nil else { return }
++      let message = UIAlertController(title: "未确认 Muse 侧栏已打开", message: "可以继续留在网页，或改用 Sharky 备用列表。", preferredStyle: .alert)
++      message.addAction(UIAlertAction(title: "留在网页", style: .cancel))
++      message.addAction(UIAlertAction(title: "打开备用列表", style: .default) { _ in next() })
++      self.present(message, animated: true)
++    }
+     panel.choose = { [weak self] kind, item, script in
+       self?.openSelection(kind, item, script)
+     }
+@@ -719,13 +764,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+     drawer?.accounts()
+   }
+ 
++  @objc private func conversationsTapped() {
++    guard popupWebView == nil else { return }
++    drawer?.conversations()
++  }
++
+   func receivePanel(_ panel: String, _ body: [String: Any]) {
+     drawer?.receive(panel, body)
+   }
+ 
+   private func openSelection(_ panel: String, _ item: [String: Any], _ script: String) {
+     if panel == "accounts", let id = item["id"] as? String, let pid = item["providerId"] as? String {
+-      AccountSessionCoordinator.shared.requestSwitch(currentSpec, provider: pid, uuid: id)
++      if id != currentSpec.uuid || pid != currentSpec.providerId {
++        AccountSessionCoordinator.shared.requestSwitch(currentSpec, provider: pid, uuid: id)
++      }
+       return
+     }
+     guard panel == "sessions", currentSpec.providerId == "muse", let wv = mainWebView else { return }
+@@ -778,6 +830,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+     parkCurrentPage()
+     drawer?.reset(muse: spec.providerId == "muse")
+     currentSpec = spec
++    officialConversationsButton.isEnabled = spec.providerId == "muse"
++    officialConversationsButton.alpha = spec.providerId == "muse" ? 1 : 0
++    officialConversationsButton.isAccessibilityElement = spec.providerId == "muse"
+     committedSent = false
+     consecutiveLoggedOutCount = 0
+     capturedTypedIdentity = ""
+@@ -1082,6 +1137,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
+       closePopupWebView()
+       return
+     }
++    if drawer?.dismissIfVisible() == true { return }
+     parkCurrentPage()
+     cancelAllDownloads()
+     let spec = currentSpec
+diff --git a/src-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift b/src-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift
+index b24a3a9..615930b 100644
+--- a/src-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift
++++ b/src-tauri/plugins/account-session/ios/Sources/SharkyDrawer.swift
+@@ -1,6 +1,75 @@
+ import UIKit
+ import WebKit
+ 
++// BEGIN SHARKY MUSE PROBE
++private let museSidebarProbe = #"""
++/* UI only. Evaluated in the current main-frame official page, never during auth. */
++((action) => {
++  if (self !== top || location.protocol !== "https:" ||
++      !["muse.ai", "www.muse.ai"].includes(location.hostname) ||
++      /(?:^|\/)(?:log-?in|sign-?in|oauth|auth|verify|challenge)(?:\/|$)/i.test(location.pathname) ||
++      document.querySelector('input[type="password"],[aria-modal="true"]')) return "blocked";
++  const onScreen = (node) => {
++    if (!node || node.closest('[hidden],[inert],[aria-hidden="true"]')) return false;
++    const rect = node.getBoundingClientRect();
++    if (Math.min(rect.right, innerWidth) - Math.max(rect.left, 0) < 12 ||
++        Math.min(rect.bottom, innerHeight) - Math.max(rect.top, 0) < 12) return false;
++    for (let n = node; n; n = n.parentElement) {
++      const style = getComputedStyle(n);
++      if (style.display === "none" || style.visibility !== "visible" ||
++          Number(style.opacity) < 0.1) return false;
++    }
++    return true;
++  };
++  // Never click a generic “conversation” button (e.g. New conversation),
++  // arbitrary icon, or form submit. The native caller only permits one tap.
++  const labels = new Set([
++    "sidebar", "open sidebar", "show sidebar", "toggle sidebar", "conversation list", "show conversations",
++    "chat history", "show chat history", "侧边栏", "打开侧边栏", "展开侧边栏", "切换侧边栏", "对话列表",
++    "打开对话列表", "展开对话列表", "会话列表", "打开会话列表", "展开会话列表",
++  ]);
++  const knownControl = new Set(["open-sidebar-button", "sidebar-toggle"]);
++  const controls = Array.from(document.querySelectorAll("button[aria-controls],button[aria-label],button[data-testid]"))
++    .filter(button => !button.disabled && button.getAttribute("aria-disabled") !== "true" &&
++      !(button.type === "submit" && button.form) &&
++      (labels.has((button.getAttribute("aria-label") || "").trim().toLowerCase()) ||
++       knownControl.has(button.dataset.testid || "")));
++  const panels = new Set(document.querySelectorAll(
++    '[data-testid="conversation-sidebar"],[data-testid="session-sidebar"],[data-testid="chat-sidebar"]'
++  ));
++  for (const button of controls) {
++    if (button.getAttribute("aria-expanded") === "false") continue;
++    const id = (button.getAttribute("aria-controls") || "").trim();
++    const linked = id && !/\s/.test(id) && document.getElementById(id);
++    if (linked && (linked.matches('nav,aside,[role="navigation"],[role="complementary"]') ||
++        linked.querySelector('nav,[role="navigation"],[data-session-id],[data-thread-id]'))) panels.add(linked);
++  }
++  const visible = [...panels].filter(panel => {
++    if (!onScreen(panel)) return false;
++    const rect = panel.getBoundingClientRect();
++    const width = Math.min(rect.right, innerWidth) - Math.max(rect.left, 0);
++    if (width < Math.max(72, Math.min(rect.width * 0.8, innerWidth * 0.8))) return false;
++    const list = panel.querySelectorAll('a[href],button,[data-session-id],[data-thread-id],[role="listitem"]');
++    return [...list].some(row => onScreen(row));
++  });
++  if (visible.length === 1) return "visible";
++  if (visible.length > 1) return "ambiguous";
++  if (action !== "open") return "unavailable";
++  const candidates = controls.filter(button => {
++    if (!onScreen(button)) return false;
++    const rect = button.getBoundingClientRect();
++    const hit = document.elementFromPoint((rect.left + rect.right) / 2, (rect.top + rect.bottom) / 2);
++    return hit && button.contains(hit);
++  }).filter(button =>
++    button.getAttribute("aria-expanded") !== "true" &&
++    !/close|collapse|hide|关闭|收起/i.test(button.getAttribute("aria-label") || ""));
++  if (candidates.length !== 1) return candidates.length ? "ambiguous" : "unavailable";
++  candidates[0].click();
++  return "pending"; // A click is never success. Native polls actual panel geometry.
++})(__SHARKY_ACTION__)
++"""#
++// END SHARKY MUSE PROBE
++
+ /// Covers only the account content. A system edge recognizer owns the opening
+ /// gesture, so pans starting in a conversation continue to go to the web page.
+ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate {
+@@ -9,10 +78,36 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+   private let shade = UIButton(type: .custom)
+   private let sheet = UIView()
+   private let heading = UILabel()
++  private let contextLabel = UILabel()
+   private let note = UILabel()
+   private let retry = UIButton(type: .system)
+   private let table = UITableView(frame: .zero, style: .plain)
+-  private var edge: UIScreenEdgePanGestureRecognizer!
++  struct Scope: Equatable {
++    let provider: String
++    let account: String
++    let generation: UInt64
++    let view: UInt64
++    let alias: String
++  }
++  private static var serial: UInt64 = 0 // UIKit main-thread only, shared by drawer instances
++  private var leftEdge: UIScreenEdgePanGestureRecognizer!
++  private var rightEdge: UIScreenEdgePanGestureRecognizer!
++  private var side: CGFloat = -1
++  private var leftAnchor: NSLayoutConstraint!
++  private var rightAnchor: NSLayoutConstraint!
++  private var requestedScope: Scope?
++  private var intent: UInt64 = 0
++  private var dragStart: CGFloat = 0
++  private var committed = false
++  private let skeleton = UIStackView()
++  private let ink = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.918, green: 0.961, blue: 0.957, alpha: 1) : UIColor(red: 0.071, green: 0.157, blue: 0.220, alpha: 1) }
++  private let panelColor = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.055, green: 0.129, blue: 0.200, alpha: 1) : UIColor(red: 0.965, green: 0.984, blue: 0.973, alpha: 1) }
++  private let muted = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.682, green: 0.780, blue: 0.816, alpha: 1) : UIColor(red: 0.275, green: 0.408, blue: 0.451, alpha: 1) }
++  private let accent = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.459, green: 0.890, blue: 0.859, alpha: 1) : UIColor(red: 0, green: 0.416, blue: 0.384, alpha: 1) }
++  private let selection = UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: 0.102, green: 0.231, blue: 0.290, alpha: 1) : UIColor(red: 0.788, green: 0.914, blue: 0.886, alpha: 1) }
++  var scope: (() -> Scope?)?
++  var evaluateOfficial: ((String, @escaping (String) -> Void) -> Void)?
++  var offerDelayedFallback: ((@escaping () -> Void) -> Void)?
+   private var closePan: UIPanGestureRecognizer!
+   private var rows: [[String: Any]] = []
+   private var script = ""
+@@ -26,10 +121,15 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+   init(host: UIView) {
+     self.host = host
+     super.init()
+-    edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
+-    edge.edges = .left
+-    edge.delegate = self
+-    host.addGestureRecognizer(edge)
++    leftEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
++    leftEdge.edges = .left
++    leftEdge.cancelsTouchesInView = false // Give the provider's own swipe a chance first.
++    rightEdge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
++    rightEdge.edges = .right
++    for edge in [leftEdge!, rightEdge!] {
++      edge.delegate = self
++      host.addGestureRecognizer(edge)
++    }
+     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+     closePan.delegate = self
+     sheet.addGestureRecognizer(closePan)
+@@ -41,37 +141,59 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+       item.translatesAutoresizingMaskIntoConstraints = false
+       overlay.addSubview(item)
+     }
+-    shade.backgroundColor = UIColor.black.withAlphaComponent(0.64)
++    shade.backgroundColor = UIColor.black.withAlphaComponent(0.42)
+     shade.accessibilityLabel = "关闭抽屉"
+     shade.addTarget(self, action: #selector(close), for: .touchUpInside)
+-    sheet.backgroundColor = Ocean.sea
+-    sheet.layer.borderColor = Ocean.cyan.cgColor
+-    sheet.layer.borderWidth = 1
++    sheet.backgroundColor = panelColor
++    sheet.clipsToBounds = true
+     heading.font = Ocean.font(18)
+-    heading.textColor = Ocean.cyan
++    heading.textColor = ink
++    heading.accessibilityTraits.insert(.header)
++    contextLabel.textColor = muted
++    contextLabel.font = .systemFont(ofSize: 12)
++    contextLabel.lineBreakMode = .byTruncatingTail
+     note.numberOfLines = 0
+     note.font = .systemFont(ofSize: 14)
+-    note.textColor = Ocean.orange
++    note.textColor = muted
+     retry.setTitle("刷新", for: .normal)
+     Ocean.button(retry)
++    retry.setTitleColor(accent, for: .normal)
++    retry.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+     retry.addTarget(self, action: #selector(fetch), for: .touchUpInside)
+     let exit = UIButton(type: .system)
+     exit.setTitle("关闭", for: .normal)
+     Ocean.button(exit)
++    exit.setTitleColor(accent, for: .normal)
++    exit.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+     exit.addTarget(self, action: #selector(close), for: .touchUpInside)
+     let bar = UIStackView(arrangedSubviews: [heading, retry, exit])
++    heading.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
++    heading.adjustsFontSizeToFitWidth = true
++    heading.minimumScaleFactor = 0.78
+     bar.spacing = 8
+     bar.alignment = .center
+-    for item in [bar, note, table] {
++    skeleton.axis = .vertical
++    skeleton.spacing = 8
++    skeleton.isHidden = true
++    skeleton.accessibilityElementsHidden = true
++    for _ in 0..<3 {
++      let block = UIView()
++      block.backgroundColor = selection
++      block.heightAnchor.constraint(equalToConstant: 46).isActive = true
++      skeleton.addArrangedSubview(block)
++    }
++    for item in [bar, contextLabel, note, table, skeleton] {
+       item.translatesAutoresizingMaskIntoConstraints = false
+       sheet.addSubview(item)
+     }
+     table.backgroundColor = .clear
+-    table.separatorColor = Ocean.tile
+-    table.rowHeight = 62
++    table.separatorColor = selection
++    table.rowHeight = 56
+     table.dataSource = self
+     table.delegate = self
+     sideWidth = sheet.widthAnchor.constraint(equalToConstant: 320)
++    leftAnchor = sheet.leftAnchor.constraint(equalTo: overlay.leftAnchor)
++    rightAnchor = sheet.rightAnchor.constraint(equalTo: overlay.rightAnchor)
+     NSLayoutConstraint.activate([
+       overlay.topAnchor.constraint(equalTo: host.topAnchor),
+       overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+@@ -82,111 +204,226 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+       shade.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
+       shade.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
+       sideWidth,
+-      sheet.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
++      leftAnchor,
+       sheet.topAnchor.constraint(equalTo: overlay.topAnchor),
+       sheet.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
+       bar.topAnchor.constraint(equalTo: sheet.topAnchor, constant: 12),
+       bar.leadingAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.leadingAnchor, constant: 14),
+       bar.trailingAnchor.constraint(equalTo: sheet.trailingAnchor, constant: -12),
+-      note.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
++      contextLabel.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 4),
++      contextLabel.heightAnchor.constraint(equalToConstant: 22),
++      contextLabel.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
++      contextLabel.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
++      note.topAnchor.constraint(equalTo: contextLabel.bottomAnchor, constant: 2),
+       note.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
+       note.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+       table.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 4),
+       table.leadingAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.leadingAnchor),
+       table.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
+       table.bottomAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.bottomAnchor),
++      skeleton.topAnchor.constraint(equalTo: table.topAnchor, constant: 4),
++      skeleton.leadingAnchor.constraint(equalTo: table.leadingAnchor, constant: 12),
++      skeleton.trailingAnchor.constraint(equalTo: table.trailingAnchor, constant: -12),
+     ])
+   }
+ 
+   func reset(muse: Bool) {
++    intent &+= 1
++    requestedScope = nil
+     mode = ""
+-    requestId += 1
+     rows.removeAll()
+     script = ""
++    committed = false
++    skeleton.isHidden = true
+     overlay.isHidden = true
+-    edge.isEnabled = muse
++    sheet.layer.removeAllAnimations()
++    shade.layer.removeAllAnimations()
++    leftEdge.isEnabled = muse
+     table.reloadData()
+     update(0)
+   }
+ 
+   func layout() {
+     guard let host = host else { return }
+-    sideWidth.constant = min(380, max(256, host.bounds.width * 0.86))
++    let w = host.bounds.width
++    sideWidth.constant = max(0, min(380, min(w * 0.88, w - 40)))
+     update(progress)
+   }
+ 
+   func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+     guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+     let v = pan.velocity(in: host)
+-    if recognizer === closePan { return v.x < 0 && abs(v.x) > abs(v.y) }
+-    return overlay.isHidden && v.x >= 0
++    guard abs(v.x) >= 1.35 * abs(v.y), v.x != 0 else { return false }
++    if recognizer === closePan { return !overlay.isHidden && v.x * side > 0 }
++    return overlay.isHidden && scope?() != nil && (recognizer === leftEdge ? v.x > 0 : v.x < 0)
++  }
++  func gestureRecognizer(_ a: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith b: UIGestureRecognizer) -> Bool {
++    a === leftEdge || b === leftEdge
+   }
+ 
+   private func begin(_ panel: String) {
+     guard let host = host else { return }
+-    host.endEditing(true)
++    intent &+= 1
++    requestedScope = nil
++    committed = false
++    rows.removeAll()
++    script = ""
++    table.reloadData()
++    skeleton.isHidden = true
++    note.text = panel == "accounts" ? "选择要切换的账号" : "来自应用缓存或当前会话读取，不是 Muse 网页侧栏"
+     host.bringSubviewToFront(overlay)
+     mode = panel
+-    heading.text = panel == "accounts" ? "切号" : "对话"
++    side = panel == "accounts" ? 1 : -1
++    leftAnchor.isActive = false
++    rightAnchor.isActive = false
++    (side > 0 ? rightAnchor : leftAnchor).isActive = true
++    heading.text = panel == "accounts" ? "切换账号" : "Sharky 会话列表（备用）"
++    contextLabel.text = (scope?()).map { "当前账号：" + $0.alias }
+     overlay.isHidden = false
+     layout()
+     update(0)
+-    fetch()
+   }
+ 
+   func accounts() {
++    guard scope?() != nil else { return }
+     begin("accounts")
+     animate(to: 1)
++    fetch()
++  }
++
++  func conversations() {
++    if !overlay.isHidden { close() } // Requires another deliberate tap after dismissal.
++    else { tryOfficial() }
++  }
++
++  private func tryOfficial() {
++    guard let startingScope = scope?(), startingScope.provider == "muse", let evaluateOfficial else { return }
++    intent &+= 1
++    let this = intent
++    func valid() -> Bool { intent == this && overlay.isHidden && scope?() == startingScope }
++    func showBackup() {
++      guard valid() else { return }
++      begin("sessions")
++      animate(to: 1)
++      fetch()
++    }
++    func evaluate(_ action: String, remaining: Int) {
++      guard valid() else { return }
++      evaluateOfficial(museSidebarProbe.replacingOccurrences(of: "__SHARKY_ACTION__", with: "'" + action + "'")) { [weak self] result in
++        guard let self, valid() else { return }
++        switch result {
++        case "visible", "blocked": break
++        case "pending", "unavailable", "ambiguous":
++          if action == "open" && result != "pending" {
++            showBackup()
++          } else if remaining > 0 {
++            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(110)) { evaluate("read", remaining: remaining - 1) }
++          } else {
++            // The official button was tapped. Do not cover a late-opening official menu.
++            self.offerDelayedFallback? { showBackup() }
++          }
++        default: break // Navigation, errors, malformed results or other account: fail closed.
++        }
++      }
++    }
++    // Observe the official widget after its own gesture finishes, before a single tap.
++    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(110)) { evaluate("open", remaining: 10) }
+   }
+ 
+   @objc private func fetch() {
+-    requestId += 1
++    guard !overlay.isHidden, !mode.isEmpty, let current = scope?() else { return }
++    Self.serial &+= 1
++    requestId = Self.serial
++    let loadingID = requestId
++    requestedScope = current
+     rows.removeAll()
++    script = ""
++    committed = true
++    skeleton.isHidden = true
+     note.text = "正在读取…"
+     table.reloadData()
++    DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(120)) { [weak self] in
++      guard let self, !self.overlay.isHidden, self.requestId == loadingID,
++            self.requestedScope == self.scope?(), self.note.text == "正在读取…" else { return }
++      self.skeleton.isHidden = false
++    }
++    DispatchQueue.main.asyncAfter(deadline: .now() + .seconds(32)) { [weak self] in
++      guard let self, !self.overlay.isHidden, self.requestId == loadingID,
++            self.requestedScope != nil, self.requestedScope == self.scope?(),
++            self.note.text == "正在读取…" else { return }
++      self.requestedScope = nil
++      self.skeleton.isHidden = true
++      self.note.text = "读取超时 · 可点刷新重试"
++    }
+     request?(mode, requestId)
+   }
+-
+   func receive(_ panel: String, _ body: [String: Any]) {
+-    guard !overlay.isHidden, mode == panel,
++    guard !overlay.isHidden, mode == panel, let requestedScope, requestedScope == scope?(),
+           (body["requestId"] as? NSNumber)?.uint64Value == requestId else { return }
+-    rows = body["items"] as? [[String: Any]] ?? []
+-    script = body["jump"] as? String ?? ""
+-    note.text = body["error"] as? String ?? (rows.isEmpty ? "暂无可选项" : "")
++    skeleton.isHidden = true
++    let error = body["error"] as? String
++    rows = error == nil ? body["items"] as? [[String: Any]] ?? [] : []
++    script = error == nil ? body["jump"] as? String ?? "" : ""
++    note.text = error.map { "读取失败 · " + $0 } ?? (rows.isEmpty ? "暂无可选项" : (panel == "accounts" ? "选择要切换的账号" : "Sharky 备用列表"))
+     table.reloadData()
+     table.setContentOffset(.zero, animated: false)
+   }
+ 
+   @objc private func close() { animate(to: 0) }
+ 
++  func dismissIfVisible() -> Bool {
++    if overlay.isHidden {
++      intent &+= 1
++      return false
++    }
++    close()
++    return true
++  }
++
+   private func update(_ value: CGFloat) {
+     progress = max(0, min(1, value))
+-    sheet.transform = CGAffineTransform(translationX: (progress - 1) * sideWidth.constant, y: 0)
++    sheet.transform = CGAffineTransform(translationX: side * (1 - progress) * sideWidth.constant, y: 0)
+     shade.alpha = progress
+   }
+ 
+   private func animate(to value: CGFloat) {
+-    UIView.animate(withDuration: 0.19, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
++    if value == 0 {
++      intent &+= 1
++      requestedScope = nil
++      skeleton.isHidden = true
++    }
++    let animation = intent
++    let duration: TimeInterval = UIAccessibility.isReduceMotionEnabled ? 0 : (value == 1 ? 0.2 : 0.17)
++    UIView.animate(withDuration: duration, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
+       self.update(value)
+-    }) { _ in
+-      if self.progress == 0 {
+-        self.overlay.isHidden = true
+-        self.rows.removeAll()
+-        self.table.reloadData()
+-      }
++    }) { [weak self] _ in
++      guard let self, self.intent == animation, value == 0 else { return }
++      self.overlay.isHidden = true
++      self.mode = ""
++      self.rows.removeAll()
++      self.script = ""
++      self.table.reloadData()
+     }
+   }
+ 
+   @objc private func drag(_ pan: UIPanGestureRecognizer) {
+-    let opening = pan === edge
++    let dx = pan.translation(in: host).x
++    if pan === leftEdge {
++      if pan.state == .ended && dx >= 24 { tryOfficial() }
++      return
++    }
++    let opening = pan === rightEdge
+     switch pan.state {
+     case .began:
+-      if opening { begin("sessions") }
++      if opening { begin("accounts") }
++      dragStart = opening ? 0 : progress
+     case .changed:
+-      update((opening ? 0 : 1) + pan.translation(in: host).x / sideWidth.constant)
++      update(dragStart - side * dx / max(1, sideWidth.constant))
+     case .ended:
+-      let speed = pan.velocity(in: host).x
+-      animate(to: (speed > 380 || (speed > -380 && progress >= 0.45)) ? 1 : 0)
++      let speed = -side * pan.velocity(in: host).x
++      let open = (abs(dx) >= 24 && speed > 500) || (speed >= -500 && progress >= 0.45)
++      animate(to: open ? 1 : 0)
++      if open && !committed { fetch() }
+     case .cancelled, .failed: animate(to: opening ? 0 : 1)
+     default: break
+     }
+@@ -197,13 +434,19 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+   func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
+     let row = rows[indexPath.row]
+     let cell = tableView.dequeueReusableCell(withIdentifier: "sharky") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "sharky")
+-    cell.backgroundColor = Ocean.sea
++    let current = scope?()
++    let isCurrent = mode == "accounts" && current != nil && (row["id"] as? String) == current?.account &&
++      (row["providerId"] as? String) == current?.provider
++    cell.backgroundColor = isCurrent ? selection : panelColor
+     cell.textLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+-    cell.textLabel?.textColor = .white
+-    cell.detailTextLabel?.textColor = Ocean.cyan
++    cell.textLabel?.textColor = ink
++    cell.detailTextLabel?.textColor = muted
+     let name = row["title"] as? String ?? ""
+     cell.textLabel?.text = name
+-    cell.detailTextLabel?.text = ((row["pinned"] as? Bool == true) ? "置顶 · " : "") + (row["detail"] as? String ?? "")
++    let marker = isCurrent ? "当前账号 · " : ((row["pinned"] as? Bool == true) ? "置顶 · " : "")
++    cell.detailTextLabel?.text = marker + (row["detail"] as? String ?? "")
++    if isCurrent { cell.accessibilityTraits.insert(.selected) }
++    else { cell.accessibilityTraits.remove(.selected) }
+     if row["unread"] as? Bool == true {
+       let dot = UIView(frame: CGRect(x: 0, y: 0, width: 9, height: 9))
+       dot.backgroundColor = Ocean.orange
+@@ -232,7 +475,8 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate,
+   }
+ 
+   func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+-    guard rows.indices.contains(indexPath.row) else { return }
++    guard let requestedScope, requestedScope == scope?(), !overlay.isHidden,
++          rows.indices.contains(indexPath.row) else { return }
+     let row = rows[indexPath.row]
+     tableView.deselectRow(at: indexPath, animated: false)
+     choose?(mode, row, script)
+diff --git a/src-tauri/src/session_manager/session_jump.js b/src-tauri/src/session_manager/session_jump.js
+index b56fc7b..7be2316 100644
+--- a/src-tauri/src/session_manager/session_jump.js
++++ b/src-tauri/src/session_manager/session_jump.js
+@@ -1,33 +1,31 @@
+-// Main frame only. Values arrive as JSON arguments, never selectors.
+-(({ id, title, main }) => {
+-  if (location.protocol !== 'https:' || !['muse.ai','www.muse.ai'].includes(location.hostname)) return false;
+-  const find = () => {
+-    const rows = [...document.querySelectorAll('[data-session-id],[data-conversation-id],[data-thread-id],nav a,aside a,nav button,aside button,[role="listitem"],[data-testid*="session"]')];
+-    const exact = rows.find(row => {
+-      if ([row.dataset.sessionId,row.dataset.conversationId,row.dataset.threadId].includes(id)) return true;
+-      if (!row.href) return false;
++// Native mobile fallback: only activate an unambiguous, already visible
++// official row. True means the exact row was clicked, not navigation verified.
++(({ id, main }) => {
++  if (self !== top || location.protocol !== 'https:' || !['muse.ai','www.muse.ai'].includes(location.hostname)) return false;
++  if (typeof id !== 'string' || id.length === 0 || id.length > 256) return false;
++  const matching = [...document.querySelectorAll('nav a[href],aside a[href],[role="navigation"] a[href],a[data-session-id],button[data-session-id],a[data-conversation-id],button[data-conversation-id],a[data-thread-id],button[data-thread-id],a[data-main-session],button[data-main-session]')].filter(row => {
++    if (row.closest('[hidden],[inert],[aria-hidden="true"]') || row.disabled || row.getAttribute('aria-disabled') === 'true') return false;
++    const r = row.getBoundingClientRect();
++    if (r.width <= 0 || r.height <= 0 || r.right <= 0 || r.bottom <= 0 || r.left >= innerWidth || r.top >= innerHeight) return false;
++    for (let el = row; el; el = el.parentElement) {
++      const style = getComputedStyle(el);
++      if (style.display === 'none' || style.visibility !== 'visible' || Number(style.opacity) < 0.1) return false;
++    }
++    let url;
++    if (row.href) {
+       try {
+-        const url = new URL(row.href,location.href);
+-        return url.origin === location.origin &&
+-          (url.pathname.split('/').includes(id) || ['session','session_id','sessionId','conversationId'].some(k=>url.searchParams.get(k)===id));
++        url = new URL(row.href, location.href);
++        if (url.origin !== location.origin || url.username || url.password) return false;
+       } catch { return false; }
+-    });
+-    const titles = rows.filter(row => {
+-      const label = (row.title || row.getAttribute('aria-label') || row.textContent || '').trim();
+-      return (title && label === title) || (main && /^(主聊|主会话|Main chat)$/i.test(label));
+-    });
+-    const target = exact || (titles.length === 1 && title !== '未命名旁聊' ? titles[0] : null);
+-    if (!target || (target.href && new URL(target.href,location.href).origin !== location.origin)) return false;
+-    target.click();
+-    return true;
+-  };
+-  if (find()) return true;
+-  const menu = document.querySelector('button[aria-label*="sidebar" i],button[aria-label*="侧边栏"],button[aria-label*="会话列表"],button[data-testid="open-sidebar-button"]');
+-  if (!menu) return false;
+-  menu.click();
+-  let attempts = 0;
+-  const retry = setInterval(() => {
+-    if (find() || ++attempts >= 12) clearInterval(retry);
+-  }, 100);
++    }
++    if ([row.dataset.sessionId, row.dataset.conversationId, row.dataset.threadId].includes(id)) return true;
++    if (main === true && row.dataset.mainSession === 'true') return true;
++    if (!url) return false;
++    return url.pathname.split('/').some(segment => {
++      try { return decodeURIComponent(segment) === id; } catch { return false; }
++    }) || ['session','session_id','sessionId','conversationId','thread_id'].some(k => url.searchParams.get(k) === id);
++  });
++  if (matching.length !== 1) return false;
++  matching[0].click();
+   return true;
+ })(__SHARKY_SESSION__)
+diff --git a/src/main.ts b/src/main.ts
+index d06ede9..a2fdc05 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -19,6 +19,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
+ }
+ import "./styles.css";
+ import "./ocean.css";
++import "./sharky-v92.css";
+ import { installChatViewport } from "./chatViewport";
+ import { installGroupSwipe } from "./groupSwipe";
+ import {
+@@ -15137,6 +15138,8 @@ function installMobileGroupSwipe(): void {
+       const state = snapshot!;
+       const underlay = document.createElement("div");
+       underlay.className = "mobile-shell mobile-im-shell wx-mobile sharky-swipe-list";
++      underlay.dataset.skin = "sharky-v92";
++      underlay.dataset.screen = "messages";
+       underlay.inert = true;
+       underlay.setAttribute("aria-hidden", "true");
+       underlay.innerHTML = `<div class="mobile-im-body">${renderMobileMessagesTab(state)}</div>${mobileNavHtml(state, "messages")}`;
+@@ -15283,7 +15286,7 @@ function render(): void {
+     syncDesktopNoticeAutoDismiss(snapshot);
+     if (showMobileGroupStage) {
+       root.innerHTML = `
+-        <div class="mobile-shell wx-mobile sharky-group-screen">
++        <div class="mobile-shell wx-mobile sharky-group-screen" data-skin="sharky-v92" data-platform="${snapshot.platform}">
+           ${renderGroupRightStage(snapshot)}
+           ${renderBoardOverlay(snapshot, provider)}
+           ${renderDesktopNoticeToast(snapshot)}
+@@ -15299,7 +15302,7 @@ function render(): void {
+             ? renderMobileMeTab(snapshot)
+             : renderMobileContactsTab(snapshot);
+       root.innerHTML = `
+-        <div class="mobile-shell mobile-im-shell wx-mobile">
++        <div class="mobile-shell mobile-im-shell wx-mobile" data-skin="sharky-v92" data-screen="${mobileTab}" data-platform="${snapshot.platform}">
+           <div class="mobile-im-body">${mobileBodyHtml}</div>
+           ${mobileNavHtml(snapshot, mobileTab)}
+           ${renderDesktopNoticeToast(snapshot)}
+diff --git a/src/sharky-v92.css b/src/sharky-v92.css
+new file mode 100644
+index 0000000..40d3e43
+--- /dev/null
++++ b/src/sharky-v92.css
+@@ -0,0 +1,156 @@
++/* Sharky v0.9.2 mobile chrome. No styles cross into the provider WebView. */
++#app [data-skin="sharky-v92"] {
++  --s-canvas: #081321; --s-panel: #0e2133; --s-raised: #152f43; --s-selected: #1a3b4a;
++  --s-ink: #eaf5f4; --s-muted: #aec7d0; --s-line: #385569; --s-strong: #6b8b9d;
++  --s-aqua: #75e3db; --s-amber: #ffc77b; --s-negative: #ff8e89;
++  --s-own: #b2e7df; --s-dark: #102731; --s-own-link: #164e50; --s-shadow: #050c15;
++  --s-touch: 44px;
++  background: var(--s-canvas); color: var(--s-ink);
++}
++#app [data-skin="sharky-v92"][data-platform="android"] { --s-touch: 48px; }
++:root[data-theme="light"] #app [data-skin="sharky-v92"] {
++  --s-canvas: #e8f2ee; --s-panel: #f6fbf8; --s-raised: #ddece8; --s-selected: #c9e9e2;
++  --s-ink: #122838; --s-muted: #466873; --s-line: #92b1af; --s-strong: #476a72;
++  --s-aqua: #006a62; --s-amber: #784600; --s-negative: #a32b31;
++  --s-own: #c7ebe5; --s-dark: #122838; --s-own-link: #164e50; --s-shadow: #b5cfca;
++}
++#app [data-skin="sharky-v92"] :is(button, input, textarea, summary, [tabindex]):focus-visible {
++  outline: 2px solid var(--s-aqua); outline-offset: -2px;
++}
++#app [data-skin="sharky-v92"][data-screen="messages"] .wx-mob-header {
++  height: 60px; flex: 0 0 60px; padding-inline: 12px; border: 0;
++  background: var(--s-canvas);
++}
++#app [data-skin="sharky-v92"] .wx-mob-header .sharky-wordmark { color: var(--s-ink); text-shadow: none; }
++#app [data-skin="sharky-v92"] .wx-mob-header .sharky-wordmark > span { color: var(--s-aqua); }
++#app [data-skin="sharky-v92"] .wx-mob-header .sharky-mobile-logo { box-shadow: 2px 2px 0 var(--s-shadow); }
++#app [data-skin="sharky-v92"] .mobile-im-header-actions > button {
++  min-height: var(--s-touch); min-width: var(--s-touch); color: var(--s-ink);
++  box-shadow: none; border-color: transparent;
++}
++#app [data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn {
++  background: var(--s-aqua); color: var(--s-canvas);
++  box-shadow: 2px 2px 0 var(--s-shadow);
++}
++:root[data-theme="light"] #app [data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn { color: var(--s-panel); }
++#app [data-skin="sharky-v92"] .wx-mob-search-bar {
++  flex: 0 0 48px; height: 48px; margin: 0 12px 8px; padding: 0 12px;
++  background: var(--s-panel); border: 1px solid var(--s-strong);
++}
++#app [data-skin="sharky-v92"] :is(.mobile-search-input, .mobile-search-icon),
++#app [data-skin="sharky-v92"] .mobile-search-input::placeholder {
++  color: var(--s-muted);
++}
++#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile {
++  gap: 4px; padding: 0 12px 8px; background: var(--s-canvas);
++}
++#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile :is(.wx-chat-filter-pill, .wx-chat-filter-config-btn) {
++  flex-shrink: 0; min-height: var(--s-touch); min-width: var(--s-touch); box-shadow: none;
++  background: transparent; color: var(--s-muted); border-color: transparent;
++}
++#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
++  background: var(--s-selected); color: var(--s-ink);
++  box-shadow: inset 0 -2px var(--s-aqua);
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-list {
++  display: flex; flex-direction: column; gap: 0; padding: 0; margin: 0 12px 8px;
++  background: var(--s-panel); border: 0; box-shadow: none;
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row {
++  min-height: 68px; min-width: 0; padding: 6px 8px; margin: 0; gap: 10px;
++  border: 0; border-bottom: 1px solid var(--s-line); background: transparent; box-shadow: none;
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row::after { display: none; }
++#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row:is(.active, .switching) {
++  background: var(--s-selected); box-shadow: inset 2px 0 var(--s-aqua);
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row:hover:not(.active) { background: var(--s-raised); }
++#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-avatar {
++  width: 36px; height: 36px; flex: 0 0 36px; box-shadow: none;
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-name {
++  min-width: 0; font: 600 15px/22px var(--prose); color: var(--s-ink);
++  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-chat-preview, .wx-chat-time, .wx-pin-btn, .wx-brand-tag) {
++  color: var(--s-muted); font: 12px/16px var(--prose); box-shadow: none;
++}
++#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag { background: transparent; border-color: transparent; }
++#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-chat-preview.warn, .wx-pin-btn.pinned) { color: var(--s-amber); }
++#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-preview.limited { color: var(--s-negative); }
++#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-pin-btn, .wx-mob-del-btn, .mob-drag-handle) {
++  min-width: var(--s-touch); min-height: var(--s-touch); justify-content: center;
++}
++#app [data-skin="sharky-v92"] .mobile-bottom-nav {
++  color: var(--s-ink); background: var(--s-panel); border-top: 1px solid var(--s-line); box-shadow: none;
++}
++
++#app [data-skin="sharky-v92"].sharky-group-screen .group-chat-stage {
++  min-width: 0; background: var(--s-canvas); color: var(--s-ink);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .wx-mob-group-header {
++  background: var(--s-panel); color: var(--s-ink); border-bottom: 1px solid var(--s-line);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .wx-mob-group-title { color: var(--s-ink); }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages {
++  padding-inline: 12px; gap: 10px; overflow-x: hidden; min-width: 0;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg { max-width: min(100%, calc(34rem + 44px)); }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg-avatar {
++  width: 34px; height: 34px; flex: 0 0 34px; box-shadow: none;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg.user {
++  max-width: min(calc(100% - 46px), 34rem);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages :is(.group-msg-name, .group-msg-meta) { color: var(--s-ink); }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg-time { color: var(--s-muted); }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg .group-bubble {
++  min-width: 0; max-width: min(100%, 34rem); padding: 9px 13px;
++  border: 1px solid var(--s-line); background: var(--s-raised); color: var(--s-ink);
++  box-shadow: none; font: 15px/22px var(--prose); overflow-wrap: anywhere;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg.user .group-bubble {
++  background: var(--s-own); color: var(--s-dark); border-color: transparent;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-msg.assistant .group-bubble :is(a, .mention, .group-mention-tag) { color: var(--s-aqua); }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-msg.user .group-bubble :is(a, .group-msg-targets, .group-msg-quote-ref) {
++  color: var(--s-own-link); opacity: 1;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-bubble pre {
++  max-width: 100%; overflow-x: auto; border-color: var(--s-line);
++  background: var(--s-canvas); color: var(--s-ink);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-bubble table {
++  display: block; max-width: 100%; overflow-x: auto;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer {
++  position: relative; display: flex; flex-direction: column; gap: 0;
++  padding: 0 8px max(4px, env(safe-area-inset-bottom)); min-width: 0;
++  background: var(--s-panel); color: var(--s-ink); border-top: 1px solid var(--s-line);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-workflow-bar { min-height: var(--s-touch); gap: 3px; }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-target-chips {
++  gap: 4px; min-height: var(--s-touch); padding-block: 0; border-block: 1px solid var(--s-line);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.workflow-mode-btn, .group-target-chip, .sharky-flow-options > summary) {
++  min-height: var(--s-touch); box-shadow: none; color: var(--s-muted); font-size: 11px;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.workflow-mode-btn.active, .group-target-chip.active) {
++  color: var(--s-ink); background: var(--s-selected); border: 1px solid var(--s-strong);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-input-row { min-height: var(--s-touch); gap: 3px; }
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.direct-attach-btn, .group-send-btn) {
++  height: var(--s-touch); min-width: var(--s-touch); box-shadow: none;
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-send-btn {
++  background: var(--s-aqua); color: var(--s-canvas); border-color: transparent;
++  box-shadow: 2px 2px 0 var(--s-shadow);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-chat-input {
++  min-width: 0; color: var(--s-ink); caret-color: var(--s-aqua);
++}
++#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-chat-input::placeholder { color: var(--s-muted); }
++:root.ios-kb-open #app [data-skin="sharky-v92"].sharky-group-screen .group-composer { padding-bottom: 0; }
++@media (prefers-reduced-motion: reduce) {
++  #app [data-skin="sharky-v92"] :is(button, .wx-mob-chat-row) { transition: none; }
++}
+-- 
+2.56.1
+

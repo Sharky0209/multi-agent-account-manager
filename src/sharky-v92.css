@@ -1,0 +1,156 @@
+/* Sharky v0.9.2 mobile chrome. No styles cross into the provider WebView. */
+#app [data-skin="sharky-v92"] {
+  --s-canvas: #081321; --s-panel: #0e2133; --s-raised: #152f43; --s-selected: #1a3b4a;
+  --s-ink: #eaf5f4; --s-muted: #aec7d0; --s-line: #385569; --s-strong: #6b8b9d;
+  --s-aqua: #75e3db; --s-amber: #ffc77b; --s-negative: #ff8e89;
+  --s-own: #b2e7df; --s-dark: #102731; --s-own-link: #164e50; --s-shadow: #050c15;
+  --s-touch: 44px;
+  background: var(--s-canvas); color: var(--s-ink);
+}
+#app [data-skin="sharky-v92"][data-platform="android"] { --s-touch: 48px; }
+:root[data-theme="light"] #app [data-skin="sharky-v92"] {
+  --s-canvas: #e8f2ee; --s-panel: #f6fbf8; --s-raised: #ddece8; --s-selected: #c9e9e2;
+  --s-ink: #122838; --s-muted: #466873; --s-line: #92b1af; --s-strong: #476a72;
+  --s-aqua: #006a62; --s-amber: #784600; --s-negative: #a32b31;
+  --s-own: #c7ebe5; --s-dark: #122838; --s-own-link: #164e50; --s-shadow: #b5cfca;
+}
+#app [data-skin="sharky-v92"] :is(button, input, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--s-aqua); outline-offset: -2px;
+}
+#app [data-skin="sharky-v92"][data-screen="messages"] .wx-mob-header {
+  height: 60px; flex: 0 0 60px; padding-inline: 12px; border: 0;
+  background: var(--s-canvas);
+}
+#app [data-skin="sharky-v92"] .wx-mob-header .sharky-wordmark { color: var(--s-ink); text-shadow: none; }
+#app [data-skin="sharky-v92"] .wx-mob-header .sharky-wordmark > span { color: var(--s-aqua); }
+#app [data-skin="sharky-v92"] .wx-mob-header .sharky-mobile-logo { box-shadow: 2px 2px 0 var(--s-shadow); }
+#app [data-skin="sharky-v92"] .mobile-im-header-actions > button {
+  min-height: var(--s-touch); min-width: var(--s-touch); color: var(--s-ink);
+  box-shadow: none; border-color: transparent;
+}
+#app [data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn {
+  background: var(--s-aqua); color: var(--s-canvas);
+  box-shadow: 2px 2px 0 var(--s-shadow);
+}
+:root[data-theme="light"] #app [data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn { color: var(--s-panel); }
+#app [data-skin="sharky-v92"] .wx-mob-search-bar {
+  flex: 0 0 48px; height: 48px; margin: 0 12px 8px; padding: 0 12px;
+  background: var(--s-panel); border: 1px solid var(--s-strong);
+}
+#app [data-skin="sharky-v92"] :is(.mobile-search-input, .mobile-search-icon),
+#app [data-skin="sharky-v92"] .mobile-search-input::placeholder {
+  color: var(--s-muted);
+}
+#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile {
+  gap: 4px; padding: 0 12px 8px; background: var(--s-canvas);
+}
+#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile :is(.wx-chat-filter-pill, .wx-chat-filter-config-btn) {
+  flex-shrink: 0; min-height: var(--s-touch); min-width: var(--s-touch); box-shadow: none;
+  background: transparent; color: var(--s-muted); border-color: transparent;
+}
+#app [data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  background: var(--s-selected); color: var(--s-ink);
+  box-shadow: inset 0 -2px var(--s-aqua);
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-list {
+  display: flex; flex-direction: column; gap: 0; padding: 0; margin: 0 12px 8px;
+  background: var(--s-panel); border: 0; box-shadow: none;
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row {
+  min-height: 68px; min-width: 0; padding: 6px 8px; margin: 0; gap: 10px;
+  border: 0; border-bottom: 1px solid var(--s-line); background: transparent; box-shadow: none;
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row::after { display: none; }
+#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row:is(.active, .switching) {
+  background: var(--s-selected); box-shadow: inset 2px 0 var(--s-aqua);
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row:hover:not(.active) { background: var(--s-raised); }
+#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-avatar {
+  width: 36px; height: 36px; flex: 0 0 36px; box-shadow: none;
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-name {
+  min-width: 0; font: 600 15px/22px var(--prose); color: var(--s-ink);
+  text-overflow: ellipsis; white-space: nowrap; overflow: hidden;
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-chat-preview, .wx-chat-time, .wx-pin-btn, .wx-brand-tag) {
+  color: var(--s-muted); font: 12px/16px var(--prose); box-shadow: none;
+}
+#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag { background: transparent; border-color: transparent; }
+#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-chat-preview.warn, .wx-pin-btn.pinned) { color: var(--s-amber); }
+#app [data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-preview.limited { color: var(--s-negative); }
+#app [data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-pin-btn, .wx-mob-del-btn, .mob-drag-handle) {
+  min-width: var(--s-touch); min-height: var(--s-touch); justify-content: center;
+}
+#app [data-skin="sharky-v92"] .mobile-bottom-nav {
+  color: var(--s-ink); background: var(--s-panel); border-top: 1px solid var(--s-line); box-shadow: none;
+}
+
+#app [data-skin="sharky-v92"].sharky-group-screen .group-chat-stage {
+  min-width: 0; background: var(--s-canvas); color: var(--s-ink);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .wx-mob-group-header {
+  background: var(--s-panel); color: var(--s-ink); border-bottom: 1px solid var(--s-line);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .wx-mob-group-title { color: var(--s-ink); }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages {
+  padding-inline: 12px; gap: 10px; overflow-x: hidden; min-width: 0;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg { max-width: min(100%, calc(34rem + 44px)); }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg-avatar {
+  width: 34px; height: 34px; flex: 0 0 34px; box-shadow: none;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg.user {
+  max-width: min(calc(100% - 46px), 34rem);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages :is(.group-msg-name, .group-msg-meta) { color: var(--s-ink); }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg-time { color: var(--s-muted); }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg .group-bubble {
+  min-width: 0; max-width: min(100%, 34rem); padding: 9px 13px;
+  border: 1px solid var(--s-line); background: var(--s-raised); color: var(--s-ink);
+  box-shadow: none; font: 15px/22px var(--prose); overflow-wrap: anywhere;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-msg.user .group-bubble {
+  background: var(--s-own); color: var(--s-dark); border-color: transparent;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-msg.assistant .group-bubble :is(a, .mention, .group-mention-tag) { color: var(--s-aqua); }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-msg.user .group-bubble :is(a, .group-msg-targets, .group-msg-quote-ref) {
+  color: var(--s-own-link); opacity: 1;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-bubble pre {
+  max-width: 100%; overflow-x: auto; border-color: var(--s-line);
+  background: var(--s-canvas); color: var(--s-ink);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-messages .group-bubble table {
+  display: block; max-width: 100%; overflow-x: auto;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer {
+  position: relative; display: flex; flex-direction: column; gap: 0;
+  padding: 0 8px max(4px, env(safe-area-inset-bottom)); min-width: 0;
+  background: var(--s-panel); color: var(--s-ink); border-top: 1px solid var(--s-line);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-workflow-bar { min-height: var(--s-touch); gap: 3px; }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-target-chips {
+  gap: 4px; min-height: var(--s-touch); padding-block: 0; border-block: 1px solid var(--s-line);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.workflow-mode-btn, .group-target-chip, .sharky-flow-options > summary) {
+  min-height: var(--s-touch); box-shadow: none; color: var(--s-muted); font-size: 11px;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.workflow-mode-btn.active, .group-target-chip.active) {
+  color: var(--s-ink); background: var(--s-selected); border: 1px solid var(--s-strong);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-input-row { min-height: var(--s-touch); gap: 3px; }
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer :is(.direct-attach-btn, .group-send-btn) {
+  height: var(--s-touch); min-width: var(--s-touch); box-shadow: none;
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-send-btn {
+  background: var(--s-aqua); color: var(--s-canvas); border-color: transparent;
+  box-shadow: 2px 2px 0 var(--s-shadow);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-chat-input {
+  min-width: 0; color: var(--s-ink); caret-color: var(--s-aqua);
+}
+#app [data-skin="sharky-v92"].sharky-group-screen .group-composer .group-chat-input::placeholder { color: var(--s-muted); }
+:root.ios-kb-open #app [data-skin="sharky-v92"].sharky-group-screen .group-composer { padding-bottom: 0; }
+@media (prefers-reduced-motion: reduce) {
+  #app [data-skin="sharky-v92"] :is(button, .wx-mob-chat-row) { transition: none; }
+}
