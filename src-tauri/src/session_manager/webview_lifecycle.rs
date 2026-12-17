@@ -3052,8 +3052,9 @@ impl SessionManager {
   pub(super) fn build_mobile_session_init_script(timezone: Option<&str>, auto_approve: bool) -> Option<String> {
     let flag = if auto_approve { "true" } else { "false" };
     let avatar_probe = include_str!("avatar.js");
+    let sidebar = include_str!("muse_sidebar.js");
     let approve_js = format!(
-      "(() => {{\n  if (window !== window.top) return;\n  {avatar_probe}\n  window.__sharkyAvatar = extractAvatar;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
+      "(() => {{\n  if (window !== window.top) return;\n  {sidebar}\n  {avatar_probe}\n  window.__sharkyAvatar = extractAvatar;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
     );
     match timezone.map(platform::build_timezone_override_init_js) {
       Some(tz_js) if !tz_js.trim().is_empty() => Some(format!("{tz_js}\n{approve_js}")),

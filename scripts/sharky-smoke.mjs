@@ -7,6 +7,7 @@ import path from "node:path";
 import assert from "node:assert/strict";
 
 import { verifyMobileViews } from "./sharky-views.mjs";
+import { verifySidebar, verifyDrawers } from "./sharky-drawers.mjs";
 
 function fixture({ platform, group, review }) {
   const start = Date.now() - 14 * 60000;
@@ -120,8 +121,8 @@ function fixture({ platform, group, review }) {
     if (!group) messages[5] = message(5, 8, "七点潮位最低，路线可行。");
     // Only public rendering data is passed to the local drawer in the test.
     window.__reviewRows = accounts.map((a,i) => ({ id:a.uuid, title:a.alias, avatar:a.avatarUrl,
-      providerId:a.providerId, detail:i===7 ? "需重新登录" : i===5 ? "需绑定节点" : "在线",
-      status:i===7 ? "expired" : i===5 ? "blocked" : "online", current:i===0, warm:i<3, pinned:i<3 }));
+      providerId:a.providerId, detail:providers.find(p=>p.id===a.providerId).name,label:i===7 ? "需重新登录" : i===5 ? "需绑定节点" : "在线",
+      state:i===7 ? "auth" : i===5 ? "error" : "online", current:i===0, warm:i<3, pinned:i<3 }));
   }
   let sequence = 0;
   const callbacks = new Map();
@@ -286,6 +287,7 @@ async function checkNativeScripts() {
   assert.equal(await openSession({ id: "b", title: "同名", main: false }), true);
   assert.equal(await openSession({ id: "root", title: "Main chat", main: true }), true);
   assert.deepEqual(await p.evaluate(() => window.tapped), ["b", "c"]);
+  await verifySidebar(p,openSession);
   await p.close();
 }
 
@@ -452,6 +454,7 @@ async function checkKeyboard(page, selector, file) {
 try {
   await checkNativeScripts();
   await verifyMobileViews(open, shot, mobilePlatform);
+  await verifyDrawers(open, shot, mobilePlatform);
   const desktop = await open("windows", true, 1344, 864);
   assert.ok(await desktop.evaluate(() => document.fonts.check("24px Zpix", "Sharky")));
   await shot(desktop, "desktop-group");

@@ -58,6 +58,7 @@ private struct OpenSessionArgs: Decodable {
   let navigate: Bool
   let poolRevision: UInt64
   let keepUuids: [String]
+  let drawerHtml: String
   let desktopBridgeScript: String?
 }
 
@@ -438,6 +439,7 @@ public class AccountSessionPlugin: Plugin {
         navigate: args.navigate,
         poolRevision: args.poolRevision,
         keepUuids: args.keepUuids,
+        drawerHtml: args.drawerHtml,
         desktopBridgeScript: args.desktopBridgeScript
       )
       guard let parsedUuid = UUID(uuidString: spec.uuid) else {

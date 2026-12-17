@@ -1219,6 +1219,7 @@ class AccountWebActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::drawer.isInitialized) drawer.dispose()
         val spec = currentSpec
         cancelDownloadBannerTimer()
         cancelPendingWebPermissionRequest()
@@ -1351,15 +1352,7 @@ class AccountWebActivity : AppCompatActivity() {
 
         contentFrame.addView(loadingView)
         contentFrame.addView(mainWebContainer)
-        drawer = SharkyDrawer(contentFrame, { currentSpec }) { link, script ->
-            val web = mainWebView
-            if (link != null) web?.loadUrl(link)
-            else if (script.isNotBlank()) web?.evaluateJavascript(script) { result ->
-                if (result != "true" && web === mainWebView) {
-                    android.widget.Toast.makeText(this, "未找到会话，请展开网页会话列表后重试", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
+        drawer = SharkyDrawer(contentFrame, { currentSpec }, { mainWebView })
         drawer.pixelButton(refreshBtn)
         drawer.pixelButton(switchBtn, accent = true)
         headerTitleView.typeface = drawer.pixelFont

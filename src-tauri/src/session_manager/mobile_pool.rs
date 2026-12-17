@@ -44,20 +44,44 @@ impl MobilePool {
   }
 }
 
+#[cfg(any(mobile, test))]
+fn switch_status(auth: AuthState, unbound: bool, error: bool) -> (&'static str, &'static str) {
+  match auth {
+    AuthState::LoggedOut => ("auth", "需重新登录"),
+    _ if unbound => ("error", "需绑定节点"),
+    _ if error => ("error", "连接异常"),
+    AuthState::Authenticated => ("online", "在线"),
+    AuthState::Unknown => ("unknown", "待核验"),
+  }
+}
+
 #[cfg(mobile)]
 impl SessionManager {
   pub(super) async fn invalidate_mobile_routes(
-    &self, app: &AppHandle, locked: &mut InnerState, affected: &[AccountKey],
+    &self,
+    app: &AppHandle,
+    locked: &mut InnerState,
+    affected: &[AccountKey],
   ) -> Result<(), String> {
-    if affected.is_empty() { return Ok(()); }
+    if affected.is_empty() {
+      return Ok(());
+    }
     for key in affected {
       locked.mobile_pool.forget(key);
     }
     let (rev, keep) = locked.mobile_pool.policy();
     platform::mobile::deliver_mobile_ui(
-      app, 0, "pool", serde_json::json!({"revision":rev,"keep":keep}),
-    ).await?;
-    if locked.active_slot.as_ref().is_some_and(|s| affected.contains(&s.account_key)) {
+      app,
+      0,
+      "pool",
+      serde_json::json!({"revision":rev,"keep":keep}),
+    )
+    .await?;
+    if locked
+      .active_slot
+      .as_ref()
+      .is_some_and(|s| affected.contains(&s.account_key))
+    {
       let next = self.current_seq.fetch_add(1, Ordering::SeqCst) + 1;
       self.hide_foreground_slot(app, next, locked).await;
     }
@@ -160,6 +184,83 @@ impl SessionManager {
     Ok(())
   }
 
+  async fn mobile_panel_rows(
+    &self,
+    app: &AppHandle,
+    seq: u64,
+    view: u64,
+    panel: &str,
+  ) -> Result<Vec<serde_json::Value>, String> {
+    let (key, proxy) = {
+      let locked = self.inner.lock().await;
+      let slot = locked
+        .active_slot
+        .as_ref()
+        .filter(|s| s.switch_seq == seq && s.view_instance_id == view)
+        .ok_or("已切换账号")?;
+      let key = slot.account_key.clone();
+      if panel == "accounts" {
+        let mut out = Vec::new();
+        for a in &locked.store.accounts {
+          let k = AccountKey {
+            provider_id: a.provider_id.clone(),
+            uuid: a.uuid.clone(),
+          };
+          if locked.store.pending_cleanup.contains(&k) {
+            continue;
+          }
+          let Some(spec) = resolve_provider(&a.provider_id).filter(|s| s.info.enabled) else {
+            continue;
+          };
+          let (state, label) = switch_status(
+            a.auth_state,
+            a.validate_dedicated_route().is_err(),
+            locked.account_page_errors.contains_key(&k),
+          );
+          let name = a
+            .alias
+            .trim()
+            .rsplit(['·', '•'])
+            .next()
+            .unwrap_or_default()
+            .trim();
+          out.push(serde_json::json!({
+            "id":a.uuid, "providerId":a.provider_id.as_str(), "title":a.alias,
+            "initial":name.chars().next().map(|c|c.to_uppercase().to_string()),
+            "detail":spec.info.short_name, "state":state, "label":label,
+            "current":k==key, "warm":locked.mobile_pool.recent.contains(&k),
+            "pinned":locked.mobile_pool.pinned.contains(&a.uuid),
+            "avatar":a.avatar_url.as_deref().filter(|s|s.starts_with("data:image/"))
+          }));
+        }
+        out.sort_by_key(|v| (v["current"] != true, v["pinned"] != true));
+        return Ok(out);
+      }
+      if panel != "sessions" || !key.provider_id.is_muse() {
+        return Err("当前账号不支持会话抽屉".into());
+      }
+      let acc = locked
+        .store
+        .accounts
+        .iter()
+        .find(|a| a.uuid == key.uuid && a.provider_id == key.provider_id)
+        .ok_or("账号已移除")?;
+      let proxy = Self::resolve_account_effective_proxy(&locked.store, acc)?;
+      (key, proxy)
+    };
+    let cookie = tokio::time::timeout(
+      std::time::Duration::from_secs(5),
+      self.read_protocol_cookie_header_for_key(app, &key),
+    )
+    .await
+    .map_err(|_| "读取 Muse 登录信息超时，请稍后重试")?
+    .map_err(|_| "未读取到 Muse 登录信息，请先登录")?;
+    if cookie.trim().is_empty() {
+      return Err("未读取到 Muse 登录信息，请先登录".into());
+    }
+    crate::protocol_muse::list_sessions(proxy.as_ref(), &cookie).await
+  }
+
   pub(super) async fn show_mobile_panel(
     &self,
     app: &AppHandle,
@@ -168,42 +269,34 @@ impl SessionManager {
     panel: String,
     request_id: u64,
   ) {
-    let rows:Result<Vec<serde_json::Value>,String>=async {
-      let locked=self.inner.lock().await;
-      let slot=locked.active_slot.as_ref().filter(|s| s.switch_seq==seq && s.view_instance_id==view)
-        .ok_or("已切换账号")?;
-      let key=slot.account_key.clone();
-      if panel=="accounts" {
-        let mut out=vec![];
-        for a in &locked.store.accounts {
-          if a.uuid==key.uuid || locked.store.pending_cleanup.iter().any(|k|k.uuid==a.uuid) {continue;}
-          let Some(spec)=resolve_provider(&a.provider_id).filter(|s|s.info.enabled) else{continue;};
-          let state=match a.auth_state {AuthState::Authenticated=>"已登录",AuthState::LoggedOut=>"需登录",_=>"待核验"};
-          out.push(serde_json::json!({"id":a.uuid,"providerId":a.provider_id.as_str(),"title":a.alias,
-            "detail":format!("{} · {state}",spec.info.short_name),"pinned":locked.mobile_pool.pinned.contains(&a.uuid),
-            "avatar":a.avatar_url.as_deref().filter(|s|s.starts_with("data:image/"))}));
-        }
-        out.sort_by_key(|v|v["pinned"]!=true);
-        return Ok(out);
-      }
-      if panel!="sessions" || !key.provider_id.is_muse(){return Err("当前账号不支持会话抽屉".into());}
-      let acc=locked.store.accounts.iter().find(|a|a.uuid==key.uuid && a.provider_id==key.provider_id).ok_or("账号已移除")?;
-      let proxy=Self::resolve_account_effective_proxy(&locked.store,acc)?;
-      drop(locked);
-      let cookie=self.read_protocol_cookie_header_for_key(app,&key).await.map_err(|_|"未读取到 Muse 登录信息，请先登录")?;
-      tokio::time::timeout(std::time::Duration::from_secs(30),crate::protocol_muse::list_sessions(proxy.as_ref(),&cookie)).await
-        .map_err(|_|"会话列表加载超时，请重试")?
-    }.await;
+    // Bound the whole operation, including the shared cookie lock. Both mobile
+    // hosts additionally protect against a missing or malformed IPC callback.
+    let rows = tokio::time::timeout(
+      std::time::Duration::from_secs(if panel == "accounts" { 4 } else { 17 }),
+      self.mobile_panel_rows(app, seq, view, &panel),
+    )
+    .await
+    .unwrap_or_else(|_| Err("加载超时，请检查网络或账号代理后重试".into()));
     if self.current_seq.load(Ordering::SeqCst) != seq {
       return;
     }
-    let data = match rows {
-      Ok(items) => {
-        serde_json::json!({"requestId":request_id,"items":items,"jump":include_str!("session_jump.js")})
-      }
+    let mut data = match rows {
+      Ok(items) => serde_json::json!({"requestId":request_id,"items":items}),
       Err(err) => serde_json::json!({"requestId":request_id,"error":err}),
     };
-    let _ = platform::mobile::deliver_mobile_ui(app, seq, &panel, data).await;
+    if panel == "sessions" && data["items"].is_array() {
+      data["jump"] = include_str!("session_jump.js").into();
+    }
+    if !matches!(
+      tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        platform::mobile::deliver_mobile_ui(app, seq, &panel, data)
+      )
+      .await,
+      Ok(Ok(()))
+    ) {
+      eprintln!("Sharky: mobile drawer response was not delivered");
+    }
   }
 
   pub(super) async fn switch_from_mobile_panel(
@@ -261,6 +354,19 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn switcher_never_marks_logged_out_or_unbound_online() {
+    assert_eq!(switch_status(AuthState::LoggedOut, false, true).0, "auth");
+    assert_eq!(
+      switch_status(AuthState::Authenticated, true, false).0,
+      "error"
+    );
+    assert_eq!(switch_status(AuthState::Unknown, false, false).0, "unknown");
+    assert_eq!(
+      switch_status(AuthState::Authenticated, false, false).0,
+      "online"
+    );
+  }
   #[test]
   fn six_webviews_lru_pins_and_current_survive_resize() {
     let mut pool = MobilePool::default();

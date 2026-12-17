@@ -213,10 +213,14 @@ pub async fn open_account_session(
   app: &AppHandle,
   payload: OpenMobileAccountPayload,
 ) -> Result<(), String> {
+  // Only the native host receives this document. It must never be inserted
+  // into the provider's document-start script or into a remote account page.
+  let mut args = serde_json::to_value(payload).map_err(|e| e.to_string())?;
+  args["drawerHtml"] = serde_json::Value::String(include_str!("drawer.html").into());
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge
     .0
-    .run_mobile_plugin_async::<serde_json::Value>("openAccountSession", payload)
+    .run_mobile_plugin_async::<serde_json::Value>("openAccountSession", args)
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())

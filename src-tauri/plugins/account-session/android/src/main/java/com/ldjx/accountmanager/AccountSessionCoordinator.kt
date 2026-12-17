@@ -25,6 +25,7 @@ data class AndroidAccountSessionSpec(
     val navigate: Boolean = false,
     val poolRevision: Long = 0L,
     val keepUuids: List<String> = emptyList(),
+    val drawerHtml: String = "",
     val desktopBridgeScript: String? = null,
 )
 

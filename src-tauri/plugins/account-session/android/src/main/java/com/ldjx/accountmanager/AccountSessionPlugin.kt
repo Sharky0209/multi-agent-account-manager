@@ -108,6 +108,7 @@ class OpenSessionArgs {
     var navigate: Boolean = false
     var poolRevision: Long = 0L
     var keepUuids: Array<String> = emptyArray()
+    var drawerHtml: String = ""
     var desktopBridgeScript: String? = null
 }
 
@@ -334,6 +335,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         navigate = args.navigate,
                         poolRevision = args.poolRevision,
                         keepUuids = args.keepUuids.toList(),
+                        drawerHtml = args.drawerHtml,
                         desktopBridgeScript = args.desktopBridgeScript,
                     )
 

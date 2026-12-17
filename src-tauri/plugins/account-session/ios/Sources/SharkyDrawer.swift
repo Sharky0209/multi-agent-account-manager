@@ -1,125 +1,145 @@
 import UIKit
 import WebKit
 
-/// Covers only the account content. A system edge recognizer owns the opening
-/// gesture, so pans starting in a conversation continue to go to the web page.
-final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate, UIGestureRecognizerDelegate {
+/// The two edges are mutually exclusive. The right sheet never navigates to
+/// the Internet. Left pans drive Muse itself, with an offline picker on failure.
+final class SharkyDrawer: NSObject, UIGestureRecognizerDelegate, WKNavigationDelegate {
   private weak var host: UIView?
   private let overlay = UIView()
   private let shade = UIButton(type: .custom)
-  private let sheet = UIView()
-  private let heading = UILabel()
-  private let note = UILabel()
-  private let retry = UIButton(type: .system)
-  private let table = UITableView(frame: .zero, style: .plain)
-  private var edge: UIScreenEdgePanGestureRecognizer!
+  private let sheet: WKWebView
+  private let html: String
+  private var ready = false
+  private var left: UIScreenEdgePanGestureRecognizer!
+  private var right: UIScreenEdgePanGestureRecognizer!
   private var closePan: UIPanGestureRecognizer!
-  private var rows: [[String: Any]] = []
-  private var script = ""
-  private var mode = ""
-  private var requestId: UInt64 = 0
   private var progress: CGFloat = 0
-  private var sideWidth: NSLayoutConstraint!
+  private var mode = ""
+  private var body: [String: Any]?
+  private var requestId: UInt64 = 0
+  private var watchdog: DispatchWorkItem?
+  private var probing = false
+  private var direction: CGFloat { mode == "accounts" ? -1 : 1 }
+  private var width: CGFloat { min(380, (host?.bounds.width ?? 375) * 0.86) }
+  var page: (() -> WKWebView?)?
   var request: ((String, UInt64) -> Void)?
   var choose: ((String, [String: Any], String) -> Void)?
 
-  init(host: UIView) {
+  init(host: UIView, html: String) {
     self.host = host
+    self.html = html
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    sheet = WKWebView(frame: .zero, configuration: config)
     super.init()
-    edge = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
-    edge.edges = .left
-    edge.delegate = self
-    host.addGestureRecognizer(edge)
+    left = edge(.left, in: host)
+    right = edge(.right, in: host)
     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     closePan.delegate = self
     sheet.addGestureRecognizer(closePan)
     overlay.isHidden = true
     overlay.accessibilityViewIsModal = true
-    overlay.translatesAutoresizingMaskIntoConstraints = false
+    overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    overlay.clipsToBounds = true
     host.addSubview(overlay)
-    for item in [shade, sheet] {
-      item.translatesAutoresizingMaskIntoConstraints = false
-      overlay.addSubview(item)
-    }
-    shade.backgroundColor = UIColor.black.withAlphaComponent(0.64)
+    overlay.addSubview(shade)
+    overlay.addSubview(sheet)
+    shade.backgroundColor = UIColor.black.withAlphaComponent(0.62)
     shade.accessibilityLabel = "关闭抽屉"
     shade.addTarget(self, action: #selector(close), for: .touchUpInside)
     sheet.backgroundColor = Ocean.sea
-    sheet.layer.borderColor = Ocean.cyan.cgColor
-    sheet.layer.borderWidth = 1
-    heading.font = Ocean.font(18)
-    heading.textColor = Ocean.cyan
-    note.numberOfLines = 0
-    note.font = .systemFont(ofSize: 14)
-    note.textColor = Ocean.orange
-    retry.setTitle("刷新", for: .normal)
-    Ocean.button(retry)
-    retry.addTarget(self, action: #selector(fetch), for: .touchUpInside)
-    let exit = UIButton(type: .system)
-    exit.setTitle("关闭", for: .normal)
-    Ocean.button(exit)
-    exit.addTarget(self, action: #selector(close), for: .touchUpInside)
-    let bar = UIStackView(arrangedSubviews: [heading, retry, exit])
-    bar.spacing = 8
-    bar.alignment = .center
-    for item in [bar, note, table] {
-      item.translatesAutoresizingMaskIntoConstraints = false
-      sheet.addSubview(item)
-    }
-    table.backgroundColor = .clear
-    table.separatorColor = Ocean.tile
-    table.rowHeight = 62
-    table.dataSource = self
-    table.delegate = self
-    sideWidth = sheet.widthAnchor.constraint(equalToConstant: 320)
-    NSLayoutConstraint.activate([
-      overlay.topAnchor.constraint(equalTo: host.topAnchor),
-      overlay.leadingAnchor.constraint(equalTo: host.leadingAnchor),
-      overlay.bottomAnchor.constraint(equalTo: host.bottomAnchor),
-      overlay.trailingAnchor.constraint(equalTo: host.trailingAnchor),
-      shade.topAnchor.constraint(equalTo: overlay.topAnchor),
-      shade.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
-      shade.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
-      shade.trailingAnchor.constraint(equalTo: overlay.trailingAnchor),
-      sideWidth,
-      sheet.leadingAnchor.constraint(equalTo: overlay.leadingAnchor),
-      sheet.topAnchor.constraint(equalTo: overlay.topAnchor),
-      sheet.bottomAnchor.constraint(equalTo: overlay.bottomAnchor),
-      bar.topAnchor.constraint(equalTo: sheet.topAnchor, constant: 12),
-      bar.leadingAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.leadingAnchor, constant: 14),
-      bar.trailingAnchor.constraint(equalTo: sheet.trailingAnchor, constant: -12),
-      note.topAnchor.constraint(equalTo: bar.bottomAnchor, constant: 12),
-      note.leadingAnchor.constraint(equalTo: bar.leadingAnchor),
-      note.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
-      table.topAnchor.constraint(equalTo: note.bottomAnchor, constant: 4),
-      table.leadingAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.leadingAnchor),
-      table.trailingAnchor.constraint(equalTo: sheet.trailingAnchor),
-      table.bottomAnchor.constraint(equalTo: sheet.safeAreaLayoutGuide.bottomAnchor),
-    ])
+    sheet.isOpaque = false
+    sheet.navigationDelegate = self
+    sheet.scrollView.contentInsetAdjustmentBehavior = .never
+    sheet.scrollView.bounces = false
+    sheet.loadHTMLString(html, baseURL: nil)
+  }
+
+  private func edge(_ side: UIRectEdge, in view: UIView) -> UIScreenEdgePanGestureRecognizer {
+    let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    pan.edges = side
+    pan.delegate = self
+    view.addGestureRecognizer(pan)
+    return pan
   }
 
   func reset(muse: Bool) {
-    mode = ""
+    if probing { script("cancel") }
+    probing = false
+    watchdog?.cancel()
     requestId += 1
-    rows.removeAll()
-    script = ""
+    body = nil
+    mode = ""
+    progress = 0
     overlay.isHidden = true
-    edge.isEnabled = muse
-    table.reloadData()
-    update(0)
+    left.isEnabled = muse
+    right.isEnabled = true
+    paint()
   }
 
   func layout() {
     guard let host = host else { return }
-    sideWidth.constant = min(380, max(256, host.bounds.width * 0.86))
+    overlay.frame = host.bounds
+    shade.frame = overlay.bounds
+    sheet.bounds = CGRect(x: 0, y: 0, width: width, height: host.bounds.height)
+    let edgeX = direction < 0 ? host.bounds.width - width / 2 : width / 2
+    sheet.center = CGPoint(x: edgeX, y: host.bounds.height / 2)
     update(progress)
   }
 
-  func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-    guard let pan = recognizer as? UIPanGestureRecognizer else { return false }
+  func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+    guard let pan = gesture as? UIPanGestureRecognizer else { return false }
     let v = pan.velocity(in: host)
-    if recognizer === closePan { return v.x < 0 && abs(v.x) > abs(v.y) }
-    return overlay.isHidden && v.x >= 0
+    guard abs(v.x) > abs(v.y) else { return false }
+    if pan === closePan { return !overlay.isHidden && direction * v.x < 0 }
+    return overlay.isHidden && !probing && (pan === left ? v.x > 0 : v.x < 0)
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    return (gestureRecognizer === left || gestureRecognizer === right) &&
+      otherGestureRecognizer === page?()?.scrollView.panGestureRecognizer
+  }
+
+  private func script(_ action: String, _ done: ((Int) -> Void)? = nil) {
+    guard let web = page?() else { done?(-1); return }
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress))) : -1"
+    web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
+      guard let self = self, let web = web, self.page?() === web else { return }
+      done?((result as? NSNumber)?.intValue ?? -1)
+    }
+  }
+
+  private func finishMuse(_ id: UInt64, _ remaining: Int) {
+    guard probing && requestId == id else { return }
+    script("finish") { [weak self] status in
+      guard let self = self, self.probing, self.requestId == id else { return }
+      if status == 1 {
+        // A hidden menu template alone is not proof of an open drawer.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
+          guard let self = self, self.requestId == id, self.probing else { return }
+          self.script("visible") { [weak self] visible in
+            guard let self = self, self.requestId == id, self.probing else { return }
+            if visible == 1 { self.probing = false; self.mode = "" }
+            else { self.fallback(id) }
+          }
+        }
+        return
+      }
+      if remaining > 0 && status == 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+          self?.finishMuse(id, remaining - 1)
+        }
+      } else { self.fallback(id) }
+    }
+  }
+
+  private func fallback(_ id: UInt64) {
+    guard probing && requestId == id else { return }
+    script("cancel")
+    probing = false
+    begin("sessions")
+    animate(to: 1)
   }
 
   private func begin(_ panel: String) {
@@ -127,115 +147,141 @@ final class SharkyDrawer: NSObject, UITableViewDataSource, UITableViewDelegate, 
     host.endEditing(true)
     host.bringSubviewToFront(overlay)
     mode = panel
-    heading.text = panel == "accounts" ? "切号" : "对话"
-    overlay.isHidden = false
+    progress = 0
     layout()
-    update(0)
+    overlay.isHidden = false
     fetch()
   }
 
   func accounts() {
+    if probing { script("cancel"); probing = false }
+    if !overlay.isHidden && mode == "accounts" { close(); return }
     begin("accounts")
     animate(to: 1)
   }
 
-  @objc private func fetch() {
+  private func fetch() {
+    watchdog?.cancel()
     requestId += 1
-    rows.removeAll()
-    note.text = "正在读取…"
-    table.reloadData()
-    request?(mode, requestId)
+    let id = requestId
+    body = nil
+    paint()
+    let task = DispatchWorkItem { [weak self] in
+      guard let self = self, self.requestId == id, self.body == nil else { return }
+      self.body = ["error": "未收到应用响应，请重试。若仍失败，请返回消息页重新打开账号。"]
+      self.paint()
+    }
+    watchdog = task
+    DispatchQueue.main.asyncAfter(deadline: .now() + (mode == "accounts" ? 6.0 : 20.0), execute: task)
+    request?(mode, id)
   }
 
-  func receive(_ panel: String, _ body: [String: Any]) {
-    guard !overlay.isHidden, mode == panel,
-          (body["requestId"] as? NSNumber)?.uint64Value == requestId else { return }
-    rows = body["items"] as? [[String: Any]] ?? []
-    script = body["jump"] as? String ?? ""
-    note.text = body["error"] as? String ?? (rows.isEmpty ? "暂无可选项" : "")
-    table.reloadData()
-    table.setContentOffset(.zero, animated: false)
+  func receive(_ panel: String, _ data: [String: Any]) {
+    guard !overlay.isHidden, panel == mode, (data["requestId"] as? NSNumber)?.uint64Value == requestId else { return }
+    watchdog?.cancel()
+    body = data
+    paint()
+  }
+
+  private func paint() {
+    guard ready else { return }
+    var args: [Any] = [mode, requestId]
+    if var payload = body {
+      payload.removeValue(forKey: "jump")
+      args.append(payload)
+    }
+    guard let data = try? JSONSerialization.data(withJSONObject: args),
+          let json = String(data: data, encoding: .utf8) else { return }
+    sheet.evaluateJavaScript("window.drawSharkyPanel(...\(json))", completionHandler: nil)
+  }
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    ready = true
+    paint()
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    ready = false
+    sheet.loadHTMLString(html, baseURL: nil)
+  }
+
+  func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+               decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+    guard let url = navigationAction.request.url else { decisionHandler(.cancel); return }
+    if url.absoluteString == "about:blank" { decisionHandler(.allow); return }
+    decisionHandler(.cancel)
+    let parts = url.pathComponents
+    guard !overlay.isHidden, navigationAction.sourceFrame.isMainFrame,
+          url.scheme == "sharky-local", url.host == "drawer", parts.count == 3,
+          UInt64(parts[1]) == requestId else { return }
+    let action = parts[2]
+    if action == "refresh" { fetch(); return }
+    if action == "close" { close(); return }
+    guard let index = Int(action), let rows = body?["items"] as? [[String: Any]],
+          rows.indices.contains(index) else { return }
+    choose?(mode, rows[index], body?["jump"] as? String ?? "")
+    close()
   }
 
   @objc private func close() { animate(to: 0) }
 
   private func update(_ value: CGFloat) {
     progress = max(0, min(1, value))
-    sheet.transform = CGAffineTransform(translationX: (progress - 1) * sideWidth.constant, y: 0)
+    if probing { return }
+    sheet.transform = CGAffineTransform(translationX: direction * (progress - 1) * width, y: 0)
     shade.alpha = progress
   }
 
   private func animate(to value: CGFloat) {
-    UIView.animate(withDuration: 0.19, delay: 0, options: [.beginFromCurrentState, .curveEaseOut], animations: {
+    let id = requestId
+    if value == 0 { watchdog?.cancel() }
+    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2, delay: 0,
+                   options: [.beginFromCurrentState, .curveEaseOut], animations: {
       self.update(value)
     }) { _ in
-      if self.progress == 0 {
+      if self.progress == 0 && self.requestId == id {
         self.overlay.isHidden = true
-        self.rows.removeAll()
-        self.table.reloadData()
+        self.body = nil
+        self.mode = ""
+        self.requestId += 1
+        self.paint()
       }
     }
   }
 
   @objc private func drag(_ pan: UIPanGestureRecognizer) {
-    let opening = pan === edge
+    let opening = pan !== closePan
     switch pan.state {
     case .began:
-      if opening { begin("sessions") }
+      if pan === left {
+        host?.endEditing(true)
+        requestId += 1
+        mode = "sessions"
+        progress = 0
+        probing = true
+        script("start")
+      } else if pan === right { begin("accounts") }
     case .changed:
-      update((opening ? 0 : 1) + pan.translation(in: host).x / sideWidth.constant)
-    case .ended:
-      let speed = pan.velocity(in: host).x
-      animate(to: (speed > 380 || (speed > -380 && progress >= 0.45)) ? 1 : 0)
-    case .cancelled, .failed: animate(to: opening ? 0 : 1)
+      update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
+      if probing { script("move") }
+    case .ended, .cancelled, .failed:
+      if pan.state == .ended {
+        update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
+      }
+      let open = pan.state == .ended ? progress > 0.5 : !opening
+      if probing {
+        if open {
+          let id = requestId
+          progress = 1
+          finishMuse(id, 8)
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.95) { [weak self] in self?.fallback(id) }
+        } else {
+          script("cancel")
+          probing = false
+          mode = ""
+        }
+      } else { animate(to: open ? 1 : 0) }
     default: break
     }
-  }
-
-  func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int { rows.count }
-
-  func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
-    let row = rows[indexPath.row]
-    let cell = tableView.dequeueReusableCell(withIdentifier: "sharky") ?? UITableViewCell(style: .subtitle, reuseIdentifier: "sharky")
-    cell.backgroundColor = Ocean.sea
-    cell.textLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
-    cell.textLabel?.textColor = .white
-    cell.detailTextLabel?.textColor = Ocean.cyan
-    let name = row["title"] as? String ?? ""
-    cell.textLabel?.text = name
-    cell.detailTextLabel?.text = ((row["pinned"] as? Bool == true) ? "置顶 · " : "") + (row["detail"] as? String ?? "")
-    if row["unread"] as? Bool == true {
-      let dot = UIView(frame: CGRect(x: 0, y: 0, width: 9, height: 9))
-      dot.backgroundColor = Ocean.orange
-      dot.accessibilityLabel = "未读"
-      cell.accessoryView = dot
-    } else { cell.accessoryView = nil }
-    cell.imageView?.image = nil
-    if mode == "accounts" {
-      let avatar = (row["avatar"] as? String)?.split(separator: ",").last
-        .flatMap { Data(base64Encoded: String($0)) }.flatMap { UIImage(data: $0) }
-      let size = CGSize(width: 36, height: 36)
-      cell.imageView?.image = UIGraphicsImageRenderer(size: size).image { ctx in
-        let rect = CGRect(origin: .zero, size: size)
-        Ocean.tile.setFill()
-        ctx.fill(rect)
-        if let photo = avatar { photo.draw(in: rect) }
-        else {
-          let initial = String(name.prefix(1)).uppercased() as NSString
-          let attrs: [NSAttributedString.Key:Any] = [.font: UIFont.boldSystemFont(ofSize: 17), .foregroundColor: Ocean.cyan]
-          let sz = initial.size(withAttributes: attrs)
-          initial.draw(at: CGPoint(x: (36 - sz.width)/2, y: (36 - sz.height)/2), withAttributes: attrs)
-        }
-      }
-    }
-    return cell
-  }
-
-  func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
-    guard rows.indices.contains(indexPath.row) else { return }
-    let row = rows[indexPath.row]
-    tableView.deselectRow(at: indexPath, animated: false)
-    choose?(mode, row, script)
-    close()
   }
 }

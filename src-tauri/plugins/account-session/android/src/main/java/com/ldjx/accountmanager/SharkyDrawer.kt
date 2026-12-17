@@ -1,43 +1,53 @@
 package com.ldjx.accountmanager
 
-import android.graphics.BitmapFactory
+import android.annotation.SuppressLint
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
-import android.util.Base64
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.widget.*
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.Toast
 import org.json.JSONObject
 import kotlin.math.abs
 
+/** Native edge gestures own the transition. Account data goes only to the
+ * offline, network-disabled sheet, never to the provider WebView. */
+@SuppressLint("SetJavaScriptEnabled")
 internal class SharkyDrawer(
     private val host: FrameLayout,
     private val account: () -> AndroidAccountSessionSpec?,
-    private val navigate: (String?, String) -> Unit,
+    private val page: () -> WebView?,
 ) {
     private val context = host.context
     val pixelFont = runCatching { Typeface.createFromAsset(context.assets, "zpix.ttf") }.getOrDefault(Typeface.DEFAULT_BOLD)
     private val scale = context.resources.displayMetrics.density
     private fun dp(v: Int) = (v * scale).toInt()
     private val shade = View(context)
-    private val sheet = LinearLayout(context)
-    private val title = TextView(context)
-    private val notice = TextView(context)
-    private val rows = LinearLayout(context)
-    private val scroll = ScrollView(context)
+    private val sheet = WebView(context)
     private var mode = ""
+    private var ready = false
+    private var loaded = false
+    private var disposed = false
+    private var body: JSONObject? = null
     private var request = 0L
     private var width = dp(320)
     private var x0 = 0f
     private var y0 = 0f
+    private var direction = 1f
+    private var progress = 0f
     private var tracking = false
     private var dragging = false
+    private var probing = false
     private var fromOpen = false
     private val slop = ViewConfiguration.get(context).scaledTouchSlop
     private val sea = Color.parseColor("#081423")
@@ -46,54 +56,54 @@ internal class SharkyDrawer(
     private val tile = Color.parseColor("#102b43")
 
     init {
-        shade.setBackgroundColor(Color.argb(155, 0, 0, 0))
+        shade.setBackgroundColor(Color.argb(158, 0, 0, 0))
         shade.setOnClickListener { close() }
         shade.contentDescription = "关闭抽屉"
-        sheet.orientation = LinearLayout.VERTICAL
-        sheet.background = GradientDrawable().apply { setColor(sea); setStroke(dp(1), cyan) }
-        sheet.isClickable = true
-        sheet.setPadding(dp(10), dp(12), dp(10), dp(8))
-        val bar = LinearLayout(context).apply { gravity = Gravity.CENTER_VERTICAL }
-        title.setTextColor(cyan)
-        title.textSize = 18f
-        title.typeface = pixelFont
-        bar.addView(title, LinearLayout.LayoutParams(0, -2, 1f))
-        bar.addView(Button(context).apply {
-            text = "刷新"
-            pixelButton(this)
-            setOnClickListener { fetch() }
-        })
-        bar.addView(Button(context).apply {
-            text = "关闭"
-            pixelButton(this)
-            setOnClickListener { close() }
-        }, LinearLayout.LayoutParams(-2, -2).apply { leftMargin = dp(8) })
-        sheet.addView(bar)
-        notice.setTextColor(orange)
-        notice.setPadding(dp(4), dp(8), dp(4), dp(6))
-        sheet.addView(notice)
-        rows.orientation = LinearLayout.VERTICAL
-        scroll.addView(rows)
-        sheet.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
+        sheet.apply {
+            setBackgroundColor(sea)
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.blockNetworkLoads = true
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = false
+            isVerticalScrollBarEnabled = false
+            webViewClient = object : WebViewClient() {
+                override fun onPageFinished(view: WebView, url: String?) {
+                    ready = true
+                    paint()
+                }
+                override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                    if (request.isForMainFrame) act(request.url)
+                    return true
+                }
+            }
+        }
         host.addView(shade, FrameLayout.LayoutParams(-1, -1))
         host.addView(sheet, FrameLayout.LayoutParams(width, -1))
         shade.visibility = View.GONE
         sheet.visibility = View.GONE
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val newWidth = minOf(dp(380), (host.width * 0.86f).toInt())
-            if (newWidth > 0 && width != newWidth) {
-                width = newWidth
-                sheet.layoutParams = FrameLayout.LayoutParams(width, -1)
+            val w = minOf(dp(380), (host.width * 0.86f).toInt())
+            if (w > 0 && w != width) {
+                width = w
+                position()
+                if (dragging) update(progress)
             }
             edgeExclusion()
         }
     }
 
+    private fun position() {
+        val gravity = if (direction < 0) Gravity.RIGHT else Gravity.LEFT
+        sheet.layoutParams = FrameLayout.LayoutParams(width, -1, gravity)
+    }
+
     private fun edgeExclusion() {
         if (Build.VERSION.SDK_INT >= 29) {
             val mid = host.height / 2
-            host.systemGestureExclusionRects = if (account()?.providerId == "muse")
-                listOf(Rect(0, maxOf(0, mid - dp(100)), dp(20), mid + dp(100))) else emptyList()
+            val rects = mutableListOf(Rect(maxOf(0, host.width - dp(20)), maxOf(0, mid - dp(100)), host.width, mid + dp(100)))
+            if (account()?.providerId == "muse") rects.add(Rect(0, maxOf(0, mid - dp(100)), dp(20), mid + dp(100)))
+            host.systemGestureExclusionRects = rects
         }
     }
 
@@ -117,9 +127,11 @@ internal class SharkyDrawer(
     }
 
     fun reset() {
+        if (probing) drive("cancel")
+        probing = false
         request++
         mode = ""
-        rows.removeAllViews()
+        body = null
         sheet.animate().cancel()
         shade.animate().cancel()
         sheet.visibility = View.GONE
@@ -127,9 +139,24 @@ internal class SharkyDrawer(
         tracking = false
         dragging = false
         edgeExclusion()
+        if (!loaded) account()?.let {
+            loaded = true
+            val encoded = android.util.Base64.encodeToString(it.drawerHtml.toByteArray(), android.util.Base64.NO_WRAP)
+            sheet.loadData(encoded, "text/html", "base64")
+        }
+        paint()
+    }
+
+    fun dispose() {
+        disposed = true
+        request++
+        probing = false
+        host.removeView(sheet)
+        sheet.destroy()
     }
 
     fun close(): Boolean {
+        if (probing) { reset(); return true }
         if (sheet.visibility != View.VISIBLE) return false
         settle(false)
         return true
@@ -137,38 +164,156 @@ internal class SharkyDrawer(
 
     private fun begin(panel: String) {
         mode = panel
-        title.text = if (panel == "accounts") "切号" else "对话"
+        direction = if (panel == "accounts") -1f else 1f
+        sheet.animate().cancel()
+        shade.animate().cancel()
+        position()
         shade.visibility = View.VISIBLE
         sheet.visibility = View.VISIBLE
         shade.bringToFront()
         sheet.bringToFront()
-        sheet.translationX = -width.toFloat()
-        shade.alpha = 0f
+        update(0f)
         fetch()
     }
 
     fun showAccounts() {
+        if (mode == "accounts" && close()) return
+        if (probing) reset()
         begin("accounts")
         settle(true)
     }
 
     private fun fetch() {
         val spec = account() ?: return
-        request++
-        notice.text = "正在读取…"
-        rows.removeAllViews()
-        AccountSessionCoordinator.requestPanel(spec, mode, request)
+        val id = ++request
+        body = null
+        paint()
+        host.postDelayed({
+            if (request == id && body == null && !disposed) {
+                body = JSONObject().put("error", "未收到应用响应，请重试。若仍失败，请返回消息页重新打开账号。")
+                paint()
+            }
+        }, if (mode == "accounts") 6000L else 20000L)
+        AccountSessionCoordinator.requestPanel(spec, mode, id)
+    }
+
+    fun receive(panel: String, data: JSONObject) {
+        if (disposed || mode != panel || data.optLong("requestId") != request) return
+        body = data
+        paint()
+    }
+
+    private fun paint() {
+        if (!ready || disposed) return
+        val data = body?.let { JSONObject().apply {
+            put("items", it.optJSONArray("items"))
+            put("error", it.optString("error", ""))
+        } }
+        sheet.evaluateJavascript("window.drawSharkyPanel('$mode',$request,$data)", null)
+    }
+
+    private fun act(url: Uri) {
+        val parts = url.pathSegments
+        if (disposed || sheet.visibility != View.VISIBLE || url.scheme != "sharky-local" || url.host != "drawer" ||
+            parts.size != 2 || parts[0].toLongOrNull() != request) return
+        when (val action = parts[1]) {
+            "close" -> close()
+            "refresh" -> fetch()
+            else -> {
+                val row = body?.optJSONArray("items")?.optJSONObject(action.toIntOrNull() ?: return) ?: return
+                val spec = account() ?: return
+                if (mode == "accounts") {
+                    AccountSessionCoordinator.requestSwitch(spec, row.getString("providerId"), row.getString("id"))
+                } else if (mode == "sessions" && spec.providerId == "muse") {
+                    val web = page() ?: return
+                    val link = row.optString("link").takeIf {
+                        val uri = Uri.parse(it)
+                        uri.scheme == "https" && uri.host in setOf("muse.ai", "www.muse.ai")
+                    }
+                    if (link != null) web.loadUrl(link)
+                    else jump(web, body?.optString("jump")?.replace("__SHARKY_SESSION__", row.toString()) ?: return, 16)
+                }
+                close()
+            }
+        }
+    }
+
+    private fun jump(web: WebView, script: String, retries: Int) {
+        if (disposed || page() !== web) return
+        web.evaluateJavascript(script) { result ->
+            if (!disposed && page() === web && result != "true") {
+                if (result == "\"pending\"" && retries > 0) {
+                    host.postDelayed({ jump(web, script, retries - 1) }, 100L)
+                } else Toast.makeText(context, "未找到对应会话，请刷新列表或从 Muse 菜单中选择。", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun drive(action: String, done: ((Int) -> Unit)? = null) {
+        val web = page() ?: return
+        val script = "window.__sharkySidebar ? window.__sharkySidebar('$action',$progress) : -1"
+        web.evaluateJavascript(script) { result ->
+            if (!disposed && page() === web) done?.invoke(result?.toIntOrNull() ?: -1)
+        }
+    }
+
+    private fun finishMuse(id: Long, remaining: Int) {
+        if (!probing || request != id) return
+        drive("finish") { status ->
+            if (probing && request == id) {
+                when {
+                    status == 1 -> host.postDelayed({
+                        if (probing && request == id) drive("visible") { visible ->
+                            if (probing && request == id) {
+                                if (visible == 1) { probing = false; mode = "" }
+                                else fallback(id)
+                            }
+                        }
+                    }, 200L)
+                    status == 0 && remaining > 0 -> host.postDelayed({ finishMuse(id, remaining - 1) }, 50L)
+                    else -> fallback(id)
+                }
+            }
+        }
+    }
+
+    private fun fallback(id: Long) {
+        if (probing && request == id) {
+            drive("cancel")
+            probing = false
+            begin("sessions")
+            settle(true)
+        }
+    }
+
+    private fun update(value: Float) {
+        progress = value.coerceIn(0f, 1f)
+        if (probing) drive("move")
+        else {
+            sheet.translationX = direction * (progress - 1f) * width
+            shade.alpha = progress
+        }
     }
 
     private fun settle(open: Boolean) {
-        shade.animate().alpha(if (open) 1f else 0f).setDuration(180).start()
-        sheet.animate().translationX(if (open) 0f else -width.toFloat()).setDuration(180).withEndAction {
-            if (!open) reset()
+        progress = if (open) 1f else 0f
+        if (probing) {
+            val id = request
+            if (open) {
+                finishMuse(id, 8)
+                host.postDelayed({ fallback(id) }, 950L)
+            } else reset()
+            return
+        }
+        val id = request
+        shade.animate().alpha(progress).setDuration(180).start()
+        sheet.animate().translationX(direction * (progress - 1f) * width).setDuration(180).withEndAction {
+            if (!open && request == id && !disposed) reset()
         }.start()
     }
 
-    // The activity forwards an ACTION_CANCEL to WebView once a horizontal
-    // edge pan wins. Touch sequences starting in content are never stolen.
+    // Deliver one ACTION_CANCEL after horizontal intent is established. All
+    // other touches remain with the page, including vertical edge scrolling.
     fun touch(event: MotionEvent, cancelChild: () -> Unit): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
@@ -177,25 +322,37 @@ internal class SharkyDrawer(
                 y0 = event.rawY
                 val location = IntArray(2)
                 host.getLocationOnScreen(location)
-                tracking = y0 >= location[1] && (fromOpen || (account()?.providerId == "muse" &&
-                    x0 - location[0] in 0f..dp(20).toFloat()))
+                val x = x0 - location[0]
+                val y = y0 - location[1]
+                val edge = dp(20).toFloat()
+                val left = account()?.providerId == "muse" && x in 0f..edge
+                val right = x in (host.width - edge)..host.width.toFloat()
+                tracking = !probing && y in 0f..host.height.toFloat() && (fromOpen || left || right)
+                if (tracking && !fromOpen) direction = if (right) -1f else 1f
                 dragging = false
             }
             MotionEvent.ACTION_MOVE -> if (tracking) {
-                val dx = event.rawX - x0
+                val dx = direction * (event.rawX - x0)
                 val dy = event.rawY - y0
                 if (!dragging && abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
                 if (!dragging && tracking && (if (fromOpen) -dx else dx) > slop) {
                     cancelChild()
                     dragging = true
-                    if (!fromOpen) begin("sessions")
                     sheet.animate().cancel()
                     shade.animate().cancel()
+                    if (!fromOpen) {
+                        if (direction < 0) begin("accounts")
+                        else {
+                            request++
+                            probing = true
+                            progress = 0f
+                            mode = "sessions"
+                            drive("start")
+                        }
+                    }
                 }
                 if (dragging) {
-                    val p = ((if (fromOpen) 1f else 0f) + dx / width).coerceIn(0f, 1f)
-                    sheet.translationX = (p - 1f) * width
-                    shade.alpha = p
+                    update((if (fromOpen) 1f else 0f) + dx / width)
                     return true
                 }
             }
@@ -203,69 +360,12 @@ internal class SharkyDrawer(
                 tracking = false
                 if (dragging) {
                     dragging = false
-                    val speed = (event.rawX - x0) / maxOf(1L, event.eventTime - event.downTime).toFloat() / scale
-                    settle(if (event.actionMasked == MotionEvent.ACTION_CANCEL) fromOpen
-                        else speed > 0.45f || (speed > -0.45f && shade.alpha >= 0.45f))
+                    val finalProgress = (if (fromOpen) 1f else 0f) + direction * (event.rawX - x0) / width
+                    settle(if (event.actionMasked == MotionEvent.ACTION_CANCEL) fromOpen else finalProgress > 0.5f)
                     return true
                 }
             }
         }
         return false
-    }
-
-    fun receive(panel: String, body: JSONObject) {
-        if (mode != panel || body.optLong("requestId") != request) return
-        val items = body.optJSONArray("items")
-        rows.removeAllViews()
-        scroll.scrollTo(0, 0)
-        notice.text = body.optString("error", if (items == null || items.length() == 0) "暂无可选项" else "")
-        if (items == null) return
-        for (i in 0 until items.length()) {
-            val item = items.optJSONObject(i) ?: continue
-            val label = item.optString("title")
-            val row = LinearLayout(context).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                setBackgroundColor(tile)
-                setPadding(dp(10), dp(10), dp(10), dp(10))
-            }
-            if (mode == "accounts") {
-                val raw = item.optString("avatar")
-                val bitmap = if (raw.startsWith("data:image/") && raw.length < 480000) runCatching {
-                    val bytes = Base64.decode(raw.substringAfter(','), Base64.DEFAULT)
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                }.getOrNull() else null
-                val photo = if (bitmap != null) ImageView(context).apply { setImageBitmap(bitmap) }
-                    else TextView(context).apply { text = label.take(1); gravity = Gravity.CENTER; setTextColor(cyan) }
-                row.addView(photo, LinearLayout.LayoutParams(dp(36), dp(36)).apply { rightMargin = dp(8) })
-            }
-            val textColumn = LinearLayout(context).apply { orientation = LinearLayout.VERTICAL }
-            textColumn.addView(TextView(context).apply {
-                text = label; maxLines = 2; textSize = 15f; setTextColor(Color.WHITE)
-            })
-            textColumn.addView(TextView(context).apply {
-                text = (if (item.optBoolean("pinned")) "置顶 · " else "") + item.optString("detail")
-                textSize = 12f
-                setTextColor(cyan)
-            })
-            row.addView(textColumn, LinearLayout.LayoutParams(0, -2, 1f))
-            if (item.optBoolean("unread")) row.addView(View(context).apply {
-                setBackgroundColor(orange)
-                contentDescription = "未读"
-            }, LinearLayout.LayoutParams(dp(9), dp(9)))
-            row.setOnClickListener {
-                val spec = account() ?: return@setOnClickListener
-                if (mode == "accounts") {
-                    AccountSessionCoordinator.requestSwitch(spec, item.getString("providerId"), item.getString("id"))
-                } else if (spec.providerId == "muse") {
-                    val link = item.optString("link").takeIf {
-                        val uri = Uri.parse(it)
-                        uri.scheme == "https" && uri.host in setOf("muse.ai", "www.muse.ai")
-                    }
-                    navigate(link, body.optString("jump").replace("__SHARKY_SESSION__", item.toString()))
-                }
-                close()
-            }
-            rows.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(3) })
-        }
     }
 }

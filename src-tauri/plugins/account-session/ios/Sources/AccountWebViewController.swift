@@ -22,6 +22,7 @@ struct MobileAccountSessionSpec {
   let navigate: Bool
   let poolRevision: UInt64
   let keepUuids: [String]
+  let drawerHtml: String
   let desktopBridgeScript: String?
 }
 
@@ -707,7 +708,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popupWebSlot.trailingAnchor.constraint(equalTo: popupContainer.trailingAnchor),
       popupWebSlot.bottomAnchor.constraint(equalTo: popupContainer.bottomAnchor),
     ])
-    let panel = SharkyDrawer(host: contentContainer)
+    let panel = SharkyDrawer(host: contentContainer, html: currentSpec.drawerHtml)
+    panel.page = { [weak self] in self?.mainWebView }
     panel.request = { [weak self] kind, id in
       guard let self = self else { return }
       AccountSessionCoordinator.shared.requestPanel(self.currentSpec, panel: kind, id: id)
@@ -743,12 +745,23 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       wv.load(URLRequest(url: url))
     } else if let data = try? JSONSerialization.data(withJSONObject: item),
               let value = String(data: data, encoding: .utf8), !script.isEmpty {
-      wv.evaluateJavaScript(script.replacingOccurrences(of: "__SHARKY_SESSION__", with: value)) { [weak self, weak wv] result, _ in
-        guard let self = self, let wv = wv, self.mainWebView === wv, result as? Bool != true else { return }
-        let alert = UIAlertController(title: "没有找到该会话", message: "请展开网页会话列表后重试。", preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: "好", style: .default))
-        self.present(alert, animated: true)
+      jump(to: wv, script: script.replacingOccurrences(of: "__SHARKY_SESSION__", with: value), remaining: 16)
+    }
+  }
+
+  private func jump(to page: WKWebView, script: String, remaining: Int) {
+    guard mainWebView === page else { return }
+    page.evaluateJavaScript(script) { [weak self, weak page] result, _ in
+      guard let self = self, let page = page, self.mainWebView === page, result as? Bool != true else { return }
+      if result as? String == "pending", remaining > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self, weak page] in
+          if let page = page { self?.jump(to: page, script: script, remaining: remaining - 1) }
+        }
+        return
       }
+      let alert = UIAlertController(title: "未找到对应会话", message: "会话可能已改名或归档。请刷新对话列表，或从 Muse 菜单中选择。", preferredStyle: .alert)
+      alert.addAction(UIAlertAction(title: "好", style: .default))
+      self.present(alert, animated: true)
     }
   }
 
@@ -784,8 +797,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
-    parkCurrentPage()
     drawer?.reset(muse: spec.providerId == "muse")
+    parkCurrentPage()
     currentSpec = spec
     committedSent = false
     consecutiveLoggedOutCount = 0

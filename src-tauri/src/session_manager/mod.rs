@@ -2872,20 +2872,25 @@ impl SessionManager {
       let mgr = Arc::clone(self);
       let app_clone = app.clone();
       let channel = tauri::ipc::Channel::new(move |body| {
-        if let tauri::ipc::InvokeResponseBody::Json(raw_json) = body {
-          if let Ok(evt) =
-            serde_json::from_str::<crate::platform::mobile::MobileSessionEvent>(&raw_json)
-          {
-            let mgr_inner = Arc::clone(&mgr);
-            let app_inner = app_clone.clone();
-            tauri::async_runtime::spawn(async move {
-              mgr_inner.handle_mobile_event(&app_inner, evt).await;
-            });
-          }
-        }
+        let bytes = match body {
+          tauri::ipc::InvokeResponseBody::Json(json) => json.into_bytes(),
+          tauri::ipc::InvokeResponseBody::Raw(raw) => raw,
+        };
+        let Ok(evt) = serde_json::from_slice::<crate::platform::mobile::MobileSessionEvent>(&bytes) else {
+          // Events may contain identity and profile fields. Do not log their payloads.
+          eprintln!("Sharky: unrecognized native account event");
+          return Ok(());
+        };
+        let mgr_inner = Arc::clone(&mgr);
+        let app_inner = app_clone.clone();
+        tauri::async_runtime::spawn(async move {
+          mgr_inner.handle_mobile_event(&app_inner, evt).await;
+        });
         Ok(())
       });
-      let _ = crate::platform::mobile::subscribe_events(app, channel).await;
+      if crate::platform::mobile::subscribe_events(app, channel).await.is_err() {
+        self.inner.lock().await.notice = Some("无法连接账号页事件，请重启 Sharky 后重试".into());
+      }
     }
 
     self.start_board_timer(app.clone());
