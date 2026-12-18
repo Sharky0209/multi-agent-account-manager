@@ -2515,7 +2515,7 @@ impl SessionManager {
         switch_seq: expected_seq,
         view_instance_id,
         is_cold_start: false,
-        prewarm_only: false, navigate: true, pool_revision, keep_uuids,
+        prewarm_only: false, reveal_muse_sidebar: false, navigate: true, pool_revision, keep_uuids,
       };
       if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {
         let mut locked = self.inner.lock().await;
