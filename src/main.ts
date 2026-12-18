@@ -22,10 +22,10 @@ import "./ocean.css";
 import "./sharky-v92.css";
 import "./sharky-ui-five-preview.css";
 
-// Isolated review only: default appearance and provider navigation are untouched.
-const sharkyUiPreview = new URLSearchParams(location.search).get("sharky-ui-preview");
-const sharkyPreviewMark = sharkyUiPreview === "b" || sharkyUiPreview === "tidal" ? "b" : null;
-if (sharkyPreviewMark) document.documentElement.dataset.sharkyUiPreview = sharkyPreviewMark;
+// Keep the old review URL as a non-persistent preview, distinct from Settings.
+const sharkyUiPreviewParam = new URLSearchParams(location.search).get("sharky-ui-preview");
+let sharkyUiPreview = sharkyUiPreviewParam === "b" || sharkyUiPreviewParam === "tidal";
+if (sharkyUiPreview) document.documentElement.dataset.sharkyUiPreview = "b";
 import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
 import { installMobileMuseDrawerSwipe } from "./mobileMuseDrawerSwipe";
@@ -2269,6 +2269,7 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
+  style: "classic",
   accent: "#42d2e9",
   density: "comfortable",
   glassBlurPx: 0,
@@ -2290,6 +2291,7 @@ function loadAppearanceConfig(): AppearanceConfig {
       ? Math.max(0, Math.min(60, Math.round(Number(parsed.glassBlurPx))))
       : DEFAULT_APPEARANCE.glassBlurPx;
     return {
+      style: parsed.style === "tidal-album" ? "tidal-album" : "classic",
       accent,
       density,
       glassBlurPx,
@@ -2321,8 +2323,23 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function effectiveSharkyStyle(): AppearanceConfig["style"] {
+  return sharkyUiPreview ? "tidal-album" : appearanceConfig.style;
+}
+
 function applyAppearance(): void {
   const rootEl = document.documentElement;
+  const style = effectiveSharkyStyle();
+  if (rootEl.dataset.sharkyStyle !== style) {
+    rootEl.dataset.sharkyStyle = style;
+    // Switch only the wordmark, not the app shell, chat, or composer.
+    rootEl.querySelectorAll<HTMLElement>(".mobile-im-title [data-mobile-sharky-wordmark]").forEach((mark) => {
+      if (mark.dataset.mobileSharkyWordmark === style) return;
+      const template = document.createElement("template");
+      template.innerHTML = mobileSharkyWordmark();
+      mark.replaceWith(template.content);
+    });
+  }
   rootEl.style.setProperty("--primary", appearanceConfig.accent);
   rootEl.style.setProperty("--primary-hover", darkenHex(appearanceConfig.accent, 0.14));
   rootEl.style.setProperty("--primary-soft", hexToRgba(appearanceConfig.accent, 0.14));
@@ -4101,8 +4118,14 @@ function renderAppLogo(className: string): string {
   return `<img class="${className}" src="/logos/sharky.png" alt="" width="32" height="32" />`;
 }
 
-function sharkyWordmark(): string {
-  return `<span class="sharky-wordmark" aria-label="Sharky">Shark<span>y</span></span>`;
+function sharkyWordmark(mobile = false): string {
+  return `<span class="sharky-wordmark"${mobile ? ' data-mobile-sharky-wordmark="classic"' : ""} aria-label="Sharky">Shark<span>y</span></span>`;
+}
+
+function mobileSharkyWordmark(): string {
+  return effectiveSharkyStyle() === "tidal-album"
+    ? `<span class="sharky-wordmark sharky-preview-wordmark" data-mobile-sharky-wordmark="tidal-album"><img src="/sharky-ui-five/wordmark-b.svg" alt="Sharky" width="125" height="38" /></span>`
+    : sharkyWordmark(true);
 }
 
 function normalizeCloudProviderUi(provider?: CloudSyncProvider | null): "self_hosted" | "webdav" {
@@ -8666,6 +8689,22 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const appearanceTabHtml = `
+      ${isMobile ? `
+      <div class="appearance-section sharky-interface-style-settings">
+        <div class="appearance-row-head">
+          <div>
+            <div class="appearance-title">${tHtml("界面风格")}</div>
+            <div class="appearance-sub">${tHtml("只改变应用内的界面样式，不影响账号与会话")}</div>
+          </div>
+          <div class="appearance-seg" role="group" aria-label="${tHtml("界面风格")}">
+            ${(["classic", "tidal-album"] as const).map((value) => {
+              const active = effectiveSharkyStyle() === value;
+              return `<button class="appearance-seg-btn${active ? " active" : ""}" type="button" data-appearance-style="${value}" aria-pressed="${active}">${value === "classic" ? tHtml("经典") : tHtml("潮汐相簿")}</button>`;
+            }).join("")}
+          </div>
+        </div>
+      </div>
+      ` : ""}
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div>
@@ -11974,7 +12013,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${sharkyPreviewMark ? `<span class="sharky-wordmark sharky-preview-wordmark"><img src="/sharky-ui-five/wordmark-${sharkyPreviewMark}.svg" alt="Sharky" width="125" height="38" /></span>` : sharkyWordmark()}</div>
+      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
@@ -26246,6 +26285,24 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  const styleOptions = document.querySelectorAll<HTMLButtonElement>("[data-appearance-style]");
+  styleOptions.forEach((button) => button.addEventListener("click", () => {
+    const next = button.dataset.appearanceStyle;
+    if (next !== "classic" && next !== "tidal-album") return;
+    if (sharkyUiPreview) {
+      sharkyUiPreview = false;
+      delete document.documentElement.dataset.sharkyUiPreview;
+      const url = new URL(location.href);
+      url.searchParams.delete("sharky-ui-preview");
+      try { history.replaceState(history.state, "", url); } catch { /* preview URL may be immutable */ }
+    }
+    updateAppearanceConfig({ style: next }, false);
+    styleOptions.forEach((option) => {
+      const active = option.dataset.appearanceStyle === next;
+      option.classList.toggle("active", active);
+      option.setAttribute("aria-pressed", String(active));
+    });
+  }));
   document.querySelectorAll<HTMLButtonElement>("[data-appearance-theme]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const m = btn.dataset.appearanceTheme as ThemeMode | undefined;

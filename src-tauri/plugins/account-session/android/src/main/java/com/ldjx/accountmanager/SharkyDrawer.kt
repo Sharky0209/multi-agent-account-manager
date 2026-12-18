@@ -316,11 +316,22 @@ private val museSidebarProbe =
         }
     }
 
+    private var officialPage: java.lang.ref.WeakReference<android.webkit.WebView>? = null
+    private var officialUrl: String? = null
+
     private fun drive(action: String, done: ((Int) -> Unit)? = null) {
-        val web = page() ?: return
-        val script = "window.__sharkySidebar ? window.__sharkySidebar('$action',$progress) : -1"
+        val web = officialPage?.get()
+        val url = officialUrl
+        if (web == null || url == null || page() !== web || web.url != url) {
+            done?.invoke(-1)
+            return
+        }
+        // -3 means the official document bridge has not loaded yet, not rejection.
+        val script = "window.__sharkySidebar ? window.__sharkySidebar('$action',$progress) : -3"
         web.evaluateJavascript(script) { result ->
-            if (!disposed && page() === web) done?.invoke(result?.toIntOrNull() ?: -1)
+            if (!disposed && page() === web && officialPage?.get() === web &&
+                officialUrl == url && web.url == url) done?.invoke(result?.toIntOrNull() ?: -1)
+            else done?.invoke(-1)
         }
     }
 
@@ -334,6 +345,8 @@ private val museSidebarProbe =
     private fun finishOfficial(id: Long, opened: Boolean, report: Boolean = true) {
         if (!probing || request != id) return
         if (!opened) drive("cancel")
+        officialPage = null
+        officialUrl = null
         probing = false
         mode = ""
         progress = 0f
@@ -360,8 +373,10 @@ private val museSidebarProbe =
             if (probing && request == id) {
                 when {
                     status == 1 || status == 2 -> verifyOfficial(id, 18)
-                    status == 0 && remaining > 0 ->
-                        host.postDelayed({ openOfficial(id, "open", remaining - 1) }, 100L)
+                    (status == 0 || status == -3) && remaining > 0 -> {
+                        val next = if (status == -3) action else "open"
+                        host.postDelayed({ openOfficial(id, next, remaining - 1) }, 100L)
+                    }
                     else -> finishOfficial(id, false)
                 }
             }
@@ -370,7 +385,13 @@ private val museSidebarProbe =
 
     private fun startOfficial(): Long? {
         if (probing || disposed || sheet.visibility == View.VISIBLE ||
-            account()?.providerId != "muse" || page() == null) return null
+            account()?.providerId != "muse") return null
+        val web = page() ?: return null
+        val url = web.url ?: return null
+        val uri = android.net.Uri.parse(url)
+        if (uri.scheme != "https" || (uri.host != "muse.ai" && uri.host != "www.muse.ai")) return null
+        officialPage = java.lang.ref.WeakReference(web)
+        officialUrl = url
         request++
         probing = true
         mode = "officialMuse"

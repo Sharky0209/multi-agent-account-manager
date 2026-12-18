@@ -346,6 +346,7 @@ export interface AppSettings {
 export type AppearanceDensity = "comfortable" | "compact";
 
 export interface AppearanceConfig {
+  style: "classic" | "tidal-album";
   accent: string;
   density: AppearanceDensity;
   glassBlurPx: number;

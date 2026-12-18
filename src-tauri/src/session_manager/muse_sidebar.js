@@ -106,11 +106,7 @@
   let pending;
   const clamp = p => Math.max(0, Math.min(1, Number.isFinite(p) ? p : 0));
 
-  function stopPreview() {
-    const g = gesture;
-    gesture = undefined;
-    if (!g) return;
-    clearTimeout(g.watcher);
+  function restorePreview(g) {
     for (const [key, style] of g.styles) {
       const inline = g.panel.style;
       // Do not undo a real style change made independently by the provider.
@@ -119,15 +115,31 @@
       if (style.original) inline.setProperty(key, style.original, style.priority);
       else inline.removeProperty(key);
     }
+    g.styles.clear();
+    g.preview = false;
+  }
+
+  function stopPreview() {
+    const g = gesture;
+    gesture = undefined;
+    if (!g) return;
+    clearTimeout(g.watcher);
+    restorePreview(g);
   }
 
   function watchPreview(g) {
     g.watcher = setTimeout(() => {
       if (gesture !== g) return;
-      if (g.url !== location.href || blocked() || performance.now() >= g.expires ||
+      const now = performance.now();
+      if (g.url !== location.href || blocked() || now >= g.hardEnd ||
           (g.preview && (!g.panel.isConnected || !g.control.isConnected ||
-            mapped(g.control) !== g.panel || g.control.getAttribute('aria-expanded') !== 'false'))) stopPreview();
-      else watchPreview(g);
+            mapped(g.control) !== g.panel || g.control.getAttribute('aria-expanded') !== 'false'))) {
+        stopPreview();
+        return;
+      }
+      // Restore a stationary preview without invalidating a held native gesture.
+      if (g.preview && now >= g.idleEnd) restorePreview(g);
+      watchPreview(g);
     }, 70);
   }
 
@@ -144,9 +156,16 @@
   }
 
   function preview(g, fraction) {
+    if (!g.control && !pending && !officialVisible()) g.control = menu();
+    const control = g.control;
+    // A responsive portal may be mounted after touch-down. Only the same
+    // uniquely identified official control may supply a late panel.
+    if (!control?.isConnected || control.getAttribute('aria-expanded') !== 'false') return 0;
+    const linked = mapped(control);
+    if (!g.panel && linked?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]') &&
+        !linked.querySelector('textarea,[contenteditable="true"]') && conversationItems(linked).length) g.panel = linked;
     const panel = g.panel;
-    if (!panel || g.control.getAttribute('aria-expanded') !== 'false' ||
-        mapped(g.control) !== panel || !drawable(panel.parentElement)) return 0;
+    if (!panel || linked !== panel || !drawable(panel.parentElement)) return 0;
     // Leave hidden/aria-hidden/inert and all native state unchanged. Preview is
     // local presentation of this existing official node only, never a click.
     const css = getComputedStyle(panel);
@@ -203,25 +222,25 @@
     if (action === 'start') {
       stopPreview();
       if (stalePending()) pending = undefined;
-      const control = pending || officialVisible() ? null : menu();
-      const controlled = mapped(control);
-      const panel = control?.getAttribute('aria-expanded') === 'false' &&
-        controlled?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]') &&
-        !controlled.querySelector('textarea,[contenteditable="true"]') &&
-        conversationItems(controlled).length ? controlled : null;
-      const g = gesture = { url: location.href, control, panel, styles: new Map(),
-        expires: performance.now() + 2000 };
+      const now = performance.now();
+      const g = gesture = { url: location.href, styles: new Map(),
+        idleEnd: now + 2000, hardEnd: now + 12000 };
       watchPreview(g);
       return preview(g, fraction);
     }
     const g = gesture;
-    if (!g || g.url !== location.href) { stopPreview(); return -1; }
+    if (!g || g.url !== location.href || performance.now() >= g.hardEnd) {
+      stopPreview();
+      return -1;
+    }
     if (action === 'move') {
-      g.expires = performance.now() + 2000;
+      g.idleEnd = performance.now() + 2000;
       return preview(g, fraction);
     }
     if (action === 'finish') {
+      const idle = performance.now() >= g.idleEnd;
       stopPreview();
+      if (idle) return -1; // a paused gesture needs new movement before release
       return issueOpen(); // only the committed native gesture can issue a click
     }
     return -1;

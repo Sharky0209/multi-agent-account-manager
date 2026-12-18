@@ -188,11 +188,17 @@ private let museSidebarProbe = #"""
     return gestureRecognizer === right && otherGestureRecognizer === page?()?.scrollView.panGestureRecognizer
   }
 
+  private weak var officialPage: WKWebView?
+  private var officialURL: URL?
+
   private func script(_ action: String, _ done: ((Int) -> Void)? = nil) {
-    guard let web = page?() else { done?(-1); return }
-    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress))) : -1"
+    guard let web = officialPage, let url = officialURL, page?() === web,
+          web.url == url else { done?(-1); return }
+    // -3 means the official document bridge has not loaded yet, not rejection.
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress))) : -3"
     web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
-      guard let self = self, let web = web, self.page?() === web else { return }
+      guard let self = self, let web = web, self.page?() === web,
+            self.officialPage === web, self.officialURL == url, web.url == url else { done?(-1); return }
       done?((result as? NSNumber)?.intValue ?? -1)
     }
   }
@@ -200,6 +206,8 @@ private let museSidebarProbe = #"""
   private func finishOfficial(_ id: UInt64, opened: Bool, report: Bool = true) {
     guard probing && requestId == id else { return }
     if !opened { script("cancel") }
+    officialPage = nil
+    officialURL = nil
     probing = false
     mode = ""
     progress = 0
@@ -223,16 +231,21 @@ private let museSidebarProbe = #"""
     script(action) { [weak self] status in
       guard let self = self, self.probing, self.requestId == id else { return }
       if status == 1 || status == 2 { self.verifyOfficial(id, 18) }
-      else if status == 0 && remaining > 0 {
+      else if (status == 0 || status == -3) && remaining > 0 {
+        let next = status == -3 ? action : "open"
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-          self?.openOfficial(id, action: "open", remaining: remaining - 1)
+          self?.openOfficial(id, action: next, remaining: remaining - 1)
         }
       } else { self.finishOfficial(id, opened: false) }
     }
   }
 
   private func startOfficial() -> UInt64? {
-    guard !probing, overlay.isHidden, page?() != nil else { return nil }
+    guard !probing, overlay.isHidden, let web = page?(), let url = web.url,
+          url.scheme == "https", let host = url.host?.lowercased(),
+          host == "muse.ai" || host == "www.muse.ai" else { return nil }
+    officialPage = web
+    officialURL = url
     requestId &+= 1
     mode = "officialMuse"
     progress = 0

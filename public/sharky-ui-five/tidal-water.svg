@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 393 76" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="surface" x1="0" x2="0" y1="1" y2="65" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#4e8da5" stop-opacity=".77"/>
+      <stop offset=".34" stop-color="#408fa7" stop-opacity=".76"/>
+      <stop offset=".72" stop-color="#307591" stop-opacity=".80"/>
+      <stop offset="1" stop-color="#205a78" stop-opacity=".83"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" x2="0" y1="5" y2="64" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#51c2c3" stop-opacity=".57"/>
+      <stop offset=".32" stop-color="#319aa9" stop-opacity=".52"/>
+      <stop offset=".72" stop-color="#267d9a" stop-opacity=".69"/>
+      <stop offset="1" stop-color="#1c6385" stop-opacity=".78"/>
+    </linearGradient>
+    <linearGradient id="foam" x1="0" x2="1" y1="0" y2="0">
+      <stop stop-color="#78d5d5" stop-opacity=".26"/>
+      <stop offset=".37" stop-color="#a8eee5" stop-opacity=".63"/>
+      <stop offset=".64" stop-color="#63b5c8" stop-opacity=".22"/>
+      <stop offset=".87" stop-color="#79d9d4" stop-opacity=".54"/>
+      <stop offset="1" stop-color="#a7eae1" stop-opacity=".29"/>
+    </linearGradient>
+  </defs>
+  <!-- Original crest coordinates. Both fills continue below the visible dock;
+       there is no 19-unit cut, leftover tail, second image or join. -->
+  <path d="M0 12h17v-2h17V8h16v2h17v2h23v-1h16V9h11V7h12V5h15V3h19v3h12v3h18v3h23v-1h19v2h20v-2h11V8h11V5h12V3h10V1h26v2h12v3h14v3h13v1h9v3h21V76H0Z" fill="url(#surface)"/>
+  <path d="M0 14h22v-2h13v-1h14v1h17v2h18v-1h8v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h21v1h11v-1h16v-1h18v-2h15V8h14V6h16v1h12v2h17v3h11v2h18v1h11v-2h9v2h21V76H0Z" fill="url(#water)"/>
+  <path d="M0 14H22v-2h13v-1h14m36 2h7v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h9m47 0h9v-1h16v-2h14V8h14V6h16v1h12v2h17v3h11m24 2h11m13 1h10v-2h7" fill="none" stroke="url(#foam)" stroke-width="1"/>
+  <path d="M133 2h4v1h-4zm-20 3h3v1h-3zm206-3h4v1h-4zm14 4h3v1h-3zm-278 3h2v1h-2zm174 6h5v1h-5z" fill="#c5f7eb" opacity=".47"/>
+  <g fill="none" stroke-linecap="butt" stroke-width="1">
+    <path d="M13 18h18m82 2h12m56-2h9m61 2h16m67-1h13" stroke="#d5f6ef" opacity=".25"/>
+    <path d="M47 22h13m100 4h16m51-4h10m44 7h14m64-6h18" stroke="#a0e1dd" opacity=".20"/>
+    <path d="M5 31h7m76-5h15m126 7h9m56-9h11m73 9h8" stroke="#93cbd5" opacity=".16"/>
+  </g>
+</svg>
