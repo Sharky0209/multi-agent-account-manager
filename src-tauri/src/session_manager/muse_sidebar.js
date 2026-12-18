@@ -1,148 +1,245 @@
-// Only run on the top-level Muse app. This code never sees the account list,
-// authentication data, or native callbacks. The gesture owner sends a fraction.
+// Operate only on controls and conversation DOM owned by the official Muse
+// document. Never synthesize touch, click a guessed icon, or draw a substitute.
 (() => {
-  if (window !== window.top || !['https://muse.ai', 'https://www.muse.ai'].includes(location.origin)
-      || window.__sharkySidebar) return;
+  if (window !== window.top || !['https://muse.ai', 'https://www.muse.ai'].includes(location.origin) ||
+      window.__sharkySidebar) return;
+  const controlLabels = new Set([
+    'sidebar', 'open sidebar', 'show sidebar', 'toggle sidebar', 'conversation list',
+    'show conversations', 'chat history', 'show chat history', 'open conversation list',
+    '侧栏', '侧边栏', '打开侧栏', '打开侧边栏', '展开侧边栏', '切换侧边栏',
+    '对话列表', '打开对话列表', '展开对话列表', '会话列表', '打开会话列表', '展开会话列表',
+  ]);
+  const closeLabels = new Set(['close sidebar', 'hide sidebar', 'close conversation list',
+    '关闭侧栏', '关闭侧边栏', '收起侧栏', '收起侧边栏', '关闭会话列表', '收起会话列表', '关闭对话列表']);
+  const knownControls = new Set(['open-sidebar-button', 'sidebar-toggle', 'sidebar-trigger']);
+  const panelSelector = '[data-testid="conversation-sidebar"],[data-testid="session-sidebar"],' +
+    '[data-testid="chat-sidebar"],[data-sidebar="sidebar"]';
+  const label = el => (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().toLowerCase();
+  const pathnameBlocked = () => /(?:^|\/)(?:login|log-in|signin|sign-in|oauth|auth|verify|verification|challenge|captcha)(?:\/|$)/i.test(location.pathname);
 
-  const buttons = 'button,[role="button"]';
-  const menuPattern = /sidebar|side-bar|toggle.navigation|session.list|chat.list|conversations.menu|history.panel|open.menu|侧边栏|侧栏|会话列表|展开对话|聊天列表|打开菜单/i;
-  const label = el => ['aria-label','title','data-testid','aria-controls'].map(a=>el.getAttribute(a) || '').join(' ').trim();
-  const visible = el => {
-    const b = el.getBoundingClientRect();
-    return b.width > 0 && b.height > 0 && b.right > 0 && b.left < innerWidth && b.bottom > 0 &&
-      b.top < innerHeight && getComputedStyle(el).visibility !== 'hidden';
-  };
+  function drawable(el) {
+    if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"],[data-state="closed"]')) return false;
+    for (let p = el; p; p = p.parentElement) {
+      const css = getComputedStyle(p);
+      if (css.display === 'none' || css.visibility !== 'visible' || Number(css.opacity) < .08) return false;
+    }
+    return true;
+  }
+  function geometry(el) {
+    const box = el.getBoundingClientRect();
+    return { x:Math.max(0, Math.min(box.right, innerWidth) - Math.max(0, box.left)),
+      y:Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(0, box.top)), box };
+  }
+  function clickable(el) {
+    if (!drawable(el) || el.disabled || el.getAttribute('aria-disabled') === 'true' ||
+        (el.type === 'submit' && el.form) || el.closest('form,article,[contenteditable="true"]')) return false;
+    const { x, y, box } = geometry(el);
+    return x >= 12 && y >= 12 && el.contains(document.elementFromPoint(
+      Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2)),
+      Math.min(innerHeight - 1, Math.max(0, box.top + box.height / 2))));
+  }
+  function blocked() {
+    return pathnameBlocked() || [...document.querySelectorAll(
+      'input[type="password"],iframe[src*="captcha" i],[data-testid*="captcha" i],[data-testid="login-dialog"],[data-testid="auth-dialog"]'
+    )].some(el => drawable(el) && geometry(el).x > 0 && geometry(el).y > 0);
+  }
+  function mapped(control) {
+    const id = control?.getAttribute('aria-controls')?.trim();
+    return id && !/\s/.test(id) ? document.getElementById(id) : null;
+  }
+  function controls() {
+    return [...document.querySelectorAll('button[aria-controls],button[aria-label],button[title],button[data-testid]')]
+      .filter(btn => controlLabels.has(label(btn)) || closeLabels.has(label(btn)) || knownControls.has(btn.dataset.testid));
+  }
+  const isOpening = el => !closeLabels.has(label(el)) && el.getAttribute('aria-expanded') !== 'true';
   function menu() {
-    const candidates = Array.from(document.querySelectorAll(buttons)).filter(el => {
-      if (el.disabled || el.closest('form,article,[role="menu"],[role="dialog"],[contenteditable="true"]')) return false;
-      const b = el.getBoundingClientRect();
-      return b.top >= -4 && b.top < 120 && b.left < innerWidth * .5 && visible(el);
-    });
-    return candidates.find(el=>menuPattern.test(label(el)) && !/close|收起|关闭/i.test(label(el))) ||
-      candidates.find(el => {
-        // The compact header sometimes renders an unlabeled hamburger icon.
-        const b = el.getBoundingClientRect();
-        return b.left < 72 && !el.textContent.trim() &&
-          (/^(menu|菜单|导航)$/i.test(label(el)) ||
-           el.querySelector('svg.lucide-panel-left,svg.lucide-menu,svg[data-icon="bars"],svg[data-icon="sidebar"],[data-testid="menu-icon"]'));
+    if (blocked()) return null;
+    const candidates = controls().filter(el => isOpening(el) && clickable(el));
+    return candidates.length === 1 ? candidates[0] : null;
+  }
+  function conversationItems(panel) {
+    return [...panel.querySelectorAll('[data-session-id],[data-thread-id],[data-conversation-id],a[href],[role="listitem"]')]
+      .filter(el => {
+        if (el.closest('article,form,[contenteditable="true"]')) return false;
+        if ([el.dataset.sessionId, el.dataset.threadId, el.dataset.conversationId].some(Boolean)) return true;
+        if (el.tagName === 'A') {
+          try {
+            const url = new URL(el.href, location.href);
+            return url.origin === location.origin && /\/(?:thread|chat|conversation)\/(?!new(?:\/|$))[^/]+/i.test(url.pathname);
+          } catch { return false; }
+        }
+        return false;  // an empty list/footer does not prove loaded chats
       });
   }
   function identify() {
-    const candidates = new Set(document.querySelectorAll(
-      'aside,nav,[role="navigation"],[role="dialog"],[data-sidebar],[data-testid*="sidebar" i],[class*="sidebar" i],[class*="drawer" i],[data-vaul-drawer]'));
-    // Some builds have only unlabelled nested divs. Ascend from the two
-    // section headings, never from arbitrary message or composer content.
-    for (let el of document.querySelectorAll('span,h2,h3,button,div')) {
-      if (el.childElementCount || !/^(主聊天|主聊|旁聊|main chat|side chats?)$/i.test(el.textContent.trim()) || el.closest('article,form,[contenteditable]')) continue;
-      for (let n = el.parentElement; n && n !== document.body; n = n.parentElement) candidates.add(n);
+    if (blocked()) return null;
+    const panels = new Set(document.querySelectorAll(panelSelector));
+    for (const button of controls()) {
+      const target = mapped(button);
+      if (target?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]')) panels.add(target);
     }
-    return Array.from(candidates).filter(el => {
-      if (el.matches('[aria-hidden="true"],[data-state="closed"]') || el.querySelector('textarea,[contenteditable=true]')) return false;
-      const b = el.getBoundingClientRect();
-      if (b.width < Math.min(170,innerWidth*.5) || b.width > innerWidth*.98 || b.height < innerHeight*.45 ||
-          b.left > 40 || b.right < -2 || getComputedStyle(el).visibility === 'hidden') return false;
-      const text = el.textContent;
-      const main = /主聊天|主聊|主会话|main chat/i.test(text);
-      const side = /旁聊|side chats?/i.test(text);
-      const list = !!el.querySelector('[data-session-id],[data-thread-id],[data-conversation-id],a[href*="/chat/"],a[href*="session="]');
-      const search = !!el.querySelector('input[placeholder*="搜索"],input[placeholder*="search" i],[type="search"]');
-      return (main && side) || ((main || side || list) && (search || list));
-    }).sort((a,b)=>b.getBoundingClientRect().height-a.getBoundingClientRect().height)[0];
+    const relevant = [...panels].filter(el =>
+      drawable(el) && !el.querySelector('textarea,[contenteditable="true"]') &&
+      geometry(el).box.width >= Math.min(140, innerWidth * .45) &&
+      geometry(el).box.height >= Math.min(160, innerHeight * .40) &&
+      conversationItems(el).length);
+    const outer = relevant.filter(el => !relevant.some(other => other !== el && other.contains(el)));
+    return outer.length === 1 ? outer[0] : null;
   }
+  function officialVisible() {
+    if (gesture?.preview) return false; // visual preview is not an official open state
+    const panel = identify();
+    if (!panel) return false;
+    const { x, y, box } = geometry(panel);
+    if (x < Math.max(72, box.width * .8) || y < Math.min(120, box.height * .55)) return false;
+    return conversationItems(panel).some(el => {
+      const { x, y, box } = geometry(el);
+      if (!drawable(el) || x < 12 || y < 12) return false;
+      const onTop = document.elementFromPoint(
+        (Math.max(0,box.left) + Math.min(innerWidth,box.right)) / 2,
+        (Math.max(0,box.top) + Math.min(innerHeight,box.bottom)) / 2);
+      return el.contains(onTop);
+    });
+  }
+
   let gesture;
-  function save(el, keys) {
-    const saved = keys.map(k=>[k,el.style.getPropertyValue(k),el.style.getPropertyPriority(k)]);
-    return () => saved.forEach(([key,v,p])=>v ? el.style.setProperty(key,v,p) : el.style.removeProperty(key));
-  }
-  function sendTouch(g, name, x) {
-    if (!g.origin || !window.Touch || !window.TouchEvent) return;
-    try {
-      const touch = new Touch({identifier:47,target:g.origin,clientX:x,clientY:g.y,pageX:x,pageY:g.y,screenX:x,screenY:g.y});
-      const list = name === 'touchend' || name === 'touchcancel' ? [] : [touch];
-      g.origin.dispatchEvent(new TouchEvent(name,{bubbles:true,cancelable:true,composed:true,touches:list,targetTouches:list,changedTouches:[touch]}));
-    } catch { g.origin = null; }
-  }
-  function sync(g, fraction) {
-    if (g.origin) sendTouch(g,'touchmove',Math.max(2,innerWidth*.8*fraction));
-    if (!g.panel?.isConnected) {
-      if (fraction < 1 && performance.now() - (g.checked || -100) < 36) return 0;
-      g.checked=performance.now();
-      const panel = identify();
-      if (!panel) return 0;
-      if (g.panel === undefined && g.alreadyOpen) { g.panel=panel; return 1; }
-      if (panel.getBoundingClientRect().right <= 0 && !g.trigger) return 0;
-      g.restore?.();
-      g.panel=panel;
-      g.restore=save(panel,['transition','transform','translate','animation']);
-      const mask = panel.parentElement?.querySelector('[data-vaul-overlay],[class*="backdrop" i],[data-radix-dialog-overlay]');
-      if (mask && !mask.contains(panel)) {
-        g.mask=mask;
-        g.restoreMask=save(mask,['opacity','transition']);
-        mask.style.setProperty('transition','none','important');
-      }
+  let pending;
+  const clamp = p => Math.max(0, Math.min(1, Number.isFinite(p) ? p : 0));
+
+  function stopPreview() {
+    const g = gesture;
+    gesture = undefined;
+    if (!g) return;
+    clearTimeout(g.watcher);
+    for (const [key, style] of g.styles) {
+      const inline = g.panel.style;
+      // Do not undo a real style change made independently by the provider.
+      if (inline.getPropertyValue(key) !== style.applied ||
+          inline.getPropertyPriority(key) !== 'important') continue;
+      if (style.original) inline.setProperty(key, style.original, style.priority);
+      else inline.removeProperty(key);
     }
-    if (!g.alreadyOpen) {
-      const s=g.panel.style;
-      s.setProperty('transition','none','important');
-      s.setProperty('animation','none','important');
-      s.setProperty('translate','none','important');
-      s.setProperty('transform','translate3d('+((fraction-1)*100)+'%,0,0)','important');
-      g.mask?.style.setProperty('opacity',String(fraction*.6),'important');
+  }
+
+  function watchPreview(g) {
+    g.watcher = setTimeout(() => {
+      if (gesture !== g) return;
+      if (g.url !== location.href || blocked() || performance.now() >= g.expires ||
+          (g.preview && (!g.panel.isConnected || !g.control.isConnected ||
+            mapped(g.control) !== g.panel || g.control.getAttribute('aria-expanded') !== 'false'))) stopPreview();
+      else watchPreview(g);
+    }, 70);
+  }
+
+  function setPreviewStyle(g, key, value) {
+    const inline = g.panel.style;
+    const existing = g.styles.get(key);
+    if (!existing || inline.getPropertyValue(key) !== existing.applied ||
+        inline.getPropertyPriority(key) !== 'important') {
+      g.styles.set(key, { original: inline.getPropertyValue(key),
+        priority: inline.getPropertyPriority(key), applied: "" });
+    }
+    inline.setProperty(key, value, 'important');
+    g.styles.get(key).applied = inline.getPropertyValue(key);
+  }
+
+  function preview(g, fraction) {
+    const panel = g.panel;
+    if (!panel || g.control.getAttribute('aria-expanded') !== 'false' ||
+        mapped(g.control) !== panel || !drawable(panel.parentElement)) return 0;
+    // Leave hidden/aria-hidden/inert and all native state unchanged. Preview is
+    // local presentation of this existing official node only, never a click.
+    const css = getComputedStyle(panel);
+    if (!['fixed', 'absolute'].includes(css.position)) return 0;
+    if (!g.preview) {
+      g.preview = true;
+      if (css.display === 'none') setPreviewStyle(g, 'display', 'block');
+      setPreviewStyle(g, 'visibility', 'visible');
+      setPreviewStyle(g, 'opacity', '1');
+      setPreviewStyle(g, 'pointer-events', 'none');
+      setPreviewStyle(g, 'transition', 'none');
+      setPreviewStyle(g, 'animation', 'none');
+      setPreviewStyle(g, 'translate', 'none');
+    }
+    setPreviewStyle(g, 'transform', 'translate3d(' + ((clamp(fraction) - 1) * 100) + '%,0,0)');
+    const box = panel.getBoundingClientRect();
+    if (box.width < Math.min(140, innerWidth * .45) || box.height < Math.min(160, innerHeight * .40)) {
+      stopPreview();
+      return 0;
     }
     return 1;
   }
-  function stop(g, commit) {
-    if (g.origin) sendTouch(g,commit?'touchend':'touchcancel',commit?innerWidth*.8:2);
-    g.restore?.();
-    g.restoreMask?.();
-    if (!commit && !g.alreadyOpen) {
-      const back = g.panel && Array.from(g.panel.querySelectorAll(buttons)).find(el=>
-        visible(el) && /^(?:close|关闭)$|(?:close|hide).{0,4}(?:sidebar|menu)|(?:关闭|收起)(?:列表|侧栏|菜单|侧边栏)/i.test(label(el)));
-      if (back) back.click();
-      else if (g.mask?.isConnected) g.mask.click();
-      else if (g.trigger?.isConnected && (g.panel || g.trigger.getAttribute('aria-expanded') === 'true')) g.trigger.click();
-      else if (g.panel) document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));
-    }
-    if (gesture===g) gesture=null;
+
+  function stalePending() {
+    return pending && (pending.url !== location.href || performance.now() >= pending.expires);
   }
-  function operate(action,fraction=0) {
-    if (action==='visible') {
-      const el=identify();
-      return el && visible(el) && el.getBoundingClientRect().left > -el.getBoundingClientRect().width*.5 ? 1 : 0;
-    }
-    if (action==='start') {
-      if (gesture) stop(gesture,false);
-      const found=identify();
-      const g=gesture={alreadyOpen:found && visible(found) && found.getBoundingClientRect().left>=-2};
-      if (!g.alreadyOpen) {
-        g.trigger=menu();
-        if (g.trigger) g.trigger.click();
-        else {
-          g.y=Math.round(innerHeight*.48);
-          g.origin=document.elementFromPoint(2,g.y);
-          sendTouch(g,'touchstart',2);
-        }
-      }
-    }
-    const g=gesture;
-    if (!g) return -1;
-    if (action==='cancel') {stop(g,false); return 0;}
-    if (action==='finish' && g.origin) {
-      sendTouch(g,'touchmove',innerWidth*.8);
-      sendTouch(g,'touchend',innerWidth*.8);
-      g.origin=null;
-    }
-    const ready=sync(g,Math.max(0,Math.min(1,fraction)));
-    if (action==='finish' && ready) {
-      stop(g,true);
-      return 1;
-    }
-    return ready;
+  function issueOpen() {
+    if (stalePending()) return -1;
+    if (officialVisible()) { pending = undefined; return 1; }
+    if (pending) return 2;   // one request already issued, never toggle again
+    const control = menu();
+    if (!control) return 0;
+    pending = { url: location.href, expires: performance.now() + 2300 };
+    control.click();
+    return 2;
   }
-  window.__sharkySidebar=(action,p)=>{
-    try {return operate(action,p);}
-    catch {if (gesture) stop(gesture,false);return -1;}
+
+  function operate(action, fraction) {
+    if (action === 'cancel') { stopPreview(); return 0; }
+    if (blocked()) { stopPreview(); return -2; }
+    if (action === 'visible') {
+      if (stalePending()) return -1;
+      if (officialVisible()) { pending = undefined; return 1; }
+      return 0;
+    }
+    if (action === 'request') {
+      // New, explicit native message-list handoff. Scope/token from a timed
+      // out or departed page cannot poison a fresh user request.
+      stopPreview();
+      if (stalePending()) pending = undefined;
+      return issueOpen();
+    }
+    if (action === 'open') return issueOpen();
+    if (action === 'start') {
+      stopPreview();
+      if (stalePending()) pending = undefined;
+      const control = pending || officialVisible() ? null : menu();
+      const controlled = mapped(control);
+      const panel = control?.getAttribute('aria-expanded') === 'false' &&
+        controlled?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]') &&
+        !controlled.querySelector('textarea,[contenteditable="true"]') &&
+        conversationItems(controlled).length ? controlled : null;
+      const g = gesture = { url: location.href, control, panel, styles: new Map(),
+        expires: performance.now() + 2000 };
+      watchPreview(g);
+      return preview(g, fraction);
+    }
+    const g = gesture;
+    if (!g || g.url !== location.href) { stopPreview(); return -1; }
+    if (action === 'move') {
+      g.expires = performance.now() + 2000;
+      return preview(g, fraction);
+    }
+    if (action === 'finish') {
+      stopPreview();
+      return issueOpen(); // only the committed native gesture can issue a click
+    }
+    return -1;
+  }
+
+  // Do not let a native preview mask a real toggle operated independently by
+  // the user or survive a browser navigation/detached provider document.
+  document.addEventListener('pointerdown', event => {
+    if (event.isTrusted && gesture?.control?.contains(event.target)) stopPreview();
+  }, true);
+  addEventListener('pagehide', () => { stopPreview(); pending = undefined; });
+  addEventListener('popstate', stopPreview);
+  addEventListener('hashchange', stopPreview);
+
+  window.__sharkySidebar = (action, p) => {
+    try { return operate(action, p); }
+    catch { stopPreview(); return -1; }
   };
-  window.__sharkyChatMenu=menu;
-  window.__sharkyChatList=identify;
+  window.__sharkyChatMenu = menu;
+  window.__sharkyChatList = identify;
 })();

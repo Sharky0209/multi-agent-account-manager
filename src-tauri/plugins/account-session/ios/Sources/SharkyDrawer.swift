@@ -2,7 +2,7 @@ import UIKit
 import WebKit
 
 /// The two edges are mutually exclusive. The right sheet never navigates to
-/// the Internet. Left pans drive Muse itself, with an offline picker on failure.
+/// the Internet. Left pans use only the current official Muse document.
 final class SharkyDrawer: NSObject, UIGestureRecognizerDelegate, WKNavigationDelegate {
 // BEGIN SHARKY MUSE PROBE
 private let museSidebarProbe = #"""
@@ -78,7 +78,7 @@ private let museSidebarProbe = #"""
   private let sheet: WKWebView
   private let html: String
   private var ready = false
-  private var left: UIScreenEdgePanGestureRecognizer!
+  private var left: UIPanGestureRecognizer!
   private var right: UIScreenEdgePanGestureRecognizer!
   private var closePan: UIPanGestureRecognizer!
   private var progress: CGFloat = 0
@@ -92,6 +92,7 @@ private let museSidebarProbe = #"""
   var page: (() -> WKWebView?)?
   var request: ((String, UInt64) -> Void)?
   var choose: ((String, [String: Any], String) -> Void)?
+  var officialUnavailable: (() -> Void)?
 
   init(host: UIView, html: String) {
     self.host = host
@@ -100,7 +101,10 @@ private let museSidebarProbe = #"""
     config.websiteDataStore = .nonPersistent()
     sheet = WKWebView(frame: .zero, configuration: config)
     super.init()
-    left = edge(.left, in: host)
+    left = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
+    left.maximumNumberOfTouches = 1
+    left.delegate = self
+    host.addGestureRecognizer(left)
     right = edge(.right, in: host)
     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     closePan.delegate = self
@@ -156,17 +160,32 @@ private let museSidebarProbe = #"""
   }
 
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
-    guard let pan = gesture as? UIPanGestureRecognizer else { return false }
+    guard let pan = gesture as? UIPanGestureRecognizer, let host = host else { return false }
     let v = pan.velocity(in: host)
+    if pan === left {
+      let start = pan.location(in: host).x - pan.translation(in: host).x
+      return overlay.isHidden && !probing && page?() != nil &&
+        start >= 0 && start <= 36 && v.x > max(0, 1.35 * abs(v.y))
+    }
     guard abs(v.x) > abs(v.y) else { return false }
     if pan === closePan { return !overlay.isHidden && direction * v.x < 0 }
-    return overlay.isHidden && !probing && (pan === left ? v.x > 0 : v.x < 0)
+    return overlay.isHidden && !probing && pan === right && v.x < 0
+  }
+
+  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
+                         shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    // The left action never waits for WK's vertical scroller to fail. It owns
+    // only rightward intent from its narrow start rail; right/account is unchanged.
+    if let scroll = page?()?.scrollView.panGestureRecognizer {
+      return (gestureRecognizer === left && otherGestureRecognizer === scroll) ||
+        (otherGestureRecognizer === left && gestureRecognizer === scroll)
+    }
+    return false
   }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                          shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-    return (gestureRecognizer === left || gestureRecognizer === right) &&
-      otherGestureRecognizer === page?()?.scrollView.panGestureRecognizer
+    return gestureRecognizer === right && otherGestureRecognizer === page?()?.scrollView.panGestureRecognizer
   }
 
   private func script(_ action: String, _ done: ((Int) -> Void)? = nil) {
@@ -178,67 +197,59 @@ private let museSidebarProbe = #"""
     }
   }
 
-  // Strict embedded probe (scripts/sharky-muse-sidebar.js): a click is
-  // never success; only a truly visible official panel counts.
-  private func probe(_ action: String, _ done: @escaping (String) -> Void) {
-    guard let web = page?() else { done("unavailable"); return }
-    let js = museSidebarProbe.replacingOccurrences(
-      of: "__SHARKY_ACTION__", with: "\"\(action)\"")
-    web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
-      guard let self = self, let web = web, self.page?() === web else { return }
-      done((result as? String) ?? "unavailable")
-    }
-  }
-
-  private func verifyMuse(_ id: UInt64, _ attempts: Int) {
+  private func finishOfficial(_ id: UInt64, opened: Bool, report: Bool = true) {
     guard probing && requestId == id else { return }
-    probe("read") { [weak self] state in
-      guard let self = self, self.probing, self.requestId == id else { return }
-      if state == "visible" { self.probing = false; self.mode = ""; return }
-      self.script("visible") { [weak self] visible in
-        guard let self = self, self.probing, self.requestId == id else { return }
-        if visible == 1 { self.probing = false; self.mode = "" }
-        else if attempts > 0 {
-          DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.verifyMuse(id, attempts - 1)
-          }
-        } else { self.fallback(id) }
-      }
-    }
-  }
-
-  private func finishMuse(_ id: UInt64, _ remaining: Int) {
-    guard probing && requestId == id else { return }
-    script("finish") { [weak self] status in
-      guard let self = self, self.probing, self.requestId == id else { return }
-      if status == 1 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.20) { [weak self] in
-          self?.verifyMuse(id, 6)
-        }
-        return
-      }
-      if remaining > 0 && status == 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-          self?.finishMuse(id, remaining - 1)
-        }
-      } else {
-        // Follow-finger driver could not open it: one strict-probe tap on
-        // the official control, then poll for the panel to truly appear.
-        self.probe("open") { [weak self] state in
-          guard let self = self, self.probing, self.requestId == id else { return }
-          if state == "visible" || state == "pending" { self.verifyMuse(id, 8) }
-          else { self.fallback(id) }
-        }
-      }
-    }
-  }
-
-  private func fallback(_ id: UInt64) {
-    guard probing && requestId == id else { return }
-    script("cancel")
+    if !opened { script("cancel") }
     probing = false
-    begin("sessions")
-    animate(to: 1)
+    mode = ""
+    progress = 0
+    if !opened && report { officialUnavailable?() }
+  }
+
+  private func verifyOfficial(_ id: UInt64, _ remaining: Int) {
+    guard probing && requestId == id else { return }
+    script("visible") { [weak self] status in
+      guard let self = self, self.probing, self.requestId == id else { return }
+      if status == 1 { self.finishOfficial(id, opened: true) }
+      else if status < 0 { self.finishOfficial(id, opened: false) }
+      else if remaining > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.verifyOfficial(id, remaining - 1) }
+      } else { self.finishOfficial(id, opened: false) }
+    }
+  }
+
+  private func openOfficial(_ id: UInt64, action: String, remaining: Int) {
+    guard probing && requestId == id else { return }
+    script(action) { [weak self] status in
+      guard let self = self, self.probing, self.requestId == id else { return }
+      if status == 1 || status == 2 { self.verifyOfficial(id, 18) }
+      else if status == 0 && remaining > 0 {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+          self?.openOfficial(id, action: "open", remaining: remaining - 1)
+        }
+      } else { self.finishOfficial(id, opened: false) }
+    }
+  }
+
+  private func startOfficial() -> UInt64? {
+    guard !probing, overlay.isHidden, page?() != nil else { return nil }
+    requestId &+= 1
+    mode = "officialMuse"
+    progress = 0
+    probing = true
+    return requestId
+  }
+
+  private func watchOfficial(_ id: UInt64) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+      self?.finishOfficial(id, opened: false)
+    }
+  }
+
+  func openOfficialFromMessages() {
+    guard left.isEnabled, let id = startOfficial() else { return }
+    openOfficial(id, action: "request", remaining: 8)
+    watchOfficial(id)
   }
 
   private func begin(_ panel: String) {
@@ -350,36 +361,39 @@ private let museSidebarProbe = #"""
 
   @objc private func drag(_ pan: UIPanGestureRecognizer) {
     let opening = pan !== closePan
+    if pan === left {
+      let x = pan.translation(in: host).x
+      switch pan.state {
+      case .began:
+        guard startOfficial() != nil else { return }
+        host?.endEditing(true)
+        script("start")
+      case .changed:
+        guard probing else { return }
+        update(x / max(width, 1))
+        script("move")
+      case .ended, .cancelled, .failed:
+        guard probing else { return }
+        let id = requestId
+        let threshold = max(36, min(68, width * 0.21))
+        if pan.state == .ended && x >= threshold {
+          openOfficial(id, action: "finish", remaining: 8)
+          watchOfficial(id)
+        } else { finishOfficial(id, opened: false, report: false) }
+      default: break
+      }
+      return
+    }
     switch pan.state {
     case .began:
-      if pan === left {
-        host?.endEditing(true)
-        requestId += 1
-        mode = "sessions"
-        progress = 0
-        probing = true
-        script("start")
-      } else if pan === right { begin("accounts") }
+      if pan === right { begin("accounts") }
     case .changed:
       update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
-      if probing { script("move") }
     case .ended, .cancelled, .failed:
       if pan.state == .ended {
         update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
       }
-      let open = pan.state == .ended ? progress > 0.5 : !opening
-      if probing {
-        if open {
-          let id = requestId
-          progress = 1
-          finishMuse(id, 8)
-          DispatchQueue.main.asyncAfter(deadline: .now() + 2.8) { [weak self] in self?.fallback(id) }
-        } else {
-          script("cancel")
-          probing = false
-          mode = ""
-        }
-      } else { animate(to: open ? 1 : 0) }
+      animate(to: (pan.state == .ended ? progress > 0.5 : !opening) ? 1 : 0)
     default: break
     }
   }

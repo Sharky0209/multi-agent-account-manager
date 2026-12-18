@@ -20,8 +20,15 @@ function localizeAccountAlias(alias: string | null | undefined): string {
 import "./styles.css";
 import "./ocean.css";
 import "./sharky-v92.css";
+import "./sharky-ui-five-preview.css";
+
+// Isolated review only: default appearance and provider navigation are untouched.
+const sharkyUiPreview = new URLSearchParams(location.search).get("sharky-ui-preview");
+const sharkyPreviewMark = sharkyUiPreview === "b" || sharkyUiPreview === "tidal" ? "b" : null;
+if (sharkyPreviewMark) document.documentElement.dataset.sharkyUiPreview = sharkyPreviewMark;
 import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
+import { installMobileMuseDrawerSwipe } from "./mobileMuseDrawerSwipe";
 import {
   animateModalMorphClose,
   animateModalMorphOpen,
@@ -11967,7 +11974,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${sharkyWordmark()}</div>
+      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${sharkyPreviewMark ? `<span class="sharky-wordmark sharky-preview-wordmark"><img src="/sharky-ui-five/wordmark-${sharkyPreviewMark}.svg" alt="Sharky" width="125" height="38" /></span>` : sharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
@@ -15467,6 +15474,25 @@ function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
 
 let groupSwipeActive = () => false;
 let deferredGroupRender = false;
+let museMessageRailEnabled: boolean | undefined;
+let museSidebarLaunchInFlight = false;
+function isOfficialMuseAccount(a: AccountRecord): boolean {
+  return a.providerId === "muse" && a.authState === "authenticated" &&
+    !usesNativeDirectStage(a) && !missingDedicatedRoute(a);
+}
+
+// Android has a OS-level system-back edge on both sides. Reserve only the
+// documented left middle band while this surface can actually open Muse.
+function syncAndroidMuseMessageRail(state: ManagerSnapshot, groupStage: boolean): void {
+  if (state.platform !== "android") return;
+  const enabled = !groupStage && mobileTab === "messages" && modal.kind === "none" &&
+    state.conflicts.length === 0 && state.accounts.some(isOfficialMuseAccount);
+  if (enabled === museMessageRailEnabled) return;
+  museMessageRailEnabled = enabled;
+  void invoke("set_muse_message_gesture_area", { enabled }).catch(() => {
+    if (museMessageRailEnabled === enabled) museMessageRailEnabled = undefined;
+  });
+}
 
 function leaveMobileGroup(): void {
   desktopDrawerOpen = false;
@@ -15637,6 +15663,7 @@ function render(): void {
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
   if (isMobile) {
+    syncAndroidMuseMessageRail(snapshot, showMobileGroupStage);
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
       root.innerHTML = `
@@ -27098,6 +27125,33 @@ async function bootstrap(): Promise<void> {
   if (isMobilePlatform(snapshot.platform)) {
     installChatViewport(followMobileChatTail);
     installMobileGroupSwipe();
+    const root = document.querySelector<HTMLElement>("#app");
+    if (root) installMobileMuseDrawerSwipe(root, (target, screen) => {
+      const current = snapshot;
+      if (!current || !screen.isConnected || mobileTab !== "messages" || busy || museSidebarLaunchInFlight ||
+          modal.kind !== "none" || current.conflicts.length || groupSwipeActive() ||
+          document.documentElement.classList.contains("ios-kb-open")) return;
+      const row = target.closest<HTMLElement>(".wx-mob-chat-row[data-switch-uuid]");
+      if (row) {
+        const acc = current.accounts.find(a => a.uuid === row.dataset.switchUuid &&
+          a.providerId === row.dataset.providerId);
+        return acc && isOfficialMuseAccount(acc) ? acc.uuid : undefined;
+      }
+      const active = current.activeAccount ?? current.lastCommitted;
+      if (active?.providerId === "muse" && current.accounts.some(a => a.uuid === active.uuid && isOfficialMuseAccount(a))) {
+        return active.uuid;
+      }
+      if (current.selectedProviderId !== "muse") return;
+      const available = current.accounts.filter(isOfficialMuseAccount);
+      return available.length === 1 ? available[0].uuid : undefined;
+    }, uuid => {
+      // This uses the existing selection/sequence checks; the native target
+      // consumes the reveal intent only once in its current signed-in WebView.
+      if (museSidebarLaunchInFlight) return;
+      museSidebarLaunchInFlight = true;
+      void callCommand("switch_account", { providerId: "muse", uuid, revealMuseSidebar: true }, null)
+        .finally(() => { museSidebarLaunchInFlight = false; });
+    });
   }
   document.addEventListener("pointerdown", (event) => {
     const box = document.querySelector<HTMLDetailsElement>(".sharky-flow-options[open]");

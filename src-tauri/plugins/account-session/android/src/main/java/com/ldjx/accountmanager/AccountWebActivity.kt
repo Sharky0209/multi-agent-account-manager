@@ -105,6 +105,7 @@ class AccountWebActivity : AppCompatActivity() {
     private var pendingWebPermissionAllowedResources: Array<String>? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var identityProbeRunnable: Runnable? = null
+    private var museSidebarDeadline = 0L
     private var probeAwaitingConfirm: Boolean = false
     private val downloadExecutor = Executors.newSingleThreadExecutor()
     private val probeExecutor = Executors.newCachedThreadPool()
@@ -1319,6 +1320,7 @@ class AccountWebActivity : AppCompatActivity() {
             textSize = 13f
             setOnClickListener {
                 destroyPopupWebView()
+                museSidebarDeadline = 0L
                 drawer.showAccounts()
             }
         }
@@ -1553,6 +1555,8 @@ class AccountWebActivity : AppCompatActivity() {
 
         currentSpec = spec
         drawer.reset()
+        museSidebarDeadline = if (spec.revealMuseSidebar && spec.providerId == "muse" && !spec.prewarmOnly)
+            android.os.SystemClock.elapsedRealtime() + 12000L else 0L
         activeSessionGeneration.incrementAndGet()
         mainInputEnabled = false
         backBtn.text = AccountSessionLanguage.text("← 账号", "← Accounts")
@@ -2133,6 +2137,18 @@ class AccountWebActivity : AppCompatActivity() {
                     if (identityProbeRunnable !== this ||
                         !AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) return@evaluateJavascript
                     val parsed = parseProbeOutput(raw)
+                    val deadline = museSidebarDeadline
+                    if (deadline > 0L) {
+                        if (android.os.SystemClock.elapsedRealtime() >= deadline) {
+                            museSidebarDeadline = 0L
+                            drawer.showOfficialUnavailable()
+                        } else if (parsed?.loggedOut == true || popupWebView != null) {
+                            museSidebarDeadline = 0L
+                        } else if (parsed?.auth == true && mainInputEnabled) {
+                            museSidebarDeadline = 0L
+                            drawer.openOfficialFromMessages()
+                        }
+                    }
                     if (parsed != null) {
                         if (parsed.typed.isNotEmpty()) {
                             capturedIdentityHint = parsed.typed

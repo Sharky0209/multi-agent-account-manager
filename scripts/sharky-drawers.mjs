@@ -4,40 +4,76 @@ import { readFile } from "node:fs/promises";
 export async function verifySidebar(p, openSession) {
   const js = await readFile("src-tauri/src/session_manager/muse_sidebar.js", "utf8");
   await p.setViewportSize({width:390,height:740});
+  // This DOM is an intercepted fixture, not a signed-in Muse page.
   await p.evaluate(() => {
-    // Simulate a provider document, including an unrelated button to its left.
-    document.body.innerHTML = '<button aria-label="新建对话">+</button><button aria-label="Open sidebar">☰</button>' +
-      '<aside hidden style="position:fixed;left:0;top:0;width:290px;bottom:0"><button>主聊天</button><h3>旁聊</h3>' +
-      '<button data-session-id="f2">周末路线</button></aside>';
+    document.body.innerHTML = '<button aria-label="新建对话">+</button>' +
+      '<button aria-label="Open sidebar" aria-controls="official" aria-expanded="false">☰</button>' +
+      '<aside id="official" hidden style="position:fixed;left:0;top:55px;width:290px;bottom:0">' +
+      '<button>主聊天</button><h3>旁聊</h3><button data-session-id="f2">周末路线</button></aside>';
     const panel = document.querySelector("aside");
     window.otherClicks=0;
+    window.officialClicks=0;
     const menu = document.querySelector('[aria-label="Open sidebar"]');
-    menu.onclick = () => {panel.hidden=!panel.hidden;menu.setAttribute("aria-expanded",String(!panel.hidden));};
+    menu.onclick = () => {
+      window.officialClicks++;
+      panel.hidden=!panel.hidden;
+      menu.setAttribute("aria-expanded",String(!panel.hidden));
+    };
     document.querySelector("button").onclick = () => window.otherClicks++;
     window.tapped=[];
   });
-  await p.addScriptTag({content:js});
-  const drag=(a,x=0)=>p.evaluate(([a,x])=>window.__sharkySidebar(a,x),[a,x]);
+  await p.addScriptTag({ content: js });
+  const drag = (a,x=0) => p.evaluate(([a,x]) => window.__sharkySidebar(a,x),[a,x]);
   assert.equal(await drag("start"),1);
-  assert.equal(await drag("move",.5),1);
-  assert.equal(await p.locator("aside").evaluate(el=>el.getBoundingClientRect().x),-145);
+  const offsets=[];
+  for (const ratio of [.25,.5,.75]) {
+    assert.equal(await drag("move",ratio),1);
+    offsets.push(await p.locator("#official").evaluate(el=>el.getBoundingClientRect().x));
+  }
+  assert.deepEqual(offsets,[-217.5,-145,-72.5]);
+  assert.equal(await drag("visible"),0); // a partially shown real panel still isn't fully open
   await drag("cancel");
-  assert.equal(await p.locator("aside").isHidden(),true);
+  assert.equal(await p.locator("#official").isHidden(),true);
+  assert.equal(await p.locator("#official").evaluate(e=>e.style.transform),"");
   await drag("start");
-  assert.equal(await drag("finish",1),1);
+  assert.equal(await drag("finish",1),2);
   assert.equal(await drag("visible"),1);
-  assert.equal(await p.locator("aside").evaluate(e=>e.style.transform),"");
+  assert.equal(await p.locator("#official").evaluate(e=>e.style.transform),"");
+  assert.equal(await drag("open"),1); // already open means no second click
   assert.equal(await openSession({id:"f2",title:"周末路线",main:false}),true);
-  assert.deepEqual(await p.evaluate(()=>[window.otherClicks,window.tapped.at(-1)]),[0,"f2"]);
-  await p.evaluate(()=>{
-    document.querySelector("aside").hidden=true;
-    document.querySelector('[aria-label="Open sidebar"]').onclick=()=>{};
+  assert.deepEqual(await p.evaluate(()=>[window.otherClicks,window.officialClicks,window.tapped.at(-1)]),[0,1,"f2"]);
+  await p.evaluate(() => {
+    document.querySelector("#official button[data-session-id]").remove();
   });
-  assert.equal(await openSession({id:"no-match",title:"不存在"}),"pending");
-  assert.equal(await drag("start"),0);
-  assert.equal(await drag("finish",1),0);
-  await drag("cancel");
+  assert.equal(await drag("visible"),0); // title/footer is not a conversation list
+  await p.evaluate(() => {
+    const panel=document.querySelector("#official");
+    panel.insertAdjacentHTML("beforeend",'<button data-thread-id="f3">另一会话</button>');
+    panel.style.transform="translateX(-293px)";
+  });
+  assert.equal(await drag("visible"),0); // off-canvas valid node cannot count
+  await p.evaluate(() => {
+    document.querySelector("#official").style.transform="";
+    document.body.insertAdjacentHTML("beforeend",'<div id="cover" style="position:fixed;inset:0"></div>');
+  });
+  assert.equal(await drag("visible"),0); // valid panel under overlay cannot count
+  await p.evaluate(() => {
+    document.querySelector("#cover").remove();
+    document.body.insertAdjacentHTML("beforeend",'<input type="password" />');
+  });
+  assert.equal(await drag("open"),-2); // sign-in gate, no gesture injection
+  await p.evaluate(() => {
+    document.querySelector('input[type="password"]').remove();
+    document.querySelector("#official").hidden=true;
+    const one=document.querySelector('[aria-label="Open sidebar"]');
+    one.setAttribute("aria-expanded","false");
+    const duplicated=one.cloneNode(true);
+    duplicated.onclick=()=>window.otherClicks++;
+    one.after(duplicated);
+  });
+  assert.equal(await drag("open"),0); // ambiguous controls must not be guessed
   assert.equal(await p.evaluate(()=>window.otherClicks),0);
+  console.log(JSON.stringify({ suite:"isolated Muse document", results:["three pre-release displacements","cancel and restore","finish using real fixture panel","exact row navigation","no replay click","empty","off-canvas","occluded","login blocked","ambiguous"], realRequests:0, realAccounts:0, offsets }));
 }
 
 export async function verifyDrawers(open, shot, platform) {

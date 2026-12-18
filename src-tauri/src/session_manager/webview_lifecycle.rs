@@ -454,6 +454,20 @@ impl SessionManager {
     self.switch_account_internal(app, key, false).await
   }
 
+  #[cfg(mobile)]
+  pub(crate) async fn open_muse_sidebar_from_messages(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    raw_provider: &str,
+    raw_uuid: &str,
+  ) -> Result<ManagerSnapshot, String> {
+    let provider_id = ProviderId::parse(raw_provider)
+      .filter(|provider| provider.is_muse())
+      .ok_or_else(|| "只能打开 Muse 官方网页侧栏".to_string())?;
+    let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
+    self.switch_account_with_sidebar(app, AccountKey { provider_id, uuid }, false, true).await
+  }
+
   pub async fn switch_account_by_index(
     self: &Arc<Self>,
     app: &AppHandle,
@@ -677,8 +691,25 @@ impl SessionManager {
     key: AccountKey,
     is_cold_start: bool,
   ) -> Result<ManagerSnapshot, String> {
+    self.switch_account_with_sidebar(app, key, is_cold_start, false).await
+  }
+
+  async fn switch_account_with_sidebar(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    key: AccountKey,
+    is_cold_start: bool,
+    #[cfg_attr(not(mobile), allow(unused_variables))] reveal_muse_sidebar: bool,
+  ) -> Result<ManagerSnapshot, String> {
     {
       let locked = self.inner.lock().await;
+      #[cfg(mobile)]
+      if reveal_muse_sidebar && (!locked.conflicts.is_empty() ||
+        locked.store.pending_cleanup.contains(&key) ||
+        !locked.store.accounts.iter().any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid &&
+          a.auth_state == AuthState::Authenticated && !Self::uses_native_direct_stage(a))) {
+        return Err("请先确认该 Muse 网页账号已登录，或退出当前群聊后再试".to_string());
+      }
       if locked.active_group_id.is_none() {
         if let Some(slot) = &locked.active_slot {
           if slot.committed && slot.account_key == key && !is_cold_start {
@@ -1158,7 +1189,7 @@ impl SessionManager {
       };
 
       self
-        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false)
+        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false, reveal_muse_sidebar)
         .await
     }
   }
@@ -3071,6 +3102,7 @@ impl SessionManager {
     view_instance_id: u64,
     is_cold_start: bool,
     prewarm_only: bool,
+    reveal_muse_sidebar: bool,
   ) -> Result<ManagerSnapshot, String> {
     let caps = match crate::platform::mobile::check_capabilities(app).await {
       Ok(c) => c,
@@ -3174,6 +3206,7 @@ impl SessionManager {
       view_instance_id,
       is_cold_start,
       prewarm_only, navigate, pool_revision, keep_uuids,
+      reveal_muse_sidebar: reveal_muse_sidebar && !prewarm_only,
     };
 
     if let Err(err) = crate::platform::mobile::open_account_session(app, payload).await {

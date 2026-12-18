@@ -953,10 +953,32 @@ async fn pick_local_attachment_files(
 async fn switch_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
   provider_id: String,
   uuid: String,
+  reveal_muse_sidebar: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
+  if reveal_muse_sidebar.unwrap_or(false) {
+    if webview.label() != "manager" {
+      return Err("仅允许消息列表打开 Muse 官方侧栏".to_string());
+    }
+    #[cfg(mobile)]
+    return mgr.open_muse_sidebar_from_messages(&app, &provider_id, &uuid).await;
+    #[cfg(not(mobile))]
+    return Err("Muse 侧栏手势仅用于移动端".to_string());
+  }
   mgr.switch_account(&app, &provider_id, &uuid).await
+}
+
+#[tauri::command]
+async fn set_muse_message_gesture_area(app: AppHandle, webview: tauri::Webview, enabled: bool) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅允许消息列表设置手势范围".to_string());
+  }
+  #[cfg(target_os = "android")]
+  return platform::mobile::set_muse_message_gesture_area(&app, enabled).await;
+  #[cfg(not(target_os = "android"))]
+  { let _ = (app, enabled); Ok(()) }
 }
 
 #[tauri::command]
@@ -3412,6 +3434,7 @@ pub fn run() {
       pick_download_directory,
       switch_account,
       set_modal_active,
+      set_muse_message_gesture_area,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

@@ -90,6 +90,11 @@ class SubscribeEventsArgs {
 }
 
 @InvokeArg
+class MuseMessageGestureArgs {
+    var enabled: Boolean = false
+}
+
+@InvokeArg
 class OpenSessionArgs {
     var providerId: String = ""
     var providerName: String = ""
@@ -105,6 +110,7 @@ class OpenSessionArgs {
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
     var prewarmOnly: Boolean = false
+    var revealMuseSidebar: Boolean = false
     var navigate: Boolean = false
     var poolRevision: Long = 0L
     var keepUuids: Array<String> = emptyArray()
@@ -308,6 +314,39 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    private var museMessageRail: android.graphics.Rect? = null
+    private val museMessageRailLayout = android.view.View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
+        setMuseMessageRail(view, true)
+    }
+
+    private fun setMuseMessageRail(view: android.view.View, enabled: Boolean) {
+        if (Build.VERSION.SDK_INT < 29) return
+        val other = view.systemGestureExclusionRects.filterNot { it == museMessageRail }.toMutableList()
+        val density = view.resources.displayMetrics.density
+        val middle = view.height / 2
+        val halfHeight = (90 * density).toInt()
+        val railWidth = (26 * density).toInt()
+        museMessageRail = if (enabled && view.width >= railWidth && view.height >= halfHeight * 2) {
+            val target = android.graphics.Rect(0, middle - halfHeight, railWidth, middle + halfHeight)
+            if (other.contains(target)) null else target.also { other.add(it) }
+        } else null
+        view.systemGestureExclusionRects = other
+    }
+
+    @Command
+    fun setMuseMessageGestureArea(invoke: Invoke) {
+        val args = invoke.parseArgs(MuseMessageGestureArgs::class.java)
+        activity.runOnUiThread {
+            val content = activity.findViewById<android.view.View>(android.R.id.content)
+            if (Build.VERSION.SDK_INT >= 29 && content != null) {
+                content.removeOnLayoutChangeListener(museMessageRailLayout)
+                setMuseMessageRail(content, args.enabled)
+                if (args.enabled) content.addOnLayoutChangeListener(museMessageRailLayout)
+            }
+            invoke.resolve(JSObject())
+        }
+    }
+
     @Command
     fun openAccountSession(invoke: Invoke) {
         try {
@@ -342,6 +381,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
                         prewarmOnly = args.prewarmOnly,
+                        revealMuseSidebar = args.revealMuseSidebar,
                         navigate = args.navigate,
                         poolRevision = args.poolRevision,
                         keepUuids = args.keepUuids.toList(),

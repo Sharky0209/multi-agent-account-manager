@@ -8,6 +8,7 @@ import assert from "node:assert/strict";
 
 import { verifyMobileViews } from "./sharky-views.mjs";
 import { verifySidebar, verifyDrawers } from "./sharky-drawers.mjs";
+import { verifyV93HomeGestures } from "./sharky-v93-gesture-smoke.mjs";
 
 const version = JSON.parse(await readFile("package.json","utf8")).version;
 
@@ -469,6 +470,17 @@ async function checkKeyboard(page, selector, file) {
   await page.waitForSelector("html:not(.ios-kb-open)");
   assert.equal(await page.evaluate(() => window.scrollY), 0);
 }
+if (process.env.SHARKY_GESTURE_ONLY === "1") {
+  try {
+    if (process.env.SHARKY_BASELINE_54FBEB7 !== "1") await checkNativeScripts();
+    await verifyV93HomeGestures(open, mobilePlatform);
+    assert.deepEqual(errors, []);
+  } finally {
+    await browser.close();
+    await server.close();
+  }
+  process.exit(0);
+}
 try {
   await checkNativeScripts();
   await verifyMobileViews(open, shot, mobilePlatform);
@@ -532,6 +544,7 @@ try {
   await shot(batch, "mobile-batch");
   await batch.close();
 
+  await verifyV93HomeGestures(open, mobilePlatform);
   const mobile = await open(mobilePlatform, false, 393, 852);
   await shot(mobile, "mobile-messages");
   for (const index of [0, 5, 8]) {

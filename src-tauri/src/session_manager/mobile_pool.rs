@@ -185,6 +185,7 @@ impl SessionManager {
         self.view_counter.fetch_add(1, Ordering::SeqCst),
         false,
         true,
+        false,
       )
       .await?;
     Ok(())

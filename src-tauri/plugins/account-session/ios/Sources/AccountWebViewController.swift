@@ -19,6 +19,7 @@ struct MobileAccountSessionSpec {
   let viewInstanceId: UInt64
   let isColdStart: Bool
   let prewarmOnly: Bool
+  let revealMuseSidebar: Bool
   let navigate: Bool
   let poolRevision: UInt64
   let keepUuids: [String]
@@ -504,6 +505,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var probeTimer: Timer?
   private var staleResetDone = false
   private var hasConfirmedAuth = false
+  private var museSidebarDeadline: TimeInterval?
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
@@ -719,6 +721,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     panel.choose = { [weak self] kind, item, script in
       self?.openSelection(kind, item, script)
     }
+    panel.officialUnavailable = { [weak self] in self?.showMuseSidebarUnavailable() }
     drawer = panel
   }
 
@@ -727,7 +730,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     drawer?.layout()
   }
 
+  private func showMuseSidebarUnavailable() {
+    guard viewIfLoaded?.window != nil, presentedViewController == nil,
+          currentSpec.providerId == "muse" else { return }
+    let alert = UIAlertController(
+      title: AccountSessionLanguage.text("官方对话侧栏未打开", "Muse chat sidebar did not open"),
+      message: AccountSessionLanguage.text("请从 Muse 网页的菜单打开对话。未用备用列表替代。",
+                                           "Open chats from the Muse page's own menu. No substitute was opened."),
+      preferredStyle: .alert)
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("知道了", "OK"), style: .default))
+    present(alert, animated: true)
+  }
+
   @objc private func switchTapped() {
+    museSidebarDeadline = nil
     closePopupWebView()
     drawer?.accounts()
   }
@@ -803,6 +819,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     drawer?.reset(muse: spec.providerId == "muse")
     parkCurrentPage()
     currentSpec = spec
+    museSidebarDeadline = spec.revealMuseSidebar && spec.providerId == "muse" && !spec.prewarmOnly
+      ? ProcessInfo.processInfo.systemUptime + 12.0 : nil
     committedSent = false
     consecutiveLoggedOutCount = 0
     capturedTypedIdentity = ""
@@ -1486,6 +1504,18 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       let isAuth = (dict["auth"] as? Bool) ?? false
       let loggedOut = (dict["loggedOut"] as? Bool) ?? false
       let stale = (dict["staleSession"] as? Bool) ?? false
+
+      if let deadline = self.museSidebarDeadline {
+        if ProcessInfo.processInfo.systemUptime >= deadline {
+          self.museSidebarDeadline = nil
+          self.showMuseSidebarUnavailable()
+        } else if loggedOut || self.popupWebView != nil {
+          self.museSidebarDeadline = nil
+        } else if isAuth && self.committedSent {
+          self.museSidebarDeadline = nil
+          self.drawer?.openOfficialFromMessages()
+        }
+      }
 
       if isAuth {
         self.hasConfirmedAuth = true

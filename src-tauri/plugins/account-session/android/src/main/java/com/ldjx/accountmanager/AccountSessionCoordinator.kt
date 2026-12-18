@@ -22,6 +22,7 @@ data class AndroidAccountSessionSpec(
     val viewInstanceId: Long,
     val isColdStart: Boolean,
     val prewarmOnly: Boolean = false,
+    val revealMuseSidebar: Boolean = false,
     val navigate: Boolean = false,
     val poolRevision: Long = 0L,
     val keepUuids: List<String> = emptyList(),

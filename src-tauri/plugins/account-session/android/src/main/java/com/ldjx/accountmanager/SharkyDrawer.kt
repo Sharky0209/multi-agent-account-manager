@@ -324,61 +324,64 @@ private val museSidebarProbe =
         }
     }
 
-    // Strict embedded probe (scripts/sharky-muse-sidebar.js): a click is
-    // never success; only a truly visible official panel counts.
-    private fun probe(action: String, done: (String) -> Unit) {
-        val web = page() ?: return done("unavailable")
-        val js = museSidebarProbe.replace("__SHARKY_ACTION__", "\"$action\"")
-        web.evaluateJavascript(js) { result ->
-            if (!disposed && page() === web) {
-                done(result?.trim('"') ?: "unavailable")
-            }
-        }
+    fun showOfficialUnavailable() {
+        Toast.makeText(context, AccountSessionLanguage.text(
+            "Muse 官方对话侧栏未打开，请使用网页菜单。未显示备用列表。",
+            "Muse chat sidebar did not open. Use the page's menu; no substitute was opened."
+        ), Toast.LENGTH_LONG).show()
     }
 
-    private fun verifyMuse(id: Long, attempts: Int) {
+    private fun finishOfficial(id: Long, opened: Boolean, report: Boolean = true) {
         if (!probing || request != id) return
-        probe("read") { state ->
-            if (probing && request == id) {
-                if (state == "visible") { probing = false; mode = "" }
-                else drive("visible") { visible ->
-                    if (probing && request == id) {
-                        when {
-                            visible == 1 -> { probing = false; mode = "" }
-                            attempts > 0 -> host.postDelayed({ verifyMuse(id, attempts - 1) }, 150L)
-                            else -> fallback(id)
-                        }
-                    }
-                }
-            }
-        }
+        if (!opened) drive("cancel")
+        probing = false
+        mode = ""
+        progress = 0f
+        if (!opened && report) showOfficialUnavailable()
     }
 
-    private fun finishMuse(id: Long, remaining: Int) {
+    private fun verifyOfficial(id: Long, remaining: Int) {
         if (!probing || request != id) return
-        drive("finish") { status ->
+        drive("visible") { status ->
             if (probing && request == id) {
                 when {
-                    status == 1 -> host.postDelayed({ verifyMuse(id, 6) }, 200L)
-                    status == 0 && remaining > 0 -> host.postDelayed({ finishMuse(id, remaining - 1) }, 50L)
-                    else -> probe("open") { state ->
-                        if (probing && request == id) {
-                            if (state == "visible" || state == "pending") verifyMuse(id, 8)
-                            else fallback(id)
-                        }
-                    }
+                    status == 1 -> finishOfficial(id, true)
+                    status < 0 -> finishOfficial(id, false)
+                    remaining > 0 -> host.postDelayed({ verifyOfficial(id, remaining - 1) }, 100L)
+                    else -> finishOfficial(id, false)
                 }
             }
         }
     }
 
-    private fun fallback(id: Long) {
-        if (probing && request == id) {
-            drive("cancel")
-            probing = false
-            begin("sessions")
-            settle(true)
+    private fun openOfficial(id: Long, action: String, remaining: Int) {
+        if (!probing || request != id) return
+        drive(action) { status ->
+            if (probing && request == id) {
+                when {
+                    status == 1 || status == 2 -> verifyOfficial(id, 18)
+                    status == 0 && remaining > 0 ->
+                        host.postDelayed({ openOfficial(id, "open", remaining - 1) }, 100L)
+                    else -> finishOfficial(id, false)
+                }
+            }
         }
+    }
+
+    private fun startOfficial(): Long? {
+        if (probing || disposed || sheet.visibility == View.VISIBLE ||
+            account()?.providerId != "muse" || page() == null) return null
+        request++
+        probing = true
+        mode = "officialMuse"
+        progress = 0f
+        return request
+    }
+
+    fun openOfficialFromMessages() {
+        val id = startOfficial() ?: return
+        openOfficial(id, "request", 8)
+        host.postDelayed({ finishOfficial(id, false) }, 3000L)
     }
 
     private fun update(value: Float) {
@@ -395,9 +398,9 @@ private val museSidebarProbe =
         if (probing) {
             val id = request
             if (open) {
-                finishMuse(id, 8)
-                host.postDelayed({ fallback(id) }, 2800L)
-            } else reset()
+                openOfficial(id, "finish", 8)
+                host.postDelayed({ finishOfficial(id, false) }, 3000L)
+            } else finishOfficial(id, false, report = false)
             return
         }
         val id = request
@@ -420,7 +423,7 @@ private val museSidebarProbe =
                 val x = x0 - location[0]
                 val y = y0 - location[1]
                 val edge = dp(20).toFloat()
-                val left = account()?.providerId == "muse" && x in 0f..edge
+                val left = account()?.providerId == "muse" && x in 0f..dp(42).toFloat()
                 val right = x in (host.width - edge)..host.width.toFloat()
                 tracking = !probing && y in 0f..host.height.toFloat() && (fromOpen || left || right)
                 if (tracking && !fromOpen) direction = if (right) -1f else 1f
@@ -430,20 +433,20 @@ private val museSidebarProbe =
                 val dx = direction * (event.rawX - x0)
                 val dy = event.rawY - y0
                 if (!dragging && abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
-                if (!dragging && tracking && (if (fromOpen) -dx else dx) > slop) {
+                val required = if (!fromOpen && direction > 0) maxOf(slop.toFloat(), abs(dy) * 1.35f)
+                    else slop.toFloat()
+                if (!dragging && tracking && (if (fromOpen) -dx else dx) > required) {
+                    if (!fromOpen && direction >= 0 && startOfficial() == null) {
+                        tracking = false
+                        return false
+                    }
                     cancelChild()
                     dragging = true
                     sheet.animate().cancel()
                     shade.animate().cancel()
                     if (!fromOpen) {
                         if (direction < 0) begin("accounts")
-                        else {
-                            request++
-                            probing = true
-                            progress = 0f
-                            mode = "sessions"
-                            drive("start")
-                        }
+                        else drive("start")
                     }
                 }
                 if (dragging) {
@@ -451,12 +454,16 @@ private val museSidebarProbe =
                     return true
                 }
             }
-            MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                 tracking = false
                 if (dragging) {
                     dragging = false
                     val finalProgress = (if (fromOpen) 1f else 0f) + direction * (event.rawX - x0) / width
-                    settle(if (event.actionMasked == MotionEvent.ACTION_CANCEL) fromOpen else finalProgress > 0.5f)
+                    val accepted = if (probing) {
+                        val threshold = maxOf(dp(36).toFloat(), minOf(dp(68).toFloat(), width * 0.21f))
+                        event.rawX - x0 >= threshold
+                    } else finalProgress > 0.5f
+                    settle(if (event.actionMasked != MotionEvent.ACTION_UP) fromOpen else accepted)
                     return true
                 }
             }

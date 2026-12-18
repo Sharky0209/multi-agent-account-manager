@@ -1,0 +1,245 @@
+/* Sharky 0.9.3 isolated mobile visual review. No provider/WebView gesture rules. */
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] {
+  --polish-canvas:#071321; --polish-crown:#10283b; --polish-glow:#3c929e33;
+  --polish-card:#102235; --polish-card-low:#0d1c2c; --polish-raised:#18445a;
+  --polish-ink:#edf6f9; --polish-muted:#abc4d4; --polish-secondary:#8faebf;
+  --polish-line:#31566c; --polish-soft-line:#9bd8e324; --polish-aqua:#86e9dd;
+  --polish-aqua-soft:#5bbdb832; --polish-shadow:#06131fc9;
+  --polish-control:#17364a; --polish-search:#10293d; --polish-dock:#0d2132; --polish-dock-deep:#0a1726; --polish-sea-tail:#173d57; --polish-sea-shimmer:#226a80;
+  --polish-trim:16px;
+  background:
+    radial-gradient(ellipse 108% 285px at 22% -38px,var(--polish-glow),transparent 94%),
+    linear-gradient(180deg,var(--polish-crown) 0,var(--polish-canvas) 258px,var(--polish-canvas) 100%);
+  color:var(--polish-ink);
+}
+:root[data-theme="light"][data-sharky-ui-preview] #app [data-skin="sharky-v92"] {
+  --polish-canvas:#e8f1f3; --polish-crown:#dcecee; --polish-glow:#7dbbc547;
+  --polish-card:#fbfeff; --polish-card-low:#eff7f9; --polish-raised:#d3edf1;
+  --polish-ink:#173243; --polish-muted:#3f6277; --polish-secondary:#4a6e7d;
+  --polish-line:#7198a4; --polish-soft-line:#6a9dad55; --polish-aqua:#086769;
+  --polish-aqua-soft:#47a4aa29; --polish-shadow:#53819126;
+  --polish-control:#d0e9ee; --polish-search:#f4f9fb; --polish-dock:#edf9fb; --polish-dock-deep:#deeff4; --polish-sea-tail:#a8d1df; --polish-sea-shimmer:#abdce1;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] {
+  padding-top:var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px));
+}
+:root[data-sharky-ui-preview] #app :is(.mobile-im-shell,.sharky-group-screen)[data-skin="sharky-v92"] :is(.wx-mob-header,.wx-chat-filter-bar.is-mobile,.mobile-im-body,.mobile-im-scroll) {
+  background:transparent;box-shadow:none;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-header {
+  border:0;border-radius:0;padding-inline:14px;height:59px;flex:0 0 59px;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell {
+  background:none;opacity:1;animation:none;margin-left:12px;margin-right:10px;min-width:0;position:relative;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell::before {
+  content:"";position:absolute;inset:auto 0 11px auto;width:min(34px,100%);height:7px;opacity:.67;
+  background:
+    linear-gradient(var(--polish-aqua),var(--polish-aqua)) 0 6px/6px 1px,
+    linear-gradient(var(--polish-aqua),var(--polish-aqua)) 6px 4px/7px 1px,
+    linear-gradient(var(--polish-aqua),var(--polish-aqua)) 13px 2px/10px 1px,
+    linear-gradient(var(--polish-aqua),var(--polish-aqua)) 23px 4px/6px 1px,
+    linear-gradient(var(--polish-aqua),var(--polish-aqua)) 29px 5px/5px 1px;
+  background-repeat:no-repeat;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title { color:var(--polish-ink);gap:8px; }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .sharky-mobile-logo {
+  width:37px;height:37px;filter:drop-shadow(0 0 8px var(--polish-aqua-soft));box-shadow:none;margin:0;
+}
+:root[data-sharky-ui-preview] #app .sharky-preview-wordmark { display:inline-flex;align-items:center;line-height:1;flex:none; }
+:root[data-sharky-ui-preview] #app .sharky-preview-wordmark img { display:block;width:118px;height:auto;max-width:none; }
+:root[data-theme="light"][data-sharky-ui-preview] #app .sharky-preview-wordmark img { filter:drop-shadow(0 1px 1px #0a3639); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-search-bar {
+  margin: 2px 14px 6px;height:44px;flex:0 0 44px;
+  border:1px solid var(--polish-line);border-radius:7px;
+  box-shadow:inset 0 1px var(--polish-soft-line),0 4px 10px var(--polish-shadow);
+  background:linear-gradient(180deg,var(--polish-search),var(--polish-card));
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.mobile-search-icon,.mobile-search-input,.mobile-search-input::placeholder) {
+  color:var(--polish-muted);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-search-bar:focus-within { border-color:var(--polish-aqua); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile {
+  margin-inline:14px; padding:2px 0 9px; gap:3px;border-bottom:1px solid var(--polish-soft-line);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile :is(.wx-chat-filter-pill,.wx-chat-filter-config-btn) {
+  font-family:var(--prose);color:var(--polish-muted);border-radius:5px;padding-inline:8px;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
+  color:var(--polish-ink);background:linear-gradient(180deg,var(--polish-control),var(--polish-aqua-soft));
+  box-shadow:inset 0 1px var(--polish-soft-line),inset 0 -2px var(--polish-aqua);font-weight:650;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) {
+  box-sizing:border-box;background:linear-gradient(180deg,var(--polish-control),var(--polish-card));
+  color:var(--polish-ink);border:1px solid var(--polish-line);border-radius:6px;
+  box-shadow:inset 0 1px var(--polish-soft-line),0 2px 1px var(--polish-shadow);
+  font:600 12px var(--prose);min-width:var(--s-touch);padding-inline:9px;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn {
+  color:var(--polish-aqua);background:linear-gradient(180deg,var(--polish-raised),var(--polish-control));
+  border-color:color-mix(in srgb,var(--polish-aqua) 44%,var(--polish-line));
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions button:active { filter:brightness(1.18); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-list {
+  margin:10px 14px 17px;padding:0;gap:6px;background:transparent;box-shadow:none;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row {
+  position:relative;margin:0;min-height:64px;padding:8px 7px 8px 10px;gap:9px;
+  border:1px solid var(--polish-soft-line);border-radius:7px;
+  background:linear-gradient(154deg,var(--polish-card) 10%,var(--polish-card-low) 92%);
+  box-shadow:inset 0 1px var(--polish-soft-line),0 2px 2px var(--polish-shadow);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row.pinned,
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-list .wx-mob-chat-row:is(.active,.switching,:focus-within) {
+  border-color:color-mix(in srgb,var(--polish-aqua) 44%,var(--polish-line));
+  background:linear-gradient(139deg,var(--polish-control),var(--polish-card-low));
+  box-shadow:inset 2px 0 var(--polish-aqua),0 0 14px var(--polish-aqua-soft);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:active { filter:brightness(1.15); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-avatar {
+  flex:0 0 36px;width:36px;height:36px;
+  border-radius:6px;box-shadow:0 0 0 1px var(--polish-line),0 2px 6px var(--polish-shadow);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-mob-chat-row .wx-avatar-img,.wx-mob-chat-row .wx-group-grid,.qq-section .wx-avatar-img) {
+  border-radius:5px;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-body { position:relative;gap:3px; }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-pin-btn) .wx-chat-body > :is(.wx-chat-top,.wx-chat-sub) { padding-inline-end:44px; }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-pin-btn {
+  position:absolute;inset-inline-end:-2px;top:50%;transform:translateY(-50%);width:44px;min-height:44px;padding:0 2px;
+  color:var(--polish-secondary);font:11px var(--prose);background:none;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-name { color:var(--polish-ink); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-chat-preview:not(.warn,.limited),.wx-chat-time,.wx-brand-tag,.wx-quota-text) { color:var(--polish-muted); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag { font:10.5px var(--prose);padding-inline:3px; }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-reset { color:var(--polish-secondary); }
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar,.quota-bar-track,.mini-quota-track) {
+  height:4px;border:0;border-radius:1px;background:var(--polish-line);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar:not(.low,.depleted) i,.quota-bar-fill:not(.low,.depleted,.warning),.mini-quota-fill:not(.low,.empty)) {
+  border-radius:1px;background:linear-gradient(90deg,#52c9d1,#a2ede0);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.qq-section,.me-section,.me-profile-card) {
+  border:1px solid var(--polish-soft-line);background:linear-gradient(165deg,var(--polish-card),var(--polish-card-low));
+  box-shadow:inset 0 1px var(--polish-soft-line),0 2px 7px var(--polish-shadow);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] :is(.wx-mob-group-header,.wx-mob-chat-header) {
+  background:linear-gradient(180deg,var(--polish-crown),var(--polish-card));border-color:var(--polish-soft-line);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-bottom-nav {
+  --polish-system-bottom:var(--nav-safe-bottom,env(safe-area-inset-bottom,0px));
+  /* The fixed 16px art is part of the dock. Share its vertical strip with
+     the real inset, never put buttons into that inset. This lowers the
+     entire panel by min(inset, artwork), preserving internal spacing. */
+  --polish-dock-below-buttons:max(var(--polish-system-bottom),var(--polish-trim));
+  --polish-dock-tail:max(0px,calc(var(--polish-system-bottom) - var(--polish-trim)));
+  position:relative;isolation:isolate;padding-bottom:var(--polish-dock-below-buttons);
+  background:linear-gradient(180deg,var(--polish-dock),var(--polish-dock-deep));border-top:1px solid var(--polish-line);
+  box-shadow:0 -4px 18px var(--polish-shadow);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
+  content:"";position:absolute;left:0;right:0;bottom:var(--polish-dock-tail);height:var(--polish-trim);
+  background:url("/sharky-ui-five/tidal-edge.svg") center/100% 100% no-repeat;
+  z-index:0;pointer-events:none;
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-bottom-nav::before {
+  content:"";position:absolute;left:0;right:0;bottom:0;height:var(--polish-dock-tail);
+  /* Continue the dyed water to the bottom without a structural or
+     interactive layer in the non-clickable home-indicator strip. */
+  background:
+    radial-gradient(ellipse 65% 120% at 25% 1%,color-mix(in srgb,var(--polish-sea-shimmer) 48%,transparent),transparent 84%),
+    radial-gradient(ellipse 45% 125% at 80% 14%,color-mix(in srgb,var(--polish-sea-shimmer) 48%,transparent),transparent 91%),
+    linear-gradient(180deg,color-mix(in srgb,var(--polish-sea-tail) 82%,transparent),var(--polish-sea-tail));
+  z-index:0;pointer-events:none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-sharky-ui-preview]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
+    /* Overscan and oscillate: no visible repeating seam or position reset. */
+    background-size:calc(100% + 20px) 100%;
+    animation:sharky-tide-drift 6s steps(8,end) infinite;
+  }
+  @keyframes sharky-tide-drift {
+    0%,100% { background-position-x:calc(50% - 5px); }
+    50% { background-position-x:calc(50% + 5px); }
+  }
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item {
+  z-index:1;min-height:53px;color:var(--polish-muted);font-family:var(--prose);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item.active {
+  color:var(--polish-aqua);background:radial-gradient(ellipse at 50% 1%,var(--polish-aqua-soft),transparent 72%);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item.active::before {
+  width:38%;height:2px;background:var(--polish-aqua);box-shadow:0 2px 9px var(--polish-aqua-soft);
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon { color:var(--polish-aqua); }
+@media (max-width:355px) {
+ :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-header { padding-inline:11px; }
+ :root[data-sharky-ui-preview] #app .sharky-preview-wordmark img { width:108px; }
+ :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile :is(.wx-chat-filter-pill,.wx-chat-filter-config-btn) { padding-inline:6px; }
+ :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-pin-btn) .wx-chat-body > :is(.wx-chat-top,.wx-chat-sub) { padding-inline-end:39px; }
+}
+@media (orientation:landscape) and (max-height:500px) {
+ :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-header { height:49px;flex-basis:49px; }
+ :root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item { min-height:45px; }
+}
+
+/* Keep both touch targets independent on signed-out rows. */
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-mob-del-btn) .wx-chat-body > :is(.wx-chat-top,.wx-chat-sub) {
+  padding-inline-end:0;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-mob-del-btn) .wx-pin-btn {
+  position:static;transform:none;flex:0 0 44px;
+}
+@media (max-width:355px) {
+  /* The portrait already carries its provider badge. Keep the same label
+     in the accessible tree, but give narrow title lines to account names. */
+  :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-brand-tag.web,.wx-brand-tag.proto) {
+    position:absolute;clip-path:inset(50%);inline-size:1px;block-size:1px;overflow:hidden;padding:0;
+  }
+  :root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:not([data-switch-uuid]) .wx-chat-time {
+    position:absolute;clip-path:inset(50%);inline-size:1px;block-size:1px;overflow:hidden;
+  }
+}
+
+/* Same visual baseline and frame for the two existing home controls. */
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) {
+  position:relative;display:inline-flex;align-items:center;justify-content:center;
+  background:linear-gradient(180deg,var(--polish-control),var(--polish-card));
+  border:1px solid color-mix(in srgb,var(--polish-line) 74%,var(--polish-aqua));
+  box-shadow:inset 0 1px var(--polish-soft-line),inset 0 -2px var(--polish-shadow),0 2px 1px var(--polish-shadow);
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) svg {
+  width:18px;height:18px;opacity:0;flex:0 0 18px;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn)::after {
+  content:"";display:block;position:absolute;width:18px;height:18px;top:50%;
+  pointer-events:none;background:linear-gradient(var(--polish-ink),var(--polish-muted));
+  transform:translateY(-50%);mask-size:contain;mask-repeat:no-repeat;mask-position:center;
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn::after {
+  inset-inline-start:9px;
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Cpath d='M1 4h16v2H1zm3 4h10v2H4zm3 4h4v2H7z'/%3E%3C/svg%3E");
+}
+:root[data-sharky-ui-preview] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn::after {
+  inset-inline-start:50%;transform:translate(-50%,-50%);
+  background:linear-gradient(var(--polish-ink),var(--polish-aqua));
+  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Cpath d='M8 2h2v1h1v5h5v2h-1v1h-4v5H8v-1H7v-4H2V8h1V7h4V3h1z'/%3E%3C/svg%3E");
+}
+
+/* One 24px grid, three distinct silhouettes. Original DOM and labels remain. */
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="messages"] { --dock-glyph:url("/sharky-ui-five/dock-messages.svg"); }
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="contacts"] { --dock-glyph:url("/sharky-ui-five/dock-contacts.svg"); }
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="me"] { --dock-glyph:url("/sharky-ui-five/dock-me.svg"); }
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-icon > svg { opacity:0; }
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-icon::before {
+  content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
+  width:22px;height:22px;pointer-events:none;
+  background:var(--polish-muted);
+  -webkit-mask:var(--dock-glyph) center/contain no-repeat;
+  mask:var(--dock-glyph) center/contain no-repeat;
+}
+:root[data-sharky-ui-preview] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon::before {
+  background:linear-gradient(var(--polish-ink),var(--polish-aqua));
+  filter:drop-shadow(0 0 3px var(--polish-aqua-soft));
+}

@@ -55,6 +55,7 @@ private struct OpenSessionArgs: Decodable {
   let viewInstanceId: UInt64
   let isColdStart: Bool
   let prewarmOnly: Bool
+  let revealMuseSidebar: Bool?
   let navigate: Bool
   let poolRevision: UInt64
   let keepUuids: [String]
@@ -436,6 +437,7 @@ public class AccountSessionPlugin: Plugin {
         viewInstanceId: args.viewInstanceId,
         isColdStart: args.isColdStart,
         prewarmOnly: args.prewarmOnly,
+        revealMuseSidebar: args.revealMuseSidebar ?? false,
         navigate: args.navigate,
         poolRevision: args.poolRevision,
         keepUuids: args.keepUuids,

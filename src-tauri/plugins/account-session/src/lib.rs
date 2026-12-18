@@ -31,6 +31,7 @@ pub struct OpenMobileAccountPayload {
   pub view_instance_id: u64,
   pub is_cold_start: bool,
   pub prewarm_only: bool,
+  pub reveal_muse_sidebar: bool,
   pub navigate: bool,
   pub pool_revision: u64,
   pub keep_uuids: Vec<String>,
@@ -206,6 +207,14 @@ pub async fn check_capabilities(app: &AppHandle) -> Result<MobileCapabilitiesRes
     .run_mobile_plugin_async("checkCapabilities", serde_json::json!({}))
     .await
     .map_err(|e| e.to_string())
+}
+
+#[cfg(target_os = "android")]
+pub async fn set_muse_message_gesture_area(app: &AppHandle, enabled: bool) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async::<serde_json::Value>(
+    "setMuseMessageGestureArea", serde_json::json!({ "enabled": enabled })
+  ).await.map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[cfg(mobile)]
