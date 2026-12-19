@@ -86,10 +86,20 @@ final class SharkyTide: UIView {
       pixel(x-cell,y,cell,(seed+phase/2)%6 == 0 ? 2 : 1,0.88)
       if seed%3 != 0 { pixel(x-2*cell,y,cell,1,0.55) }
       if seed%5 == 1 { pixel(x,y,3,3,0.9) }
+      // A softer, slower wake behind the crest. Keep every speck within
+      // the small drawing strip and away from the middle of the sheet.
+      if seed%3 == 1 {
+        let lag = (seed+phase/2)%7
+        let end = min(x+CGFloat(lag+1)*cell, bounds.width-cell)
+        pixel(end,y,lag<3 ? 3 : 2,seed%11 == 0 ? 4 : 2,CGFloat(8-lag)/20)
+      }
       if seed%2 == 0 {
         let age = (seed+phase)%17
         let px = x - cell*CGFloat(age+2)
-        let py = y - cell*CGFloat((age+row%3)/4)
+        // Rise then settle. Both directions follow the same arc on a
+        // cancelled swipe; no time-based emitters or touch interception.
+        let lift = age*(16-age)*(2+row%3)/45
+        let py = y - cell*CGFloat(lift)
         let opacity = CGFloat(17-age)/18
         let shade = seed%17 == 0 ? 4 : (seed%3 == 1 ? 3 : 2)
         pixel(px,py,age>9 ? 2 : 4,shade,opacity)

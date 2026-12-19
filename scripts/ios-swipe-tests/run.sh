@@ -7,7 +7,7 @@ plugin="$PWD/src-tauri/plugins/account-session"
 project=${SWIPE_PROJECT:-$(mktemp -d)}
 mkdir -p "$project/App" "$project/Fixtures" "$project/Tests"
 cp "$src/project.yml" "$project/"
-cp "$src/Fixture.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer,SharkyMenuIcon,SharkyTide}.swift "$project/App/"
+cp "$src/AlbumCapture.swift" "$src/Fixture.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer,SharkyMenuIcon,SharkyTide}.swift "$project/App/"
 cp "$src/Swipes.swift" "$project/Tests/"
 cp "$src/fixture.html" "$src/portal.html" "$plugin/src/drawer.html" src-tauri/src/session_manager/muse_sidebar.js "$project/Fixtures/"
 cd "$project"

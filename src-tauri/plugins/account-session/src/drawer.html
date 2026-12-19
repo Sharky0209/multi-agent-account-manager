@@ -6,13 +6,37 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <title>Sharky</title>
 <style>
-:root{color-scheme:dark;--ink:#e5f4ff;--ice:#6fe7ee;--fog:#96b2c8;--line:#213d50;--pixel:'Zpix','Zpix (最像素)',system-ui,sans-serif}
+:root{color-scheme:dark;--ink:#ebf6fb;--ice:#78e7ed;--fog:#96b2c8;--line:#213d50;--pixel:'Zpix','Zpix (最像素)',system-ui,sans-serif}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;margin:0;overflow:hidden}
 body{color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:radial-gradient(ellipse at 5% -6%,#0a4353 0%,transparent 37%),linear-gradient(155deg,#082436 0%,#061727 60%,#071c2d 100%);display:flex;flex-direction:column;isolation:isolate;position:relative}
 body::after{content:'';position:absolute;top:0;bottom:0;right:0;width:1px;background:linear-gradient(#54cbdf,#19475e 58%,#2e97b0);pointer-events:none}
 body.accounts::after{left:0;right:auto}
-body.accounts{background:radial-gradient(ellipse at 100% -12%,#184053 0%,transparent 41%),linear-gradient(146deg,#091e31,#071626 55%,#091e30)}
+body.accounts{background:radial-gradient(ellipse at 97% -9%,#154453 0%,transparent 32%),linear-gradient(#0a2133,#061523 48%,#071a29)}
+body.accounts::before{content:"";position:absolute;inset:0 0 auto 0;height:100%;z-index:-1;pointer-events:none;opacity:.65;
+  background:linear-gradient(#62e6ec,#62e6ec) 71% 3% / 2px 2px,linear-gradient(#46a5c1,#46a5c1) 67% 6% / 4px 1px,
+    linear-gradient(#ffbd66,#ffbd66) 26% 96% / 2px 2px,linear-gradient(#71c4de,#71c4de) 28% 97% / 4px 1px;
+  background-repeat:no-repeat}
+.accounts .count{color:#96cadd;font:500 13px -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.accounts .row{min-height:60px;gap:13px;border-color:#6cb8cc25}
+.accounts .row.active{border-color:#51d0db59;box-shadow:inset 2px 0 #78e7ed;background:linear-gradient(115deg,#103749,#0c2c41);margin-top:8px}
+.accounts .row .name{font-weight:600;letter-spacing:.01em}
+.accounts .row .meta{gap:8px;font-size:12px;color:#a9c4d5}
+.accounts .row .meta b{font-size:11.5px}
+.accounts .row .meta b::before{content:"";display:inline-block;vertical-align:middle;width:2px;height:2px;margin:0 8px 2px 0;background:#7294a8}
+.accounts .row .tag{font:500 11.5px -apple-system,system-ui,sans-serif;color:#a7dff5;background:#3595ce1c}
+.accounts .row .current{color:#8cf4dc;background:#24988a3b}
+.accounts .row .pin{color:#f9bd79;stroke-width:2}
+.accounts .filter{min-height:42px;border-radius:9px;background:#071929;margin-top:11px}
+.accounts .avatar{width:39px;height:39px;box-shadow:0 0 0 1px #8ce4ff24,0 2px 5px #030e17aa}
+.accounts .shoal{bottom:0;opacity:.54}
+.accounts .row:active{background:#12455a}
+@media (min-width:660px){.accounts header,.accounts main{width:min(90%,720px);margin-inline:auto}}
+@media (prefers-reduced-motion:no-preference){
+  .accounts .tools,.accounts .row{transition:background-color .12s ease,filter .12s ease}
+  .accounts.list .shoal{animation:undertow .65s steps(8,end) 1}
+  @keyframes undertow{0%,100%{transform:translateY(0)}55%{transform:translateY(4px)}}
+}
 button{appearance:none;cursor:pointer;font:inherit;line-height:1.25;color:inherit;border:0;background:none;padding:0}
 button:focus-visible{outline:2px solid var(--ice);outline-offset:-2px}
 button:active{filter:brightness(1.25);background:#11354a}
@@ -20,8 +44,8 @@ header,main{margin:0 15px}
 header{display:flex;align-items:center;gap:8px;border-bottom:1px solid #305166;min-height:58px;position:relative}
 h1{font:normal 19px var(--pixel);margin:0;letter-spacing:.05em;line-height:1.4}
 .count{font:normal 13px var(--pixel);color:#90c9d7;flex:1}
-.tools::after{position:absolute;content:"";inset:-5px -3px}
-.tools{position:relative;width:35px;height:34px;display:grid;place-items:center;background:linear-gradient(160deg,#103348,#0b2234);border:1px solid #346277;border-radius:5px;color:#9cecf3;box-shadow:0 2px #020f1a}
+.tools::after{position:absolute;content:"";inset:-3px}
+.tools{position:relative;width:38px;height:38px;display:grid;place-items:center;background:linear-gradient(160deg,#103348,#0b2234);border:1px solid #346277;border-radius:5px;color:#9cecf3;box-shadow:0 2px #020f1a}
 .tools svg,.mark{width:19px;height:19px;fill:none;stroke:currentColor;stroke-linecap:round;stroke-width:1.7;stroke-linejoin:round}
 .surf{position:absolute;bottom:-1px;left:0;width:41px;fill:var(--ice)}
 main{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-bottom:max(38px,env(safe-area-inset-bottom));flex:1;-webkit-overflow-scrolling:touch}
@@ -167,6 +191,7 @@ function entry(row,index,accounts) {
   if(row.pinned){
     const pin=icon('pin');pin.setAttribute('aria-label','置顶');b.append(pin);
   }
+  if(row.current) b.setAttribute("aria-current","true");
   if(row.current) b.append(node('span','tag current','当前'));
   else if(row.warm) b.append(node('span','tag','已预热'));
   if(row.unread) {
@@ -181,6 +206,7 @@ function list(items,accounts) {
   search.type='search';
   search.placeholder=accounts?'搜索账号':'搜索对话';
   search.autocomplete='off';
+  search.setAttribute('aria-label',search.placeholder);
   filter.append(icon('search'),search);
   host.append(filter);
   const results=node('div','');

@@ -1,0 +1,109 @@
+name: Sharky 0.9.10 · WKWebView simulator regression
+run-name: Sharky 0.9.10 · iOS WKWebView and native gestures
+on:
+  push:
+    branches: [sharky-check/ios-0910-3db0275]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'Sharky0209/multi-agent-account-manager'
+    runs-on: macos-26
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen 2.49.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d ios-tools
+          echo "$RUNNER_TEMP/ios-tools/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Compile production gesture classes and UI tests
+        timeout-minutes: 5
+        run: |
+          xcodebuild -version
+          uname -m
+          xcrun simctl list runtimes
+          ls -d /Applications/Xcode*app
+          sed -i '' '/"ready" : "missing"/a\
+              self?.runWorldSmokeIfRequested(); self?.observeAnimationForTest()
+          ' scripts/ios-swipe-tests/Fixture.swift
+          sed -i '' '/"verified-selection" : "unverified"/a\
+                passWorldSmokeIfRequested()
+          ' scripts/ios-swipe-tests/Fixture.swift
+          cat scripts/ios-swipe-tests/NativeSmoke.swift >> scripts/ios-swipe-tests/Fixture.swift
+          SWIPE_PROJECT="$RUNNER_TEMP/simulator" bash scripts/ios-swipe-tests/run.sh --build-only
+      - name: Boot iOS for selected SDK
+        id: boot
+        timeout-minutes: 7
+        working-directory: ${{ runner.temp }}/simulator
+        run: |
+          id=$(cat device-id)
+          xcrun simctl list devices available | grep "$id"
+          xcrun simctl bootstatus "$id" -b
+          open -a Simulator --args -CurrentDeviceUDID "$id"
+      - name: Build the shipped web UI and capture full iOS Simulator frames
+        timeout-minutes: 7
+        run: |
+          node --version
+          npm ci --no-fund --no-audit
+          npm run build
+          SWIPE_PROJECT="$RUNNER_TEMP/simulator" bash scripts/ios-swipe-tests/capture.sh "$RUNNER_TEMP/album"
+      - name: Save iOS Simulator frames and metrics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-album
+          path: ${{ runner.temp }}/album/
+          retention-days: 7
+          if-no-files-found: warn
+      - name: WKWebView integration without the system UI test server
+        if: ${{ always() && steps.boot.outcome == 'success' }}
+        timeout-minutes: 6
+        working-directory: ${{ runner.temp }}/simulator
+        run: |
+          set -euo pipefail
+          id=$(cat device-id)
+          app="$PWD/build/Build/Products/Debug-iphonesimulator/SwipeCheck.app"
+          xcrun simctl install "$id" "$app"
+          for opts in "" "--skip-injection"; do
+            suffix=initial
+            if [[ -n "$opts" ]]; then suffix=recovery; fi
+            echo "$suffix:"
+            dir=$(xcrun simctl get_app_container "$id" local.sharky.SwipeCheck data)
+            test ! -e "$dir/Documents/probe-$suffix.txt"
+            xcrun simctl launch --terminate-running-process "$id" local.sharky.SwipeCheck --smoke $opts
+            for tick in $(seq 1 45); do
+              if grep -qsx 'PASS WKWebView' "$dir/Documents/probe-$suffix.txt"; then break; fi
+              sleep 1
+            done
+            if ! grep -x 'PASS WKWebView' "$dir/Documents/probe-$suffix.txt"; then
+              cat "$dir/Documents/probe-$suffix.txt" || true
+              xcrun simctl spawn "$id" log show --last 1m --predicate 'process == "SwipeCheck"' | tail -10 | cut -c1-320
+              exit 1
+            fi
+          done
+      - name: Native edge, full screen, protected content and WKContentWorld
+        if: ${{ always() && steps.boot.outcome == 'success' }}
+        timeout-minutes: 18
+        working-directory: ${{ runner.temp }}/simulator
+        run: |
+          xcodebuild test-without-building -scheme SwipeCheck -destination "platform=iOS Simulator,id=$(cat device-id)" -parallel-testing-enabled NO -derivedDataPath "$PWD/build" -test-timeouts-enabled YES -default-test-execution-time-allowance 180
+
+      - name: Collect local fixture frames only
+        if: always()
+        working-directory: ${{ runner.temp }}/simulator
+        run: |
+          dir=$(xcrun simctl get_app_container "$(cat device-id)" local.sharky.SwipeCheck data)
+          mkdir -p "$RUNNER_TEMP/frames"
+          cp "$dir"/Documents/native-*.png "$RUNNER_TEMP/frames/" || true
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: native-swipe-fixture
+          path: ${{ runner.temp }}/frames/*.png
+          if-no-files-found: warn
+          retention-days: 7
