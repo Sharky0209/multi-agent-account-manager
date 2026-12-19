@@ -39,11 +39,17 @@
   --polish-top-input:var(--polish-search);
   --polish-top-edge:var(--polish-line);
   padding-bottom:0;
-  padding-top:var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px));
+  --polish-system-top:max(env(safe-area-inset-top,0px),32px);
+  --polish-bar-top:var(--preview-safe-top,var(--polish-system-top));
+  padding-top:var(--polish-bar-top);
   /* The entire status inset and brand row share one continuous colour. */
   background:linear-gradient(180deg,var(--polish-crown) 0,
-    var(--polish-crown) calc(var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px)) + 59px),
+    var(--polish-crown) calc(var(--polish-bar-top) + 59px),
     var(--polish-canvas) 258px);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-platform="ios"] {
+  /* Match chat. A landscape iPhone can have side insets but no status bar. */
+  --polish-system-top:env(safe-area-inset-top,0px);
 }
 @supports (color:color-mix(in srgb,black,white)) {
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] {

@@ -58,9 +58,14 @@
   box-shadow:0 0 0 1px var(--polish-rule);border-radius:8px;
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer {
+  /* The shell already reserves the home indicator in the outer margin. */
+  padding-bottom:4px;
   background:linear-gradient(166deg,var(--polish-card),var(--polish-card-low));
   border:1px solid var(--polish-rule);border-radius:11px;
   box-shadow:0 -3px 15px #01091614,inset 0 1px #c2f6ff0a;
+}
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer {
+  margin-bottom:4px;padding-bottom:0;
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-workflow-bar {
   border:0;background:none;gap:3px;

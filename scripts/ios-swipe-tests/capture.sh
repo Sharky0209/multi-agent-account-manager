@@ -15,7 +15,7 @@ for scene in home group contacts me appearance empty loading; do
   xcrun simctl terminate "$id" "$app" 2>/dev/null || true
   node scripts/ios-swipe-tests/album.mjs "$scene" "$dir/fixture.js"
   printf '{}' > "$dir/frame-status.json"
-  xcrun simctl launch "$id" "$app" --album
+  xcrun simctl launch "$id" "$app" --album -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
   for tick in $(seq 1 40); do
     if grep -q '"name":' "$dir/frame-status.json"; then break; fi
     sleep 1

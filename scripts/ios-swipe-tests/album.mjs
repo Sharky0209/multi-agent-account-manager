@@ -72,6 +72,11 @@ async function check(name) {
     if(name==="group"){
       const rows=[...document.querySelectorAll(".group-composer > :is(.group-workflow-bar,.group-target-chips,.group-input-wrap)")];
       metrics.controls=rows.map(r=>Math.round(rect(r).height));
+      metrics.margin=parseFloat(getComputedStyle(query(".group-composer")).marginBottom);
+      metrics.sendGap=Math.round(innerHeight-rect(query("#group-send-btn")).bottom);
+      if(metrics.sendGap<metrics.margin || metrics.sendGap>metrics.margin+8) {
+        send({...metrics,error:"Duplicated or missing bottom space"});return;
+      }
       if(rows.length!==3 || rows.some(el=>rect(el).bottom>innerHeight+1)) throw Error("Composer outside screen");
     }
     if(name==="appearance"){
@@ -81,4 +86,4 @@ async function check(name) {
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
-writeFileSync(output,'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');
+writeFileSync(output,'try{localStorage.setItem("maam_language","zh-CN")}catch{}\n('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');

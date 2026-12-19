@@ -64,10 +64,46 @@ async function verifySavedSkin(open, platform) {
   await page.close();
 }
 
+// Override env(safe-area-inset-*) at the browser level. Injected styles can
+// hide a duplicated inset applied to both inner padding and outer margins.
+async function verifyInsets(open) {
+  for (const [width,height,top,bottom,side] of [[390,844,47,34,0],[844,390,0,21,47],[320,568,20,0,0]]) {
+    for (const group of [false,true]) {
+      const page = await open("ios",group,width,height,true);
+      const session = await page.context().newCDPSession(page);
+      await session.send("Emulation.setSafeAreaInsetsOverride",{insets:{top,bottom,left:side,right:side}});
+      const result = await page.evaluate(()=>{
+        const rect = s=>document.querySelector(s).getBoundingClientRect();
+        const send = document.querySelector("#group-send-btn");
+        const gap = ()=>Math.round(innerHeight-rect(send?"#group-send-btn":"button[data-mobile-tab]").bottom);
+        const bounds = {top:rect(".wx-mob-group-header,.wx-mob-header").top,
+          left:rect(".mobile-chat-back-btn,.mobile-im-title").left, gap:gap()};
+        if (send) {
+          document.documentElement.classList.add("ios-kb-open");
+          bounds.keyboard = gap();
+        } else bounds.end = rect(".mobile-bottom-nav").bottom;
+        return bounds;
+      });
+      assert.equal(result.top,top);
+      assert.ok(result.left>=side);
+      if (group) {
+        assert.equal(result.gap,Math.max(bottom,10)+6);
+        assert.ok(result.keyboard>=4 && result.keyboard<=8,JSON.stringify(result));
+      } else {
+        assert.equal(result.gap,bottom);
+        assert.equal(result.end,height);
+      }
+      await page.close();
+    }
+  }
+}
+
 // Use a real viewport, not an extra overlay that can conceal the last row.
 // Only the two insets are simulated. The tested layout and controls ship.
 export async function verifyMobileViews(open, shot, platform) {
   await verifySavedSkin(open,platform);
+  if (platform==="ios") await verifyInsets(open);
+  await verifyTidalUI(open,shot,platform);
   for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {
     const page = await open(platform, false, width, height, true);
     await page.addStyleTag({content: `
@@ -127,6 +163,9 @@ export async function verifyMobileViews(open, shot, platform) {
     const bad = await chat.locator(".group-auth-card,.group-error-box,.group-error-ops,.group-bubble,.group-input-row").evaluateAll(
       nodes=>nodes.filter(n=>n.scrollWidth>n.clientWidth+1).map(n=>[n.className,n.scrollWidth,n.clientWidth]));
     assert.deepEqual(bad,[], "overflow at "+width+" "+JSON.stringify(bad));
+    const aligned = await chat.locator(".group-input-row > :is(button,.composer-input-box)").evaluateAll(nodes =>
+      nodes.map(el=>Math.round(el.getBoundingClientRect().height)));
+    assert.deepEqual(aligned,Array(5).fill(platform==="android"?48:44));
     await verifyTaskDrawer(chat);
   }
   await chat.locator("#group-open-tasks-drawer-btn").click();
@@ -138,4 +177,71 @@ export async function verifyMobileViews(open, shot, platform) {
     return el.contains(document.elementFromPoint(r.x + r.width/2, r.y + r.height/2));
   }), "the template editor must open in front of the task drawer");
   await chat.close();
+}
+
+// Check the same mobile shell without the presentation flag, including fields
+// kept small for density. A snapshot must never restart a page transition.
+async function verifyTidalUI(open, shot, platform) {
+  const p = await open(platform,false,393,852,true);
+  const first = p.locator(".wx-mob-chat-row[data-switch-uuid='sample-0']");
+  const pin = first.locator(".wx-pin-btn");
+  assert.equal(await pin.getAttribute("aria-pressed"),"false");
+  assert.ok(await pin.locator("svg").isVisible());
+  assert.ok(await pin.evaluate(b=>{
+    const a=b.getBoundingClientRect();
+    const grip=b.closest(".wx-mob-chat-row").querySelector(".mob-drag-handle").getBoundingClientRect();
+    return a.width>=44 && a.height>=44 && a.right<=grip.left+1 &&
+      b.contains(document.elementFromPoint(a.x+a.width/2,a.y+a.height/2));
+  }));
+  await pin.click();
+  await p.locator("[data-chat-pinned='1'] .wx-pin-btn[aria-pressed='true']").waitFor();
+  assert.equal(await p.evaluate(()=>window.__sharkyCalls.some(c=>c.cmd==="switch_account")),false);
+  await shot(p,"tidal-pinned");
+  await pin.click();
+  await p.locator(".wx-mob-chat-row[data-switch-uuid='sample-0'][data-chat-pinned='0']").waitFor();
+  for (const width of [320,360,390,430]) {
+    await p.setViewportSize({width,height:812});
+    const result = await p.evaluate(()=>{
+      const one=s=>document.querySelector(s);
+      const rect=s=>one(s).getBoundingClientRect();
+      const reset=one(".wx-mob-chat-row .wx-quota-reset");
+      return [rect(".sharky-preview-wordmark").right<=rect(".mobile-sort-btn").left,
+        rect(".mobile-plus-btn").right<=innerWidth, reset.scrollWidth<=reset.clientWidth+1,
+        document.documentElement.scrollWidth<=innerWidth];
+    });
+    assert.ok(result.every(Boolean), "Home overflow "+width+" "+JSON.stringify(result));
+  }
+  await p.setViewportSize({width:393,height:852});
+  await p.locator("#mobile-messages-search").fill("远洋计划");
+  await p.locator(".empty-list").waitFor();
+  assert.ok(await p.locator(".empty-icon-circle").evaluate(e=>getComputedStyle(e).backgroundImage.includes("tidal-fin.svg")));
+  await shot(p,"tidal-empty");
+  await p.locator("#mobile-messages-search-clear").click();
+  await p.locator(".wx-mob-chat-row").first().waitFor();
+  await p.locator('[data-mobile-tab="me"]').click();
+  await p.locator("#settings-btn").click();
+  await shot(p,"tidal-general");
+  for (const tab of ["general","appearance"]) {
+    await p.locator('[data-settings-tab="'+tab+'"]').click();
+    for (const width of [320,360,375,393,430,768]) {
+      await p.setViewportSize({width,height:812});
+      const problems=await p.locator(".settings-tab-body,.appearance-seg,.appearance-seg-btn").evaluateAll(list=>
+        list.filter(el=>el.scrollWidth>el.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth]));
+      assert.deepEqual(problems,[],tab+" horizontal overflow at "+width+": "+JSON.stringify(problems));
+      if(tab==="appearance" && [320,393].includes(width))await shot(p,"tidal-settings-"+width);
+    }
+  }
+  for (const reduce of ["reduceMotion","performanceMode"]) {
+    await p.evaluate(key=>localStorage.setItem("sharky_appearance_v1",JSON.stringify({[key]:true})),reduce);
+    await p.reload();
+    await p.locator('[data-mobile-tab="contacts"]').click();
+    assert.deepEqual(await p.evaluate(()=>{
+      const nav=document.querySelector(".mobile-bottom-nav");
+      return [getComputedStyle(nav,"::after").animationName,
+        document.querySelector(".mobile-im-body").getAnimations().length,
+        document.querySelector(".mobile-nav-item.active .mobile-nav-icon").getAnimations().length];
+    }),["none",0,0],reduce);
+  }
+  await p.close();
+  console.log(JSON.stringify({suite:"tidal-album mobile",platform,pin:"independent",homeWidths:4,settingsWidths:6,motionModes:2}));
 }
