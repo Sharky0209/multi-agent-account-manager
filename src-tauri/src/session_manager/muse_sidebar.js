@@ -303,7 +303,19 @@
     return 2;
   }
 
-  function operate(action, fraction) {
+  function canBeginNativeDrag(point) {
+    if (!Array.isArray(point) || point.length !== 2 ||
+        !point.every(n => Number.isFinite(n) && n >= 0 && n < 1)) return false;
+    let el = document.elementFromPoint(point[0] * innerWidth, point[1] * innerHeight);
+    if (!el || el.closest('button,a,input,textarea,select,label,[contenteditable]:not([contenteditable="false"]),' +
+        '[role="button"],[role="tab"],[role="tablist"],[role="slider"],[role="textbox"]')) return false;
+    for (; el && el !== document.documentElement && el !== document.body; el = el.parentElement) {
+      if (/^(auto|scroll|overlay)$/.test(getComputedStyle(el).overflowX) &&
+          el.scrollWidth > el.clientWidth + 2) return false;
+    }
+    return true;
+  }
+  function operate(action, fraction, startPoint) {
     if (action === 'cancel') { stopPreview(); return 0; }
     if (blocked()) { stopPreview(); outcome('blocked-authentication'); return -2; }
     if (action === 'visible') {
@@ -326,6 +338,9 @@
     }
     if (action === 'open') return issueOpen();
     if (action === 'start') {
+      // R5 iOS sends normalized touch coordinates. Existing Android entry
+      // uses its existing native exclusions and the same nonce check.
+      if (startPoint !== undefined && !canBeginNativeDrag(startPoint)) return -3;
       stopPreview();
       if (stalePending()) pending = undefined;
       const now = performance.now();
@@ -369,9 +384,9 @@
   addEventListener('popstate', stopPreview);
   addEventListener('hashchange', stopPreview);
 
-  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce) => {
+  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint) => {
     if (documentNonce === null || issuedDocumentNonce !== documentNonce) return -4;
-    try { return operate(action, p); }
+    try { return operate(action, p, startPoint); }
     catch { stopPreview(); return -1; }
   }});
   window.__sharkySidebarReport = () => {

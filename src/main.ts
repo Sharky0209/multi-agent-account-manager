@@ -2327,17 +2327,39 @@ function effectiveSharkyStyle(): AppearanceConfig["style"] {
   return sharkyUiPreview ? "tidal-album" : appearanceConfig.style;
 }
 
+// Keep the approved pixel paths from public/sharky-ui-five/dock-*.svg
+// in the actual button DOM. WebKit does not need a second mask layer to reveal them.
+const TIDAL_MOBILE_DOCK_ART: Record<MobileTab, string> = {
+  messages: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h14v2h2v2h2v10h-2v2h-2v2H9v1H7v2H2v-3h1v-2H2v-2H1V6h2V4h2zm1 2v2H4v2H3v7h2v2h1v2H5v1h1v-1h2v-1h10v-2h3V7h-2V5h-2V4z"/><path d="M7 8h10v2H7zm0 5h7v2H7z"/></svg>`,
+  contacts: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M6 2h5v1h2v2h1v5h-1v2h-2v1H6v-1H4v-2H3V5h1V3h2zm1 2v1H5v5h2v1h3v-1h2V5h-2V4z"/><path d="M4 15h9v1h3v2h2v4h-2v-3h-2v-2H5v2H3v3H1v-4h2v-2h1zm13-12h4v2h2v5h-2v2h-4v-2h3V8h1V6h-1V5h-3zm2 12h2v2h2v5h-2v-4h-2z"/></svg>`,
+  me: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M8 2h8v2h2v2h1v4h-1v2h-2v2H8v-2H6v-2H5V6h1V4h2zm1 2v2H7v4h2v2h6v-2h2V6h-2V4z"/><path d="M6 15h12v1h2v2h2v4h-2v-3h-2v-2H6v2H4v3H2v-4h2v-2h2z"/></svg>`,
+};
+
+function mobileDockArtwork(kind: MobileTab, style: AppearanceConfig["style"]): string {
+  if (style === "tidal-album") return TIDAL_MOBILE_DOCK_ART[kind];
+  return kind === "messages" ? ICON_CHAT_BUBBLE : kind === "contacts" ? ICON_CONTACTS : ICON_ME;
+}
+
 function applyAppearance(): void {
   const rootEl = document.documentElement;
   const style = effectiveSharkyStyle();
   if (rootEl.dataset.sharkyStyle !== style) {
     rootEl.dataset.sharkyStyle = style;
-    // Switch only the wordmark, not the app shell, chat, or composer.
+    // Switch only the wordmark and dock artwork, not the app shell, chat, or composer.
     rootEl.querySelectorAll<HTMLElement>(".mobile-im-title [data-mobile-sharky-wordmark]").forEach((mark) => {
       if (mark.dataset.mobileSharkyWordmark === style) return;
       const template = document.createElement("template");
       template.innerHTML = mobileSharkyWordmark();
       mark.replaceWith(template.content);
+    });
+    rootEl.querySelectorAll<HTMLElement>("[data-mobile-dock-art]").forEach((art) => {
+      const kind = art.dataset.mobileDockArt;
+      if (kind !== "messages" && kind !== "contacts" && kind !== "me") return;
+      const previous = art.querySelector(":scope > svg");
+      if (!previous) return;
+      const template = document.createElement("template");
+      template.innerHTML = mobileDockArtwork(kind, style);
+      previous.replaceWith(template.content);
     });
   }
   rootEl.style.setProperty("--primary", appearanceConfig.accent);
@@ -15496,15 +15518,15 @@ function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
   return `
           <nav class="mobile-bottom-nav" aria-label="${tHtml("主导航")}">
             <button aria-current="${tab === "messages" ? "page" : "false"}" class="mobile-nav-item ${tab === "messages" ? "active" : ""}" data-mobile-tab="messages" type="button">
-              <span class="mobile-nav-icon">${ICON_CHAT_BUBBLE}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-icon" data-mobile-dock-art="messages">${mobileDockArtwork("messages", effectiveSharkyStyle())}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("消息")}</span>
             </button>
             <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
-              <span class="mobile-nav-icon">${ICON_CONTACTS}</span>
+              <span class="mobile-nav-icon" data-mobile-dock-art="contacts">${mobileDockArtwork("contacts", effectiveSharkyStyle())}</span>
               <span class="mobile-nav-label">${tHtml("联系人")}</span>
             </button>
             <button aria-current="${tab === "me" ? "page" : "false"}" class="mobile-nav-item ${tab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
-              <span class="mobile-nav-icon">${ICON_ME}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
+              <span class="mobile-nav-icon" data-mobile-dock-art="me">${mobileDockArtwork("me", effectiveSharkyStyle())}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("我")}</span>
             </button>
           </nav>

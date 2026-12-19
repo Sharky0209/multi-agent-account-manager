@@ -23,14 +23,25 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] {
   /* A single underlying palette through the exposed safe space, title,
      search and tabs. The native status bar itself is outside this view. */
-  --polish-top-field:color-mix(in srgb,var(--polish-crown) 76%,var(--polish-canvas));
-  --polish-top-control:color-mix(in srgb,var(--polish-control) 74%,var(--polish-crown));
-  --polish-top-input:color-mix(in srgb,var(--polish-search) 71%,var(--polish-top-field));
-  --polish-top-edge:color-mix(in srgb,var(--polish-line) 76%,var(--polish-crown));
+  /* Older iOS WebKit can store unsupported color-mix tokens in a custom
+     property, then drop the consumer background at computed-value time. */
+  --polish-top-field:var(--polish-crown);
+  --polish-top-control:var(--polish-control);
+  --polish-top-input:var(--polish-search);
+  --polish-top-edge:var(--polish-line);
+  padding-bottom:0;
   padding-top:var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px));
   background:
     radial-gradient(ellipse 108% 260px at 22% -38px,var(--polish-glow),transparent 94%),
     linear-gradient(180deg,var(--polish-crown) 0,var(--polish-top-field) 134px,var(--polish-canvas) 258px);
+}
+@supports (color:color-mix(in srgb,black,white)) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] {
+    --polish-top-field:color-mix(in srgb,var(--polish-crown) 76%,var(--polish-canvas));
+    --polish-top-control:color-mix(in srgb,var(--polish-control) 74%,var(--polish-crown));
+    --polish-top-input:color-mix(in srgb,var(--polish-search) 71%,var(--polish-top-field));
+    --polish-top-edge:color-mix(in srgb,var(--polish-line) 76%,var(--polish-crown));
+  }
 }
 :root[data-sharky-style="tidal-album"] #app :is(.mobile-im-shell,.sharky-group-screen)[data-skin="sharky-v92"] :is(.wx-mob-header,.wx-chat-filter-bar.is-mobile,.mobile-im-body,.mobile-im-scroll) {
   background:transparent;box-shadow:none;
@@ -150,13 +161,15 @@
   background:linear-gradient(180deg,var(--polish-crown),var(--polish-card));border-color:var(--polish-soft-line);
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav {
-  --polish-system-bottom:var(--nav-safe-bottom,env(safe-area-inset-bottom,0px));
+  --polish-system-bottom:max(0px,env(safe-area-inset-bottom,0px),var(--nav-safe-bottom,0px));
   /* After the original shoreline is inside the safe inset, use only the
      spare bottom padding of the entire dock row (up to 5px). The visible
      top edge, glyphs, labels and original shoreline move the same amount.
      The lower touch edge and native inset stay unchanged. */
   --polish-dock-shift:clamp(0px,calc(var(--polish-system-bottom) - var(--polish-trim)),var(--polish-shift-limit,5px));
-  --polish-dock-below-buttons:max(var(--polish-system-bottom),var(--polish-trim));
+  /* The wave is artwork, not a second safe-area spacer. A zero-inset
+     viewport leaves zero padding below the controls; the wave still paints. */
+  --polish-dock-below-buttons:var(--polish-system-bottom);
   --polish-dock-tail:max(0px,calc(var(--polish-system-bottom) - var(--polish-trim) - var(--polish-dock-shift)));
   position:relative;isolation:isolate;padding-bottom:var(--polish-dock-below-buttons);
   background:linear-gradient(180deg,var(--polish-dock),var(--polish-dock-deep));border-top:1px solid var(--polish-line);
@@ -168,13 +181,13 @@
      crest; the safe inset only decides where the continuous fill crops. */
   content:"";position:absolute;inset:auto 0 0;
   height:calc(var(--polish-trim) + var(--polish-dock-tail));
-  background:url("/sharky-ui-five/tidal-water.svg") center top/100% calc(4 * var(--polish-trim)) no-repeat;
+  background:url("/sharky-ui-five/tidal-water.svg") center top/100% max(100%,calc(4 * var(--polish-trim))) no-repeat;
   z-index:0;pointer-events:none;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
     /* Only one scene moves: crest, surface and small ripples stay together. */
-    background-size:calc(100% + 20px) calc(4 * var(--polish-trim));
+    background-size:calc(100% + 20px) max(100%,calc(4 * var(--polish-trim)));
     animation:sharky-tide-drift 6s steps(8,end) infinite;
   }
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell::before {
@@ -261,21 +274,11 @@
   mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Cpath d='M8 2h2v1h1v5h5v2h-1v1h-4v5H8v-1H7v-4H2V8h1V7h4V3h1z'/%3E%3C/svg%3E");
 }
 
-/* One 24px grid, three distinct silhouettes. Original DOM and labels remain. */
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="messages"] { --dock-glyph:url("/sharky-ui-five/dock-messages.svg"); }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="contacts"] { --dock-glyph:url("/sharky-ui-five/dock-contacts.svg"); }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item[data-mobile-tab="me"] { --dock-glyph:url("/sharky-ui-five/dock-me.svg"); }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-icon > svg { opacity:0; }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-icon::before {
-  content:"";position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);
-  width:22px;height:22px;pointer-events:none;
-  background:var(--polish-muted);
-  -webkit-mask:var(--dock-glyph) center/contain no-repeat;
-  mask:var(--dock-glyph) center/contain no-repeat;
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-icon[data-mobile-dock-art] > svg {
+  display:block;width:22px;height:22px;color:var(--polish-muted);
 }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon::before {
-  background:linear-gradient(var(--polish-ink),var(--polish-aqua));
-  filter:drop-shadow(0 0 3px var(--polish-aqua-soft));
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon[data-mobile-dock-art] > svg {
+  color:var(--polish-aqua);filter:drop-shadow(0 0 3px var(--polish-aqua-soft));
 }
 
 /* Keep both style options usable on narrow mobile settings. */

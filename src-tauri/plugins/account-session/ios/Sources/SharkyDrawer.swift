@@ -75,11 +75,12 @@ private let museSidebarProbe = #"""
   private weak var host: UIView?
   private let overlay = UIView()
   private let shade = UIButton(type: .custom)
+  // Native progress only. This view never contains or stands in for a conversation.
+  private let leftProgressCue = UIView(frame: .zero)
   private let sheet: WKWebView
   private let html: String
   private var ready = false
   private var left: UIPanGestureRecognizer!
-  private var right: UIScreenEdgePanGestureRecognizer!
   private var closePan: UIPanGestureRecognizer!
   private var progress: CGFloat = 0
   private var mode = ""
@@ -105,7 +106,6 @@ private let museSidebarProbe = #"""
     left.maximumNumberOfTouches = 1
     left.delegate = self
     host.addGestureRecognizer(left)
-    right = edge(.right, in: host)
     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     closePan.delegate = self
     sheet.addGestureRecognizer(closePan)
@@ -114,6 +114,12 @@ private let museSidebarProbe = #"""
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     overlay.clipsToBounds = true
     host.addSubview(overlay)
+    leftProgressCue.backgroundColor = Ocean.cyan
+    leftProgressCue.layer.cornerRadius = 2
+    leftProgressCue.isHidden = true
+    leftProgressCue.isUserInteractionEnabled = false
+    leftProgressCue.accessibilityElementsHidden = true
+    host.addSubview(leftProgressCue)
     overlay.addSubview(shade)
     overlay.addSubview(sheet)
     shade.backgroundColor = UIColor.black.withAlphaComponent(0.62)
@@ -127,14 +133,6 @@ private let museSidebarProbe = #"""
     sheet.loadHTMLString(html, baseURL: nil)
   }
 
-  private func edge(_ side: UIRectEdge, in view: UIView) -> UIScreenEdgePanGestureRecognizer {
-    let pan = UIScreenEdgePanGestureRecognizer(target: self, action: #selector(drag(_:)))
-    pan.edges = side
-    pan.delegate = self
-    view.addGestureRecognizer(pan)
-    return pan
-  }
-
   func reset(muse: Bool) {
     invalidateOfficialNavigation()
     probing = false
@@ -145,12 +143,12 @@ private let museSidebarProbe = #"""
     progress = 0
     overlay.isHidden = true
     left.isEnabled = muse
-    right.isEnabled = true
     paint()
   }
 
   func layout() {
     guard let host = host else { return }
+    if mode == "accounts" { clearLeftProgressCue() }
     overlay.frame = host.bounds
     shade.frame = overlay.bounds
     sheet.bounds = CGRect(x: 0, y: 0, width: width, height: host.bounds.height)
@@ -168,8 +166,7 @@ private let museSidebarProbe = #"""
         start >= 0 && start <= 36 && v.x > max(0, 1.35 * abs(v.y))
     }
     guard abs(v.x) > abs(v.y) else { return false }
-    if pan === closePan { return !overlay.isHidden && direction * v.x < 0 }
-    return overlay.isHidden && !probing && pan === right && v.x < 0
+    return pan === closePan && !overlay.isHidden && direction * v.x < 0
   }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -183,17 +180,39 @@ private let museSidebarProbe = #"""
     return false
   }
 
-  func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
-                         shouldBeRequiredToFailBy otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-    return gestureRecognizer === right && otherGestureRecognizer === page?()?.scrollView.panGestureRecognizer
-  }
-
   private weak var officialPage: WKWebView?
   private var officialURL: URL?
   private var officialDocumentNonce: String?
   private weak var preparedOfficialPage: WKWebView?
   private var preparedOfficialNonce: String?
   private var officialDocumentRevision: UInt64 = 0
+
+  // A finger can reach the left rail before WK has acknowledged the bridge.
+  // Keep that gesture strictly tied to its original view, URL and revision.
+  private final class LeftSwipe {
+    weak var page: WKWebView?
+    let url: URL
+    let revision: UInt64
+    let entryRequestId: UInt64
+    let point: CGPoint
+    let bindingDeadline: TimeInterval
+    var progress: CGFloat = 0
+    var request: UInt64?
+    var startResult: Int?
+    var moveSequence: UInt64 = 0
+    var webPreview = false
+    var committed = false
+
+    init(page: WKWebView, url: URL, revision: UInt64, entryRequestId: UInt64, point: CGPoint) {
+      self.page = page
+      self.url = url
+      self.revision = revision
+      self.entryRequestId = entryRequestId
+      self.point = point
+      self.bindingDeadline = ProcessInfo.processInfo.systemUptime + 0.9
+    }
+  }
+  private var leftSwipe: LeftSwipe?
 
   // Called by the owning controller when a page commits/finishes or an
   // existing same-session page is restored. This read never opens a panel.
@@ -203,7 +222,7 @@ private let museSidebarProbe = #"""
           host == "muse.ai" || host == "www.muse.ai" else { return }
     let revision = officialDocumentRevision
     web.evaluateJavaScript("window.__sharkySidebarDocumentNonce || null") { [weak self, weak web] result, _ in
-      guard let self = self, let web = web, self.page?() === web,
+      guard let self = self, let web = web, self.page?() === web, web.url == url,
             self.officialDocumentRevision == revision,
             let nonce = result as? String, nonce.utf8.count == 32,
             nonce.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return }
@@ -212,12 +231,13 @@ private let museSidebarProbe = #"""
     }
   }
 
-  private func script(_ action: String, _ done: ((Int) -> Void)? = nil) {
+  private func script(_ action: String, startPoint: CGPoint? = nil, _ done: ((Int) -> Void)? = nil) {
     guard let web = officialPage, let url = officialURL, let nonce = officialDocumentNonce,
           page?() === web, web.url == url else { done?(-1); return }
     // A queued WK evaluation cannot be recalled by didStart. The receiver
     // checks the captured token in its own document before taking any action.
-    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)') : -4"
+    let point = startPoint.map { ",[\(Double($0.x)),\(Double($0.y))]" } ?? ""
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point)) : -4"
     web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
       guard let self = self, let web = web, self.page?() === web,
             self.officialPage === web, self.officialURL == url, self.officialDocumentNonce == nonce,
@@ -228,6 +248,7 @@ private let museSidebarProbe = #"""
 
   private func finishOfficial(_ id: UInt64, opened: Bool, report: Bool = true) {
     guard probing && requestId == id else { return }
+    clearLeftProgressCue()
     if !opened { script("cancel") }
     officialPage = nil
     officialURL = nil
@@ -286,6 +307,8 @@ private let museSidebarProbe = #"""
 
   func invalidateOfficialNavigation() {
     officialDocumentRevision &+= 1
+    leftSwipe = nil
+    clearLeftProgressCue()
     preparedOfficialPage = nil
     preparedOfficialNonce = nil
     guard probing && mode == "officialMuse" else { return }
@@ -309,6 +332,8 @@ private let museSidebarProbe = #"""
     overlay.isHidden = false
     fetch()
   }
+
+  func allowsAccountSwipe() -> Bool { overlay.isHidden && !probing && leftSwipe == nil }
 
   func accounts() {
     if probing { script("cancel"); probing = false }
@@ -406,41 +431,147 @@ private let museSidebarProbe = #"""
     }
   }
 
-  @objc private func drag(_ pan: UIPanGestureRecognizer) {
-    let opening = pan !== closePan
-    if pan === left {
-      let x = pan.translation(in: host).x
-      switch pan.state {
-      case .began:
-        guard startOfficial() != nil else { return }
-        host?.endEditing(true)
-        script("start")
-      case .changed:
-        guard probing else { return }
-        update(x / max(width, 1))
-        script("move")
-      case .ended, .cancelled, .failed:
-        guard probing else { return }
-        let id = requestId
-        let threshold = max(36, min(68, width * 0.21))
-        if pan.state == .ended && x >= threshold {
-          openOfficial(id, action: "finish", remaining: 20)
-          watchOfficial(id)
-        } else { finishOfficial(id, opened: false, report: false) }
-      default: break
+  private func ownsLeftSwipe(_ swipe: LeftSwipe) -> Bool {
+    leftSwipe === swipe && overlay.isHidden && swipe.page != nil && page?() === swipe.page
+      && swipe.page?.url == swipe.url && officialDocumentRevision == swipe.revision
+      && requestId == (swipe.request ?? swipe.entryRequestId)
+  }
+
+  private func clearLeftProgressCue() {
+    leftProgressCue.isHidden = true
+    leftProgressCue.frame = .zero
+  }
+
+  private func drawLeftProgressCue(_ swipe: LeftSwipe) {
+    // Let a real mounted Muse panel supply the preview as soon as it can.
+    // Until then show only a thin, passive indication of finger displacement.
+    guard let host = host, ownsLeftSwipe(swipe), !swipe.committed, !swipe.webPreview,
+          let status = swipe.startResult, status >= 0,
+          swipe.progress > 0, host.bounds.height >= 48 else { clearLeftProgressCue(); return }
+    let length = min(96, max(5, swipe.progress * width))
+    let y = min(max(20, swipe.point.y * host.bounds.height), host.bounds.height - 20)
+    leftProgressCue.frame = CGRect(x: 6, y: y - 2, width: length, height: 4)
+    leftProgressCue.alpha = swipe.progress >= 0.22 ? 0.88 : 0.60
+    host.bringSubviewToFront(leftProgressCue)
+    leftProgressCue.isHidden = false
+  }
+
+  private func moveLeftPreview(_ swipe: LeftSwipe) {
+    guard ownsLeftSwipe(swipe), !swipe.committed, let status = swipe.startResult, status >= 0 else { return }
+    update(swipe.progress)
+    drawLeftProgressCue(swipe)
+    swipe.moveSequence &+= 1
+    let sequence = swipe.moveSequence
+    script("move") { [weak self, weak swipe] result in
+      guard let self = self, let swipe = swipe, self.ownsLeftSwipe(swipe), !swipe.committed,
+            swipe.moveSequence == sequence else { return }
+      if result < 0 { swipe.startResult = result; self.clearLeftProgressCue(); return }
+      swipe.webPreview = result == 1
+      self.drawLeftProgressCue(swipe)
+    }
+  }
+
+  private func tryLeftBinding(_ swipe: LeftSwipe) {
+    guard ownsLeftSwipe(swipe), swipe.request == nil else { return }
+    if let id = startOfficial() {
+      swipe.request = id
+      update(swipe.progress)
+      script("start", startPoint: swipe.point) { [weak self, weak swipe] status in
+        guard let self = self, let swipe = swipe, self.ownsLeftSwipe(swipe), self.probing else { return }
+        swipe.startResult = status
+        swipe.webPreview = status == 1
+        if status < 0 {
+          self.clearLeftProgressCue()
+          // -3 is an interactive or horizontal gesture, not a failed drawer.
+          if swipe.committed { self.completeLeftSwipe(swipe) }
+          return
+        }
+        if swipe.committed { self.completeLeftSwipe(swipe) }
+        else { self.moveLeftPreview(swipe) }
       }
       return
     }
+    guard ProcessInfo.processInfo.systemUptime < swipe.bindingDeadline else {
+      if swipe.committed { completeLeftSwipe(swipe) }
+      return
+    }
+    if let web = swipe.page { prepareOfficialDocument(web) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self, weak swipe] in
+      if let swipe = swipe { self?.tryLeftBinding(swipe) }
+    }
+  }
+
+  private func completeLeftSwipe(_ swipe: LeftSwipe, timedOut: Bool = false) {
+    guard ownsLeftSwipe(swipe), swipe.committed else { return }
+    if let id = swipe.request {
+      guard let status = swipe.startResult ?? (timedOut ? -4 : nil) else { return }
+      leftSwipe = nil
+      if status >= 0 {
+        // No fallback navigation: after commit the only action is the
+        // same-document official menu, once, followed by real row verification.
+        openOfficial(id, action: "finish", remaining: 20)
+        watchOfficial(id)
+      } else {
+        finishOfficial(id, opened: false, report: status != -3)
+      }
+    } else if timedOut || ProcessInfo.processInfo.systemUptime >= swipe.bindingDeadline {
+      leftSwipe = nil
+      officialUnavailable?()
+    }
+  }
+
+  private func dragOfficial(_ pan: UIPanGestureRecognizer) {
+    guard let host = host else { return }
+    let translation = pan.translation(in: host)
     switch pan.state {
     case .began:
-      if pan === right { begin("accounts") }
+      guard leftSwipe == nil, let web = page?(), let url = web.url, url.scheme == "https",
+            ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? ""),
+            host.bounds.width > 0, host.bounds.height > 0 else { return }
+      let location = pan.location(in: host)
+      let start = CGPoint(x: (location.x - translation.x) / host.bounds.width,
+                          y: (location.y - translation.y) / host.bounds.height)
+      let swipe = LeftSwipe(page: web, url: url, revision: officialDocumentRevision,
+                           entryRequestId: requestId, point: start)
+      leftSwipe = swipe
+      tryLeftBinding(swipe)
     case .changed:
-      update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
+      guard let swipe = leftSwipe, ownsLeftSwipe(swipe) else { return }
+      swipe.progress = max(0, min(1, translation.x / max(width, 1)))
+      moveLeftPreview(swipe)
+    case .ended, .cancelled, .failed:
+      clearLeftProgressCue()
+      guard let swipe = leftSwipe else { return }
+      guard ownsLeftSwipe(swipe) else { leftSwipe = nil; return }
+      let threshold = max(36, min(68, width * 0.21))
+      guard pan.state == .ended, translation.x >= threshold else {
+        leftSwipe = nil
+        if let id = swipe.request { finishOfficial(id, opened: false, report: false) }
+        return
+      }
+      swipe.committed = true
+      completeLeftSwipe(swipe)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 1.1) { [weak self, weak swipe] in
+        if let swipe = swipe { self?.completeLeftSwipe(swipe, timedOut: true) }
+      }
+    default: break
+    }
+  }
+
+  @objc private func drag(_ pan: UIPanGestureRecognizer) {
+    if pan === left {
+      dragOfficial(pan)
+      return
+    }
+    guard pan === closePan else { return }
+    switch pan.state {
+    case .changed:
+      update(1 + direction * pan.translation(in: host).x / max(width, 1))
     case .ended, .cancelled, .failed:
       if pan.state == .ended {
-        update((opening ? 0 : 1) + direction * pan.translation(in: host).x / max(width, 1))
+        update(1 + direction * pan.translation(in: host).x / max(width, 1))
       }
-      animate(to: (pan.state == .ended ? progress > 0.5 : !opening) ? 1 : 0)
+      animate(to: (pan.state == .ended ? progress > 0.5 : true) ? 1 : 0)
     default: break
     }
   }
