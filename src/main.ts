@@ -21,6 +21,8 @@ import "./styles.css";
 import "./ocean.css";
 import "./sharky-v92.css";
 import "./sharky-ui-five-preview.css";
+import "./sharky-tidal-chat.css";
+import "./sharky-tidal-settings.css";
 
 // Keep the old review URL as a non-persistent preview, distinct from Settings.
 const sharkyUiPreviewParam = new URLSearchParams(location.search).get("sharky-ui-preview");
@@ -2348,7 +2350,7 @@ function applyAppearance(): void {
   if (rootEl.dataset.sharkyStyle !== style) {
     rootEl.dataset.sharkyStyle = style;
     // Switch only the wordmark and dock artwork, not the app shell, chat, or composer.
-    rootEl.querySelectorAll<HTMLElement>(".mobile-im-title [data-mobile-sharky-wordmark]").forEach((mark) => {
+    rootEl.querySelectorAll<HTMLElement>("[data-mobile-sharky-wordmark]").forEach((mark) => {
       if (mark.dataset.mobileSharkyWordmark === style) return;
       const template = document.createElement("template");
       template.innerHTML = mobileSharkyWordmark();
@@ -11732,6 +11734,16 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
   `;
 }
 
+function mobilePinControl(id: string, pinned: boolean): string {
+  const action = pinned ? tHtml("取消置顶") : tHtml("置顶会话");
+  return `<button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}"
+    aria-label="${action}" aria-pressed="${pinned}" title="${action}" type="button">
+    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">
+      <path d="M6 3h8l-1 2v4l3 3v1H4v-1l3-3V5Z"/><path d="M10 13v5"/>
+    </svg><span class="pin-caption">${pinned ? tHtml("已置顶") : tHtml("置顶")}</span>
+  </button>`;
+}
+
 function renderMobileMessagesTab(state: ManagerSnapshot): string {
   const conflictsHtml = renderConflictsHtml(state);
   const q = mobileMessagesQuery.trim().toLowerCase();
@@ -11813,7 +11825,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview ${hasNeedsAuth ? "warn" : ""}">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${mobilePinControl(id, pinned)}
             </div>
           </div>
           ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
@@ -11897,7 +11909,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             <div class="wx-chat-sub">
               ${compactQuota ? renderSidebarQuotaStrip(acc, sidebarQuota) : messagePreview(state, acc, preview, presence.state === "limited" ? "limited" : isAlertSub ? "warn" : "")}
               <span class="wx-chat-sub-ops">
-                <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+                ${mobilePinControl(id, pinned)}
                 ${
                   acc.authState === "logged_out"
                     ? `<button class="wx-mob-del-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("移除该账号")}" type="button">${ICON_TRASH}</button>`
@@ -11962,7 +11974,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
             </div>
             <div class="wx-chat-sub">
               <span class="wx-chat-preview">${escapeHtml(preview)}</span>
-              <button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}" title="${pinned ? t("取消置顶") : t("置顶会话")}" type="button">${pinned ? t("已置顶") : t("置顶")}</button>
+              ${mobilePinControl(id, pinned)}
             </div>
           </div>
           ${canDragMobChatRow(pinned) ? `<button class="mob-drag-handle" data-mob-chat-drag-id="${escapeHtml(id)}" data-mob-chat-pinned="${pinned ? "1" : "0"}" title="${tHtml("长按拖动排序")}" aria-label="${tHtml("长按拖动排序")}" type="button">${ICON_GRIP_SIX}</button>` : ""}
@@ -12296,7 +12308,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
               <button id="open-account-btn" class="me-profile-card is-clickable" type="button">
                 ${renderAppLogo("me-profile-logo")}
                 <div class="me-profile-meta">
-                  <div class="me-profile-name">${sharkyWordmark()}</div>
+                  <div class="me-profile-name">${mobileSharkyWordmark()}</div>
                   <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
                 </div>
                 <span class="me-login-cta">${tHtml("登录")}</span>
@@ -16634,15 +16646,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       render();
       // Animate only on explicit navigation. A snapshot or a quota update
       // must not re-trigger the transition or move the scroll position.
-      if (!matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (!appearanceConfig.reduceMotion && !appearanceConfig.performanceMode &&
+          !matchMedia("(prefers-reduced-motion: reduce)").matches) {
         document.querySelector(".mobile-im-body")?.animate?.([
           { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
           { opacity: 1, transform: "none" },
         ], { duration: 190, easing: "cubic-bezier(.2,.74,.2,1)" });
         document.querySelector(".mobile-nav-item.active .mobile-nav-icon")?.animate?.([
-          { transform: "translateY(2px)" }, { transform: "translateY(-2px)" },
+          { transform: "translateY(2px) scale(.93)" }, { transform: "translateY(-2px) scale(1.06)" },
           { transform: "none" },
-        ], { duration: 240, easing: "ease-out" });
+        ], { duration: 235, easing: "cubic-bezier(.19,.76,.3,1)" });
       }
     });
   });
@@ -26633,6 +26646,18 @@ function shouldDeferStateChangedWhileModalOpen(
 }
 
 async function bootstrap(): Promise<void> {
+  if (effectiveSharkyStyle() === "tidal-album") {
+    // Don't flash a splash on warm launches or delay the first usable frame.
+    window.setTimeout(() => {
+      const host = document.getElementById("app");
+      if (snapshot || !host || host.childElementCount) return;
+      host.innerHTML = `<div class="sharky-startup" role="status">
+        <div class="tidal-fin" aria-hidden="true"></div>
+        ${mobileSharkyWordmark()}<span>${tHtml("正在加载…")}</span>
+        <div class="tidal-loading-bars" aria-hidden="true"><i></i><i></i><i></i></div>
+      </div>`;
+    }, 240);
+  }
   document.addEventListener(
     "compositionstart",
     () => {

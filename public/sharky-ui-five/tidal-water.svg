@@ -25,10 +25,15 @@
   <path d="M0 12h17v-2h17V8h16v2h17v2h23v-1h16V9h11V7h12V5h15V3h19v3h12v3h18v3h23v-1h19v2h20v-2h11V8h11V5h12V3h10V1h26v2h12v3h14v3h13v1h9v3h21V76H0Z" fill="url(#surface)"/>
   <path d="M0 14h22v-2h13v-1h14v1h17v2h18v-1h8v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h21v1h11v-1h16v-1h18v-2h15V8h14V6h16v1h12v2h17v3h11v2h18v1h11v-2h9v2h21V76H0Z" fill="url(#water)"/>
   <path d="M0 14H22v-2h13v-1h14m36 2h7v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h9m47 0h9v-1h16v-2h14V8h14V6h16v1h12v2h17v3h11m24 2h11m13 1h10v-2h7" fill="none" stroke="url(#foam)" stroke-width="1"/>
-  <path d="M133 2h4v1h-4zm-20 3h3v1h-3zm206-3h4v1h-4zm14 4h3v1h-3zm-278 3h2v1h-2zm174 6h5v1h-5z" fill="#c5f7eb" opacity=".47"/>
+  <path d="M133 2h4v1h-4zm-20 3h3v1h-3zm206-3h4v1h-4zm14 4h3v1h-3zm-278 3h2v1h-2zm174 6h5v1h-5z" fill="#c5f7eb" opacity=".64"/>
   <g fill="none" stroke-linecap="butt" stroke-width="1">
     <path d="M13 18h18m82 2h12m56-2h9m61 2h16m67-1h13" stroke="#d5f6ef" opacity=".25"/>
     <path d="M47 22h13m100 4h16m51-4h10m44 7h14m64-6h18" stroke="#a0e1dd" opacity=".20"/>
     <path d="M5 31h7m76-5h15m126 7h9m56-9h11m73 9h8" stroke="#93cbd5" opacity=".16"/>
   </g>
+  <!-- Tiny tips at the outer margins leave the Home indicator clear. -->
+  <path fill="#c26032" d="M9 16v-4H6V9H4V6h2v2h2v2h1V5h2v4h2V7h2v4h-2v1h-2v4Z"/>
+  <path fill="#ffba69" d="M4 5h2v2H4zM9 4h2v3H9zM13 6h2v2h-2z"/>
+  <path fill="#93f4e4" d="M18 7h2v1h-2zM304 1h7v1h-7zM278 6h6v1h-6zM132 4h8v1h-8zM333 3h3v1h-3z"/>
+  <path fill="#37b4c0" d="M375 16v-5h-2V9h-2V6h2v2h2v2h1V7h2v5h2v-2h2v4h-4v2z"/>
 </svg>

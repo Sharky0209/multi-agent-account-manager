@@ -69,10 +69,28 @@ internal class SharkyTide(context: Context) : View(context) {
             pixel(x - cell, y, cell, if ((seed + phase / 2) % 6 == 0) 2 else 1, 224)
             if (seed % 3 != 0) pixel(x - cell*2, y, cell, 1, 140)
             if (seed % 5 == 1) pixel(x, y, cell*.6f, 3, 225)
+            // Match the iOS trailing flecks using only swipe progress.
+            if (seed % 3 == 1) {
+                val lag = (seed + phase / 2) % 7
+                val end = minOf(x + (lag + 1) * cell, width - cell)
+                pixel(end, y, cell * (if (lag < 3) .6f else .4f),
+                    if (seed % 11 == 0) 4 else 2, (8 - lag) * 255 / 20)
+            }
             if (seed % 2 == 0) {
                 val age = (seed + phase) % 17
                 val tint = if (seed % 17 == 0) 4 else if (seed % 3 == 1) 3 else 2
-                pixel(x - cell*(age+2), y - cell*((age+i%3)/4), cell*(if (age>9) .4f else .8f), tint, (17-age)*14)
+                val px = x - cell * (age + 2)
+                val lift = age * (16 - age) * (2 + i % 3) / 45
+                val py = y - cell * lift
+                val opacity = (17 - age) * 14
+                pixel(px, py, cell * (if (age > 9) .4f else .8f), tint, opacity)
+                if (seed % 29 == 0 && age < 10) {
+                    val arm = cell * .6f
+                    pixel(px - arm, py, arm, tint, opacity)
+                    pixel(px + cell * .8f, py, arm, tint, opacity)
+                    pixel(px, py - arm, arm, tint, opacity)
+                    pixel(px, py + cell * .8f, arm, tint, opacity)
+                }
             }
         }
     }

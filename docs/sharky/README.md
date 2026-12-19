@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.10 潮汐相簿 B
+
+[iOS 模拟器截图、交互回归和真机待验](v0910.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.10-sharky)
+
+本轮保留原有页面结构和手势。首页的图钉与拖动柄分开响应，群聊输入区只预留一次 Home 手势区，切号的浪沿与粒子跟随手指进度。首次安装默认使用潮汐相簿，已有经典外观偏好继续生效。
+
 ## 0.9.9 全屏切号与 Muse 官方入口
 
 [相对 0.9.8 的改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/fb93db7...v0.9.9-sharky) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.9-sharky)

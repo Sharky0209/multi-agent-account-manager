@@ -14,7 +14,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
   func application(_ application: UIApplication,
                    didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
     let main = UIWindow(frame: UIScreen.main.bounds)
+    #if targetEnvironment(simulator)
+    if ProcessInfo.processInfo.arguments.contains("--album") {
+      main.rootViewController = AlbumCapture()
+    } else {
+      main.rootViewController = Fixture()
+    }
+    #else
     main.rootViewController = Fixture()
+    #endif
     window = main
     main.makeKeyAndVisible()
     return true
