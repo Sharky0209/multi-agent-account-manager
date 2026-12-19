@@ -363,9 +363,9 @@ impl SessionManager {
     mode: &str,
     effective_dark: bool,
   ) -> Result<(), String> {
-    let _ = effective_dark;
     #[cfg(desktop)]
     {
+      let _ = effective_dark;
       let theme = match mode.trim() {
         "light" => Some(tauri::Theme::Light),
         "dark" => Some(tauri::Theme::Dark),
@@ -375,8 +375,8 @@ impl SessionManager {
         let _ = main_win.set_theme(theme);
       }
     }
-    #[cfg(not(desktop))]
-    let _ = (app, mode);
+    #[cfg(mobile)]
+    crate::platform::mobile::set_ui_theme(app, mode, effective_dark).await?;
     Ok(())
   }
 

@@ -188,6 +188,20 @@ pub async fn subscribe_events(
 }
 
 #[cfg(mobile)]
+pub async fn set_ui_theme(app: &AppHandle, mode: &str, effective_dark: bool) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge
+    .0
+    .run_mobile_plugin_async::<serde_json::Value>(
+      "setUiTheme",
+      serde_json::json!({ "mode": mode, "effectiveDark": effective_dark }),
+    )
+    .await
+    .map(|_| ())
+    .map_err(|err| err.to_string())
+}
+
+#[cfg(mobile)]
 pub async fn set_ui_language(app: &AppHandle, english: bool) -> Result<(), String> {
   let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
   bridge

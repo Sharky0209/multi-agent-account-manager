@@ -242,6 +242,66 @@ export async function verifyMobileViews(open, shot, platform) {
 
 // Check the same mobile shell without the presentation flag, including fields
 // kept small for density. A snapshot must never restart a page transition.
+async function verifyAppearanceControls(page,platform) {
+  await page.setViewportSize({width:320,height:640});
+  const last=page.locator(".settings-tabs [data-settings-tab]").last();
+  await last.click();
+  assert.equal(await last.evaluate(el=>{
+    const r=el.getBoundingClientRect(),rail=el.parentElement.getBoundingClientRect();
+    return el.getAttribute("aria-selected")==="true" && r.left>=rail.left-1 && r.right<=rail.right+1;
+  }),true,"Selected settings tab disappeared after render");
+  await page.locator('[data-settings-tab="appearance"]').click();
+  const motion=page.locator("#appearance-reduce-motion");
+  await motion.check();
+  await page.locator("#appearance-perf-mode").check();
+  await page.locator("#appearance-blur-slider").evaluate(e=>{
+    e.value="36";e.dispatchEvent(new Event("input",{bubbles:true}));
+  });
+  assert.deepEqual(await page.locator("#appearance-blur-slider").evaluate(e=>[
+    e.style.getPropertyValue("--range-fill"),e.getAttribute("aria-valuetext")
+  ]),["60%","36px"]);
+  await page.locator('[data-ui-zoom-preset="90"]').click();
+  assert.equal(await page.locator("#modal-ui-zoom-slider").getAttribute("aria-valuetext"),"90%");
+  await page.locator("#modal-ui-zoom-reset-btn").click();
+  assert.equal(await page.locator('[data-ui-zoom-preset="100"]').getAttribute("aria-pressed"),"true");
+  await page.locator('[data-appearance-accent="#6d28d9"]').click();
+  const states=await page.evaluate(()=>{
+    const report=[];
+    const input=document.querySelector("#appearance-custom-accent");
+    const save=document.querySelector("#modal-confirm-btn");
+    const values=[...document.querySelectorAll("[data-appearance-accent]")].slice(1).map(e=>e.dataset.appearanceAccent);
+    for(const hex of [...values,"#000000","#ffffff","#777777","#757575"]){
+      input.value=hex;input.dispatchEvent(new Event("input",{bubbles:true}));
+      const style=getComputedStyle(save);
+      const channel=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+      const luminance=channel.map(n=>n/255).map(n=>n<=.04045?n/12.92:((n+.055)/1.055)**2.4)
+        .reduce((a,n,i)=>a+n*[.2126,.7152,.0722][i],0);
+      const contrast=style.color==="rgb(0, 0, 0)"?(luminance+.05)/.05:1.05/(luminance+.05);
+      report.push(style.backgroundColor==="rgb("+channel.join(", ")+")" &&
+        ["rgb(0, 0, 0)","rgb(255, 255, 255)"].includes(style.color) && contrast>=4.5 &&
+        document.querySelector(".tidal-swatch-value").textContent===hex.toUpperCase() &&
+        document.querySelectorAll('[data-appearance-accent][aria-pressed="true"]').length===Number(values.includes(hex)));
+    }
+    return report;
+  });
+  assert.deepEqual(states,Array(11).fill(true),platform+" custom color contrast");
+  await page.locator('[data-appearance-accent="#42d2e9"]').click();
+  assert.equal(await page.evaluate(()=>document.documentElement.hasAttribute("data-tidal-accent")),false);
+  for (const [mode,dark] of [["light",false],["dark",true],["system",false]]) {
+    if(mode==="system")await page.emulateMedia({colorScheme:"light"});
+    await page.locator('.appearance-section [data-appearance-theme="'+mode+'"]').click();
+    await page.waitForFunction(([mode,dark])=>{
+      const call=window.__sharkyCalls.filter(c=>c.cmd==="set_app_theme").at(-1);
+      return call?.args.mode===mode && call.args.effectiveDark===dark &&
+        document.documentElement.dataset.theme===(dark?"dark":"light");
+    },[mode,dark],{timeout:2000});
+  }
+  await page.emulateMedia({colorScheme:"dark"});
+  await page.waitForFunction(()=>document.documentElement.dataset.theme==="dark",undefined,{timeout:2000});
+  const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem("sharky_appearance_v1")));
+  assert.deepEqual([saved.accent,saved.glassBlurPx,saved.reduceMotion,saved.performanceMode],["#42d2e9",36,true,true]);
+}
+
 async function verifyTidalUI(open, shot, platform) {
   const p = await open(platform,false,393,852,true);
   const first = p.locator(".wx-mob-chat-row[data-switch-uuid='sample-0']");
@@ -335,9 +395,18 @@ async function verifyTidalUI(open, shot, platform) {
       const problems=await p.locator(".settings-tab-body,.appearance-seg,.appearance-seg-btn").evaluateAll(list=>
         list.filter(el=>el.scrollWidth>el.clientWidth+1).map(e=>[e.className,e.clientWidth,e.scrollWidth]));
       assert.deepEqual(problems,[],tab+" horizontal overflow at "+width+": "+JSON.stringify(problems));
-      if(tab==="appearance" && [320,393].includes(width))await shot(p,"tidal-settings-"+width);
+      if(tab==="appearance"){
+        const buttons=await p.locator(".appearance-section :is(button,input),.settings-modal-card .modal-footer button")
+          .evaluateAll((list,touch)=>list.filter(el=>{
+            const r=el.getBoundingClientRect();
+            return r.width<touch-.5 || r.height<touch-.5;
+          }).map(e=>e.id||e.className),platform==="android"?48:44);
+        assert.deepEqual(buttons,[],"Small appearance controls at "+width);
+        if([320,393].includes(width))await shot(p,"tidal-settings-"+width);
+      }
     }
   }
+  await verifyAppearanceControls(p,platform);
   for (const reduce of ["reduceMotion","performanceMode"]) {
     await p.evaluate(key=>localStorage.setItem("sharky_appearance_v1",JSON.stringify({[key]:true})),reduce);
     await p.reload();
@@ -362,5 +431,5 @@ async function verifyTidalUI(open, shot, platform) {
   }
   await p.close();
   console.log(JSON.stringify({suite:"tidal-album mobile",platform,pin:"independent",homeWidths:4,
-    englishWidths:6,settingsWidths:6,motionModes:2,quotaStates:4}));
+    englishWidths:6,settingsWidths:6,accentCases:11,themeModes:3,motionModes:2,quotaStates:4}));
 }

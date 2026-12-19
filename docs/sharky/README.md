@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.13 设置与系统外观
+
+[模拟器截图与实测数据](v0913.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.13-sharky)
+
+移动外观设置增大色块、开关和滑杆的点按范围。管理页系统栏跟随主题。慢启动及空搜索使用一处鲨鳍与水面点缀。
+
 ## 0.9.12 群聊与任务进度
 
 [模拟器截图与实测数据](v0912.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.12-sharky)

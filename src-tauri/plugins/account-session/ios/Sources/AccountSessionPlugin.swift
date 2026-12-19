@@ -188,6 +188,7 @@ func initPlugin() -> Plugin {
 
 public class AccountSessionPlugin: Plugin {
   private weak var hostWebView: WKWebView?
+  private var shellPalette = SharkyShellPalette(mode: "system", effectiveDark: true)
   private weak var hostWebViewSuperview: UIView?
   private var hostWebViewConstraints: [NSLayoutConstraint] = []
   private var orientationObserver: NSObjectProtocol?
@@ -247,21 +248,9 @@ public class AccountSessionPlugin: Plugin {
     }
   }
 
-  private static func shellBackgroundColor(themeOverride: String? = nil) -> UIColor { Ocean.sea }
-
-  private static func applyShellBackgroundColor(_ bgColor: UIColor, to wv: WKWebView) {
-    wv.backgroundColor = bgColor
-    wv.scrollView.backgroundColor = bgColor
-    if #available(iOS 15.0, *) {
-      wv.underPageBackgroundColor = bgColor
-    }
-    wv.superview?.backgroundColor = bgColor
-  }
-
   private func applyHostWebViewLayout(_ webview: WKWebView, notifyResize: Bool = false) {
     let apply = { [weak self, weak webview] in
       guard let self = self, let wv = webview else { return }
-      let bgColor = Self.shellBackgroundColor()
       wv.scrollView.contentInsetAdjustmentBehavior = .never
       if wv.scrollView.contentInset != .zero {
         wv.scrollView.contentInset = .zero
@@ -270,7 +259,7 @@ public class AccountSessionPlugin: Plugin {
         wv.scrollView.scrollIndicatorInsets = .zero
       }
       wv.scrollView.bounces = false
-      Self.applyShellBackgroundColor(bgColor, to: wv)
+      self.shellPalette.apply(to: wv)
 
       if let superview = wv.superview {
         if let window = wv.window, superview.frame != window.bounds {
@@ -299,11 +288,7 @@ public class AccountSessionPlugin: Plugin {
         wv.scrollView.setContentOffset(.zero, animated: false)
       }
       if notifyResize {
-        wv.evaluateJavaScript("window.dispatchEvent(new Event('resize')); (document.documentElement.dataset.theme || '')") { [weak wv] result, _ in
-          guard let wv = wv, let theme = result as? String, !theme.isEmpty else { return }
-          let themedBg = Self.shellBackgroundColor(themeOverride: theme)
-          Self.applyShellBackgroundColor(themedBg, to: wv)
-        }
+        wv.evaluateJavaScript("window.dispatchEvent(new Event('resize'))", completionHandler: nil)
       }
     }
 
@@ -378,6 +363,19 @@ public class AccountSessionPlugin: Plugin {
       setup()
     } else {
       DispatchQueue.main.async(execute: setup)
+    }
+  }
+
+  @objc public func setUiTheme(_ invoke: Invoke) {
+    do {
+      let palette = try invoke.parseArgs(SharkyShellPalette.self)
+      DispatchQueue.main.async {
+        self.shellPalette = palette
+        if let host = self.hostWebView { palette.apply(to: host) }
+        invoke.resolve()
+      }
+    } catch {
+      invoke.reject(error.localizedDescription)
     }
   }
 

@@ -6,10 +6,17 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay"].includes(scene));
+assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay","controls","system"].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:["group","tasks","relay"].includes(scene), platform:"ios", review:true };
 async function check(name) {
+  // Pass through the manager's real theme command to the production helper.
+  // The fixture provides IPC only, without choosing colors for the page.
+  const original=window.__TAURI_INTERNALS__.invoke;
+  window.__TAURI_INTERNALS__.invoke=(cmd,args)=>{
+    if(cmd==="set_app_theme") window.webkit?.messageHandlers?.shellTheme?.postMessage(JSON.stringify(args));
+    return original(cmd,args);
+  };
   const send = data => window.webkit.messageHandlers.frameStatus.postMessage(JSON.stringify({name,...data}));
   function fail(error) { send({error:String(error).slice(0,220)}); }
   window.addEventListener("error",event=>fail(event.message));
@@ -49,14 +56,26 @@ async function check(name) {
         window.__testSnapshot("quotaTones");
         await waitFor(".wx-quota-strip.extra");
       }
-      if(["contacts","me","appearance"].includes(name)){
+      if(["contacts","me","appearance","controls"].includes(name)){
         query('[data-mobile-tab="'+(name==="contacts"?"contacts":"me")+'"]').click();
         await waitFor(name==="contacts"?".qq-section":".me-section");
       }
-      if(name==="appearance"){
+      if(name==="appearance" || name==="controls"){
         query("#settings-btn").click();
         (await waitFor('[data-settings-tab="appearance"]')).click();
         await waitFor('[data-appearance-style="tidal-album"]');
+        if(name==="controls"){
+          query('[data-appearance-accent="#6d28d9"]').click();
+          await waitFor('[data-appearance-accent="#6d28d9"][aria-pressed="true"]');
+          query('[data-appearance-theme="light"]').click();
+          await waitFor('[data-appearance-theme="light"][aria-pressed="true"]');
+          query("#appearance-reduce-motion").click();
+          const slider=query("#appearance-blur-slider");
+          slider.value="36";
+          slider.dispatchEvent(new Event("input",{bubbles:true}));
+          const panel=query(".settings-tab-body");
+          panel.scrollTop=panel.scrollHeight;
+        }
       }
       if(name==="empty"){
         const field=query("#mobile-messages-search");
@@ -74,7 +93,9 @@ async function check(name) {
     const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:root.dataset.sharkyStyle,theme:root.dataset.theme};
     const bar=query(".mobile-bottom-nav");
     if(metrics.style!=="tidal-album")throw Error("Wrong default appearance");
-    if(name==="light" && metrics.theme!=="light")throw Error("Missing light theme");
+    if(["light","controls"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
+    if(name==="system" && metrics.theme!==(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"))
+      throw Error("System appearance mismatch");
     if(bar){
       const safe=parseFloat(getComputedStyle(bar).paddingBottom);
       const buttons=[...bar.querySelectorAll("button[data-mobile-tab]")].map(b=>Math.round(rect(b).bottom));
@@ -140,13 +161,27 @@ async function check(name) {
       }
       if(rows.length!==3 || rows.some(el=>rect(el).bottom>innerHeight+1)) throw Error("Composer outside screen");
     }
-    if(name==="appearance"){
+    if(name==="appearance" || name==="controls"){
       const panel=query(".settings-tab-body");
-      if(panel.scrollWidth>panel.clientWidth+1)throw Error("Settings overflow");
+      const widgets=[...panel.querySelectorAll("button,input")];
+      metrics.controls=[widgets.length,Math.min(...widgets.map(e=>rect(e).width)),Math.min(...widgets.map(e=>rect(e).height))];
+      if(panel.scrollWidth>panel.clientWidth+1 || widgets.length<25 || metrics.controls.slice(1).some(n=>n<43.5)){
+        metrics.undersized=widgets.filter(e=>rect(e).height<43.5 || rect(e).width<43.5)
+          .map(e=>[e.id||e.className,rect(e).width,rect(e).height]);
+        send({...metrics,error:"Settings size mismatch"});return;
+      }
+      if(name==="controls"){
+        const blur=query("#appearance-blur-slider"),motion=query("#appearance-reduce-motion");
+        if(!motion.checked || rect(motion).bottom>rect(panel).bottom+1 ||
+           blur.getAttribute("aria-valuetext")!=="36px" || blur.style.getPropertyValue("--range-fill")!=="60%" ||
+           !root.hasAttribute("data-tidal-accent"))throw Error("Settings controls failed");
+      }
     }
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
+const mode=scene==="light"?"light":scene==="system"?"system":"dark";
 const preferences='try{localStorage.setItem("maam_language","zh-CN");'+
-  (scene==="light"?'localStorage.setItem("sharky_theme_mode","light");':'')+'}catch{}\n';
+  'localStorage.removeItem("sharky_appearance_v1");'+
+  'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
 writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');

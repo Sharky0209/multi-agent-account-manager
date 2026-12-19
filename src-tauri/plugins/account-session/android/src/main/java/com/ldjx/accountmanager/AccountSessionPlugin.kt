@@ -7,6 +7,8 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.PersistableBundle
@@ -22,6 +24,7 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.view.WindowCompat
 import androidx.webkit.ProfileStore
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
@@ -82,6 +85,12 @@ internal object AccountSessionLanguage {
 @InvokeArg
 class UiLanguageArgs {
     var english: Boolean = false
+}
+
+@InvokeArg
+class UiThemeArgs {
+    var mode: String = "system"
+    var effectiveDark: Boolean = true
 }
 
 @InvokeArg
@@ -276,6 +285,33 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     }
                 }
             )
+        }
+    }
+
+    @Command
+    fun setUiTheme(invoke: Invoke) {
+        val dark = invoke.parseArgs(UiThemeArgs::class.java).effectiveDark
+        activity.runOnUiThread {
+            // Only the manager activity. The page header and its separate
+            // status bar remain dark when switching to a provider.
+            val window = activity.window
+            val top = Color.parseColor(if (dark) "#0a2133" else "#dcecee")
+            val bottom = Color.parseColor(if (dark) "#0a1726" else "#deeff4")
+            window.setBackgroundDrawable(ColorDrawable(top))
+            // On Android 15+ edge-to-edge is enforced. Leave insets and
+            // transparent system bars to the existing activity layout.
+            if (Build.VERSION.SDK_INT < 35) {
+                @Suppress("DEPRECATION")
+                window.statusBarColor = top
+                @Suppress("DEPRECATION")
+                window.navigationBarColor =
+                    if (Build.VERSION.SDK_INT < 26) Color.parseColor("#0a1726") else bottom
+            }
+            WindowCompat.getInsetsController(window, window.decorView).apply {
+                isAppearanceLightStatusBars = !dark
+                if (Build.VERSION.SDK_INT >= 26) isAppearanceLightNavigationBars = !dark
+            }
+            invoke.resolve(JSObject())
         }
     }
 

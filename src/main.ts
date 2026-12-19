@@ -18,6 +18,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 import { TIDAL_MOBILE_DOCK_ART, TIDAL_PLUS, TIDAL_SORT } from "./sharkyDock";
+import { accentInk, paintTidalAccent } from "./sharkyAccent";
 import "./styles.css";
 import "./ocean.css";
 import "./sharky-v92.css";
@@ -2343,6 +2344,29 @@ function mobileDockArtwork(kind: MobileTab, style: AppearanceConfig["style"]): s
   return kind === "messages" ? ICON_CHAT_BUBBLE : kind === "contacts" ? ICON_CONTACTS : ICON_ME;
 }
 
+function paintSettingRange(input: HTMLInputElement): void {
+  const low = Number(input.min);
+  const high = Number(input.max);
+  const progress = high > low ? (input.valueAsNumber - low) / (high - low) : 0;
+  input.style.setProperty("--range-fill", `${progress * 100}%`);
+  input.setAttribute("aria-valuetext", input.value + (input.id === "appearance-blur-slider" ? "px" : "%"));
+}
+
+function syncZoomControlsDom(zoomVal: number): void {
+  const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
+  if (slider) {
+    slider.value = String(zoomVal);
+    paintSettingRange(slider);
+  }
+  const pctEl = document.querySelector("#modal-ui-zoom-pct");
+  if (pctEl) pctEl.textContent = `${zoomVal}%`;
+  document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
+    const selected = Number(btn.dataset.uiZoomPreset) === zoomVal;
+    btn.classList.toggle("active", selected);
+    btn.setAttribute("aria-pressed", String(selected));
+  });
+}
+
 function applyAppearance(): void {
   const rootEl = document.documentElement;
   const style = effectiveSharkyStyle();
@@ -2369,6 +2393,7 @@ function applyAppearance(): void {
   rootEl.style.setProperty("--primary-hover", darkenHex(appearanceConfig.accent, 0.14));
   rootEl.style.setProperty("--primary-soft", hexToRgba(appearanceConfig.accent, 0.14));
   rootEl.style.setProperty("--accent", appearanceConfig.accent);
+  paintTidalAccent(rootEl, appearanceConfig.accent, DEFAULT_APPEARANCE.accent);
   rootEl.style.setProperty("--glass-blur", `${appearanceConfig.glassBlurPx}px`);
   rootEl.dataset.density = appearanceConfig.density;
   rootEl.dataset.reduceMotion = appearanceConfig.reduceMotion ? "true" : "false";
@@ -8776,11 +8801,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="appearance-title">${tHtml("主题模式")}</div>
             <div class="appearance-sub">${tHtml("全局浅色 / 深色毛玻璃画布")}</div>
           </div>
-          <div class="appearance-seg" role="group">
+          <div class="appearance-seg" role="group" aria-label="${tHtml("主题模式")}">
             ${(["light", "dark", "system"] as const)
               .map(
                 (m) =>
-                  `<button class="appearance-seg-btn ${themeMode === m ? "active" : ""}" data-appearance-theme="${m}" type="button">${m === "light" ? tHtml("白天") : m === "dark" ? tHtml("夜晚") : tHtml("跟随系统")}</button>`
+                  `<button class="appearance-seg-btn ${themeMode === m ? "active" : ""}" data-appearance-theme="${m}" aria-pressed="${themeMode === m}" type="button">${m === "light" ? tHtml("白天") : m === "dark" ? tHtml("夜晚") : tHtml("跟随系统")}</button>`
               )
               .join("")}
           </div>
@@ -8791,26 +8816,27 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="appearance-title">${tHtml("强调色")}</div>
           <div class="appearance-sub">${tHtml("仅作用于按钮、气泡与选中状态，不改变背景画布")}</div>
         </div>
-        <div class="appearance-swatches">
-          ${ACCENT_PRESETS.map(
-            (p) =>
-              `<button class="appearance-swatch ${appearanceConfig.accent.toLowerCase() === p.color.toLowerCase() ? "active" : ""}" style="background:${p.color};" title="${escapeHtml(t(p.label))}" data-appearance-accent="${p.color}" type="button">${appearanceConfig.accent.toLowerCase() === p.color.toLowerCase() ? "✓" : ""}</button>`
-          ).join("")}
+        <div class="appearance-swatches" role="group" aria-label="${tHtml("强调色")}">
+          ${ACCENT_PRESETS.map((p) => {
+            const active = appearanceConfig.accent.toLowerCase() === p.color;
+            return `<button class="appearance-swatch${active ? " active" : ""}" style="background-color:${p.color};--swatch:${p.color};--check:${accentInk(p.color)};" title="${tHtml(p.label)}" aria-label="${tHtml(p.label)}" aria-pressed="${active}" data-appearance-accent="${p.color}" type="button">${active ? "✓" : ""}</button>`;
+          }).join("")}
           <label class="appearance-custom-color-label" title="${tHtml("自定义强调色")}">
-            <input id="appearance-custom-accent" class="appearance-custom-color-input" type="color" value="${escapeHtml(appearanceConfig.accent)}" />
+            <span class="tidal-swatch-value" aria-hidden="true">${escapeHtml(appearanceConfig.accent.toUpperCase())}</span>
+            <input id="appearance-custom-accent" aria-label="${tHtml("自定义强调色")}" class="appearance-custom-color-input" type="color" value="${escapeHtml(appearanceConfig.accent)}" />
           </label>
         </div>
       </div>
       <div class="appearance-section">
         <div class="appearance-row-head">
           <div class="appearance-title">${tHtml("界面密度")}</div>
-          <div class="appearance-seg" role="group">
-            <button class="appearance-seg-btn ${appearanceConfig.density === "comfortable" ? "active" : ""}" data-appearance-density="comfortable" type="button">${tHtml("舒适")}</button>
-            <button class="appearance-seg-btn ${appearanceConfig.density === "compact" ? "active" : ""}" data-appearance-density="compact" type="button">${tHtml("紧凑")}</button>
+          <div class="appearance-seg" role="group" aria-label="${tHtml("界面密度")}">
+            <button class="appearance-seg-btn ${appearanceConfig.density === "comfortable" ? "active" : ""}" data-appearance-density="comfortable" aria-pressed="${appearanceConfig.density === "comfortable"}" type="button">${tHtml("舒适")}</button>
+            <button class="appearance-seg-btn ${appearanceConfig.density === "compact" ? "active" : ""}" data-appearance-density="compact" aria-pressed="${appearanceConfig.density === "compact"}" type="button">${tHtml("紧凑")}</button>
           </div>
         </div>
         <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("界面缩放")}</span>
+          <label class="notify-sound-label" for="modal-ui-zoom-slider">${tHtml("界面缩放")}</label>
           <div class="notify-sound-controls">
             <input id="modal-ui-zoom-slider" class="notify-volume-slider" type="range" min="${UI_ZOOM_MIN}" max="${UI_ZOOM_MAX}" step="${UI_ZOOM_STEP}" value="${escapeHtml(String(modal.uiZoomPercent))}" ${saving ? "disabled" : ""} />
             <span id="modal-ui-zoom-pct" class="notify-volume-pct">${escapeHtml(String(modal.uiZoomPercent))}%</span>
@@ -8824,13 +8850,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               const currentZoom = modal.uiZoomPercent;
               return UI_ZOOM_PRESETS.map((pct) => {
                 const active = currentZoom === pct;
-                return `<button class="notify-preset-btn${active ? " active" : ""}" type="button" data-ui-zoom-preset="${pct}" ${saving ? "disabled" : ""}>${pct}%</button>`;
+                return `<button class="notify-preset-btn${active ? " active" : ""}" type="button" data-ui-zoom-preset="${pct}" aria-pressed="${active}" ${saving ? "disabled" : ""}>${pct}%</button>`;
               }).join("");
             })()}
           </div>
         </div>
         <div class="notify-sound-row">
-          <span class="notify-sound-label">${tHtml("毛玻璃模糊强度")}</span>
+          <label class="notify-sound-label" for="appearance-blur-slider">${tHtml("毛玻璃模糊强度")}</label>
           <div class="notify-sound-controls">
             <input id="appearance-blur-slider" class="notify-volume-slider" type="range" min="0" max="60" step="2" value="${appearanceConfig.glassBlurPx}" />
             <span id="appearance-blur-val" class="notify-volume-pct">${appearanceConfig.glassBlurPx}px</span>
@@ -8943,7 +8969,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card settings-modal-card">
           <div class="modal-title">${t("应用设置")}</div>
-          <div class="settings-tabs" role="tablist">
+          <div class="settings-tabs" role="tablist" aria-label="${tHtml("应用设置")}">
             ${settingsTabs
               .map(
                 (tb) =>
@@ -19420,6 +19446,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  // A tab change rebuilds the panel. Keep the selected tab visible on
+  // narrow devices without moving the page or any vertical scroller.
+  const settingsRail = document.querySelector<HTMLElement>(".wx-mobile .settings-modal-card .settings-tabs");
+  const currentTab = settingsRail?.querySelector<HTMLElement>('[data-settings-tab][aria-selected="true"]');
+  if (settingsRail && currentTab) {
+    const windowRect = settingsRail.getBoundingClientRect();
+    const tabRect = currentTab.getBoundingClientRect();
+    if (tabRect.right > windowRect.right) settingsRail.scrollLeft += tabRect.right - windowRect.right + 4;
+  }
   document.querySelectorAll<HTMLButtonElement>("[data-settings-tab]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "settings" || modal.saving) return;
@@ -19467,15 +19502,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     rerenderPreservingScroll();
   });
 
-  const syncZoomControlsDom = (zoomVal: number) => {
-    const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
-    if (slider) slider.value = String(zoomVal);
-    const pctEl = document.querySelector("#modal-ui-zoom-pct");
-    if (pctEl) pctEl.textContent = `${zoomVal}%`;
-    document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
-      btn.classList.toggle("active", Number(btn.dataset.uiZoomPreset) === zoomVal);
-    });
-  };
+  document.querySelectorAll<HTMLInputElement>(".appearance-section input[type=range]").forEach(paintSettingRange);
   document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider")?.addEventListener("input", (ev) => {
     if (modal.kind !== "settings") return;
     const val = clampUiZoomPercent(Number((ev.currentTarget as HTMLInputElement).value));
@@ -26426,9 +26453,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const val = (ev.currentTarget as HTMLInputElement).value;
     if (/^#[0-9a-fA-F]{6}$/.test(val)) {
       updateAppearanceConfig({ accent: val }, false);
+      const chip = document.querySelector(".tidal-swatch-value");
+      if (chip) chip.textContent = val.toUpperCase();
       document.querySelectorAll<HTMLElement>("[data-appearance-accent]").forEach((el) => {
-        el.classList.remove("active");
-        el.textContent = "";
+        const active = el.dataset.appearanceAccent === val.toLowerCase();
+        el.classList.toggle("active", active);
+        el.setAttribute("aria-pressed", String(active));
+        el.textContent = active ? "✓" : "";
       });
     }
   });
@@ -26450,7 +26481,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
   document.querySelector<HTMLInputElement>("#appearance-blur-slider")?.addEventListener("input", (ev) => {
-    const val = Number((ev.currentTarget as HTMLInputElement).value);
+    const input = ev.currentTarget as HTMLInputElement;
+    const val = input.valueAsNumber;
+    paintSettingRange(input);
     const valEl = document.querySelector("#appearance-blur-val");
     if (valEl) valEl.textContent = `${val}px`;
     updateAppearanceConfig({ glassBlurPx: val }, false);
@@ -27127,13 +27160,7 @@ async function bootstrap(): Promise<void> {
           : clampUiZoomPercent(baseZoom + (isZoomIn ? UI_ZOOM_STEP : -UI_ZOOM_STEP));
         if (modal.kind === "settings") {
           modal.uiZoomPercent = nextZoom;
-          const slider = document.querySelector<HTMLInputElement>("#modal-ui-zoom-slider");
-          if (slider) slider.value = String(nextZoom);
-          const pctEl = document.querySelector("#modal-ui-zoom-pct");
-          if (pctEl) pctEl.textContent = `${nextZoom}%`;
-          document.querySelectorAll<HTMLButtonElement>("[data-ui-zoom-preset]").forEach((btn) => {
-            btn.classList.toggle("active", Number(btn.dataset.uiZoomPreset) === nextZoom);
-          });
+          syncZoomControlsDom(nextZoom);
         }
         void applyFrontendUiZoom(nextZoom, true);
         return;

@@ -8,16 +8,16 @@ final class AlbumCapture: UIViewController, WKURLSchemeHandler, WKScriptMessageH
   let directory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
   private var web: WKWebView!
   private var scene = ""
-  override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+  private var palette: SharkyShellPalette?
   override func viewDidLoad() {
     super.viewDidLoad()
-    overrideUserInterfaceStyle = .dark
     view.backgroundColor = UIColor(red: 10/255, green: 33/255, blue: 51/255, alpha: 1)
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(self, forURLScheme: "album")
     let controller = config.userContentController
     controller.add(self, name: "frameStatus")
+    controller.add(self, name: "shellTheme")
     web = WKWebView(frame:view.bounds, configuration:config)
     web.navigationDelegate = self
     web.isOpaque = false
@@ -37,6 +37,7 @@ final class AlbumCapture: UIViewController, WKURLSchemeHandler, WKScriptMessageH
           let source = try? String(contentsOf:directory.appendingPathComponent("fixture-\(name).js"), encoding:.utf8)
           else { return }
     scene = name
+    palette = nil
     let controller = web.configuration.userContentController
     controller.removeAllUserScripts()
     controller.addUserScript(WKUserScript(source:source, injectionTime:.atDocumentStart, forMainFrameOnly:true))
@@ -80,11 +81,33 @@ final class AlbumCapture: UIViewController, WKURLSchemeHandler, WKScriptMessageH
   }
   func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
   func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.scheme == "album",
+    guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.scheme == "album" else { return }
+    if message.name == "shellTheme" {
+      guard let text = message.body as? String,
+            let command = try? JSONDecoder().decode(SharkyShellPalette.self, from: Data(text.utf8))
+            else { return }
+      palette = command
+      command.apply(to: web)
+      return
+    }
+    guard message.name == "frameStatus",
           let text = message.body as? String, text.count <= 2048,
           let result = try? JSONSerialization.jsonObject(with:Data(text.utf8)) as? [String:Any],
           result["name"] as? String == scene else { return }
-    try? text.write(to:directory.appendingPathComponent("frame-\(scene).json"), atomically:true, encoding:.utf8)
+    var report = result
+    let dark = result["theme"] as? String == "dark"
+    report["themeMode"] = palette?.mode ?? "unavailable"
+    report["nativeTheme"] = traitCollection.userInterfaceStyle == .dark ? "dark" : "light"
+    if result["ready"] as? Bool == true,
+       palette?.effectiveDark != dark || (traitCollection.userInterfaceStyle == .dark) != dark ||
+         (scene == "system" && (palette?.mode != "system" || overrideUserInterfaceStyle != .unspecified)) {
+      report["ready"] = false
+      report["error"] = "Manager and native appearance differ"
+    }
+    let url = directory.appendingPathComponent("frame-\(scene).json")
+    if let data = try? JSONSerialization.data(withJSONObject:report, options:[.sortedKeys]) {
+      try? data.write(to:url, options:.atomic)
+    }
   }
 }
 #endif
