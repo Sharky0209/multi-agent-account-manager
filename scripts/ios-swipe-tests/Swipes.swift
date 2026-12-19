@@ -8,14 +8,29 @@ final class Swipes: XCTestCase {
   }
   func expect(_ expected: String, timeout: Double = 5) {
     let label = app.staticTexts["state"]
+    // Prefer the state already delivered when a native action returned.
+    // An XCTest snapshot RPC can outlive the predicate wait on a loaded
+    // simulator. Assert the actual state, not merely the waiter's status.
+    if label.exists && label.label == expected { return }
     let wait = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: label)
     let result = XCTWaiter.wait(for: [wait], timeout: timeout)
-    XCTAssertEqual(result, .completed, "Wanted \(expected), observed \(label.exists ? label.label : "none")")
+    guard result == .completed || result == .timedOut else {
+      XCTFail("Interrupted while looking for \(expected): \(result)")
+      return
+    }
+    XCTAssertEqual(label.exists ? label.label : "none", expected)
   }
-  func start(_ recover: Bool = false) {
-    app.launchArguments = recover ? ["--skip-injection"] : []
+  func start(_ recover: Bool = false, args: [String] = []) {
+    app.launchArguments = args + (recover ? ["--skip-injection"] : [])
     app.launch()
-    expect("ready", timeout: 16)
+    // Simulator provisioning and WebKit process startup can stall on a
+    // shared runner. Keep that time separate from all post-gesture checks.
+    let label = app.staticTexts["state"]
+    let loaded = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == YES AND label != 'boot'"), object:label)
+    if !label.exists || label.label == "boot" {
+      _ = XCTWaiter.wait(for: [loaded], timeout: 75)
+    }
+    XCTAssertEqual(label.exists ? label.label : "none", "ready", "WebKit fixture did not finish its initial load")
   }
   func point(_ x: Double, _ y: Double) -> XCUICoordinate {
     let h = app.frame.height
@@ -33,8 +48,27 @@ final class Swipes: XCTestCase {
   }
   func testLeftWithBrokenPageScript() { start(); verifyLeft() }
   func testLeftRecoveryWithoutDocumentStart() { start(true); verifyLeft() }
-  func testNativeEdgeAndButton() {
+  func testClosedDivAndUntaggedPortal() { start(args:["--portal"]); verifyLeft() }
+  func testCanvasOpenerRequiresRealBars() { start(args:["--portal","--canvas"]); verifyLeft() }
+  func testStandaloneSVGButton() { start(args:["--portal","--svg-button"]); verifyLeft() }
+  func testVerifiedPhysicalTapThenPan() {
+    start(args:["--portal","--learn"])
+    point(34/app.frame.width,43/(app.frame.height-110)).tap()
+    expect("row-mounted")
+    Thread.sleep(forTimeInterval:0.55)
+    point(0.37,0.27).tap()
+    expect("manual-verified")
+    verifyLeft()
+  }
+  func testStartInsideLeftQuarter() {
     start()
+    drag(0.23,0.02)
+    expect("screen-accounts-1")
+    point(0.54, 145/(app.frame.height-110)).tap()
+    expect("Test row")
+  }
+  func testNativeEdgeAndButton() {
+    start(args:["--portal"])
     drag(0.995,0.17)
     expect("edge-accounts-1")
     point(0.56, 145/(app.frame.height-110)).tap()
@@ -42,15 +76,15 @@ final class Swipes: XCTestCase {
     app.buttons["Switch"].tap()
     expect("button-accounts-2")
   }
-  func testHalfAndProtectedTargets() {
+  func testFullScreenAndProtectedTargets() {
     start()
     for y in [0.16,0.27,0.38,0.49] {
-      drag(0.80,0.14,y)
+      drag(y < 0.3 ? 0.39 : 0.80,0.03,y)
       expect("ready")
     }
-    drag(0.42,0.02)
-    expect("ready")
     drag(0.75,0.15)
-    expect("half-accounts-1")
+    expect("screen-accounts-1")
+    point(0.54,145/(app.frame.height-110)).tap()
+    expect("Test row")
   }
 }

@@ -4,6 +4,56 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.9 全屏切号与 Muse 官方入口
+
+[相对 0.9.8 的改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/fb93db7...v0.9.9-sharky) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.9-sharky)
+
+### 手机操作
+
+- **向左滑切号**。从账号网页的左侧、中间、右侧或右边缘起手。切号列表从右侧铺满网页区域，顶栏「切号」也能打开。手指往回拉时，像素浪沿和青蓝、薄荷、橙色粒子一起倒退。靠左起手时按手指还能滑动的距离计算进度。常速拖动过半后松手展开，未过半回弹。iOS 保留快速左甩和右缘原生手势。系统开启减少动态效果时停用粒子。
+- **左缘向右滑看会话**。只在 Muse 当前网页查找官方入口。侧栏尚未挂载时只显示进度线。每次操作至多激活一次菜单，确认有能点到的官方会话行才算打开。网页的置顶、未读和会话跳转仍由 Muse 处理。
+- **如果官方改了入口**。在 iPhone 的失败提示里选「识别官方入口」，5 秒内点网页左上角菜单。只有亲自点过且出现可点会话，当前页才会记住对应控件。控件被替换或网址变化后不能沿用。诊断仅包含有限的结构、尺寸、命中与状态信息，需手动复制。没有账号、链接、聊天内容或页面截图。
+
+### 依据与限制
+
+0.9.8 的真机诊断显示桥接就绪、页面已提交，菜单候选数始终为零，唯一识别到的 402 × 86 区域也没有会话行。该记录无法确定线上按钮的具体标签。[复现页](../../scripts/ios-swipe-tests/portal.html)用等宽导航条、普通容器、带蓝点的双横线图标和延迟出现的「主聊天」「旁聊」复现相同症状。旧逻辑把触发器的折叠状态当成隐藏，且手动诊断只看部分点击目标。在该样例中，0.9.8 没有点到按钮，手点后仍处于等待状态。新版只点一次并且能选中会话。
+
+[网页侧栏](../../src-tauri/src/session_manager/muse_sidebar.js)兼容折叠触发器、无文字图标、独立 SVG 与无语义标记的浮层。iOS 在没有找到唯一入口时，才用[图标识别](../../src-tauri/plugins/account-session/ios/Sources/SharkyMenuIcon.swift)在内存检查网页左上角 96 × 132 点内的短横线。页面会重新核对命中控件、当前文档、登录和可见性。多个候选不会盲点。图像不落盘、不上传。弹层、禁用行、被遮挡的行、标题或加载占位都不能单独确认打开。
+
+iOS 在隔离的网页环境中监听会话行挂载和过渡结束，检查命中点后才把结果传回应用。若主线程忙导致检查迟到，只能读取同一文档和网址上的可见行，不能再发起点击。切换账号、离开页面或取消操作都会阻止旧结果生效。Chromium 另有 14 秒延迟读取、撤销和换页用例。
+
+[原生切号手势](../../src-tauri/plugins/account-session/ios/Sources/SharkyRightSwipe.swift)在起手处检查输入框、选区、按钮、链接和横向滚动区域。动效使用 [iOS](../../src-tauri/plugins/account-session/ios/Sources/SharkyTide.swift) 和 [Android](../../src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyTide.kt) 原生绘制，停稳后撤掉遮罩和粒子层。
+
+### 测试记录
+
+[原生手势日志](https://github.com/Sharky0209/multi-agent-account-manager/actions/runs/50507299593/job/155843600559)来自 iPhone 17e 模拟器，系统版本为 iOS 26.5。9 个 XCUITest 通过，包括从屏幕宽度 23% 处向左滑、右缘、右上角按钮、控件避让、两个脚本注入场景、普通容器、画布图标、独立 SVG 和手点识别。两次独立 WKWebView 检查均确认菜单已展开，且会话行可以选中。Rust 230 项通过，前端构建、图标、两个移动平台的前端交互检查和 Android 原生插件 Kotlin 编译通过。
+
+| 原生切号拖动中 | 全宽切号列表 |
+| --- | --- |
+| [![iOS 模拟器的像素浪沿与粒子](screenshots/v099-moving.png)](screenshots/v099-moving.png) | [![浏览器渲染的全宽列表](screenshots/v099-accounts.png)](screenshots/v099-accounts.png) |
+
+左图来自 iOS 模拟器，展示账号网页区域，使用本地测试网页和 4 个测试账号。右图由 Chromium 渲染同一个切号页面，视口为 390 × 740，使用测试头像和本地账号数据。两张图都未使用真实账号。
+
+### 回归方法
+
+下列命令在仓库根目录运行。模拟器用例需要 Xcode、iPhone 模拟器和 XcodeGen。页面内容与账号均为离线样例，使用发布代码处理手势、菜单和切号。模拟器结果无法代替实体手机上已登录的 Muse 页面验收。
+
+```sh
+baseline=$(mktemp)
+git show fb93db7:src-tauri/src/session_manager/muse_sidebar.js > "$baseline"
+SHARKY_BASELINE=1 SHARKY_SIDEBAR="$baseline" node scripts/sharky-v99-official.mjs
+node scripts/sharky-v99-official.mjs
+node scripts/sharky-v98-bridge.mjs
+node scripts/sharky-v94-document-race.mjs
+node scripts/sharky-v93-official-race.mjs
+npm run build
+npm run test:assets
+npm run test:ui
+SHARKY_MOBILE=android npm run test:ui
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+bash scripts/ios-swipe-tests/run.sh
+```
+
 ## 0.9.8 侧栏、切号与潮汐相簿
 
 [手机首页实渲图](screenshots/v098-messages.png)使用 Chromium、390 × 844 的手机视口、模拟的顶部 52 和底部 34 像素安全区及本地测试数据。没有传入皮肤预览参数。安装包仍需在实际手机上验收。

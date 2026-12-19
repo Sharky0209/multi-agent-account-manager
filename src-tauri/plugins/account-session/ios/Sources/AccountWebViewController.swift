@@ -756,13 +756,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       message: managerTimedOut
         ? AccountSessionLanguage.text("跳转后未能确认登录页面和当前网页文档。未点网页菜单，也未打开备用列表。",
                                       "The signed-in page or document was not ready; no web menu or substitute was opened.")
-        : AccountSessionLanguage.text("未能确认网页菜单和对话行。可复制诊断，或手点官方菜单做对照。",
-                                      "Could not verify the web menu and chat rows. Copy diagnostics or tap the official menu for comparison."),
+        : AccountSessionLanguage.text("还没看到可点的会话。选「识别官方入口」后点一次网页左上角菜单，看到会话后本页就能记住入口。",
+                                      "No visible conversation yet. Choose Learn the menu, then tap the top-left menu. It will be remembered for this page only after a chat row appears."),
       preferredStyle: .alert)
     alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("复制侧栏失败诊断", "Copy sidebar failure diagnostics"), style: .default) { [weak self] _ in
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.readMuseSidebarDiagnostics() }
     })
-    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("记录网页菜单（返回后请在 5 秒内手点）", "Record the web menu (tap it within 5 seconds)"), style: .default) { [weak self] _ in
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("识别官方入口（5 秒内点左上角菜单）", "Learn the menu (tap the top-left icon within 5 seconds)"), style: .default) { [weak self] _ in
       self?.armMuseSidebarDiagnostics()
     })
     alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("知道了", "OK"), style: .cancel))
@@ -776,7 +776,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     return (web, url)
   }
 
-  private func readMuseSidebarDiagnostics() {
+  private func readMuseSidebarDiagnostics(afterLearning: Bool = false) {
     guard let (web, url) = museDiagnosticPage() else { return }
     let revision = museSidebarDocumentRevision
     SharkyDrawer.evaluate("window.__sharkySidebarReport ? window.__sharkySidebarReport() : null",
@@ -785,10 +785,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             self.museSidebarDocumentRevision == revision,
             self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
       var projected = self.projectMuseSidebarReport(report)
+      if afterLearning && (projected["phase"] as? String) == "manual-verified" { return }
       if let error = error {
         projected = ["bridge": "report-evaluation-error", "code": (error as NSError).code]
       }
-      let result: [String: Any] = ["schema": 2,
+      let result: [String: Any] = ["schema": 3,
           "native": self.drawer?.officialEvidence ?? [:],
           "handoff": self.museSidebarHandoffEvidence,
           "web": projected]
@@ -809,12 +810,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   // or extra fields; keep only the structural protocol emitted by our bridge.
   private func projectMuseSidebarReport(_ value: Any?) -> [String: Any] {
     let allowedKeys: Set<String> = ["schema","page","phase","armed","samples","event","ms","blocked",
-      "menuCandidates","openingCandidates","taggedPanels","confirmedVisible","manualOrClickedControl",
+      "hits","rect","named","touchable","corner","glyph","svg","raster","pressed","menuCandidates","openingCandidates","taggedPanels","confirmedVisible","manualOrClickedControl",
       "tag","role","labelClass","testId","expanded","dataState","clickable","dims","hasAriaControls",
       "target","visible","conversationRows"]
     let literals: Set<String> = ["authentication-route","conversation-route","other-muse-route",
       "scope-or-deadline","visible-confirmed","awaiting-unique-control","single-click-issued",
       "blocked-authentication","awaiting-visible-rows","requested","gesture","report-now","manual-before",
+      "svg","path","canvas","img","nav","iframe","manual-outside","manual-down","manual-expired","manual-verified","manual-no-rows","manual-after-4400",
       "manual-click","manual-after-120","manual-after-480","manual-after-1400","manual-after-2800",
       "button","a","div","span","other","sidebar-structural","navigation","complementary","dialog",
       "listbox","menu","searchbox","sidebar-name","sidebar-close-name","other-or-absent","true",
@@ -861,7 +863,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) { [weak self, weak web] in
         guard let self = self, let web = web, self.mainWebView === web, web.url == url,
             self.museSidebarDocumentRevision == revision else { return }
-        self.readMuseSidebarDiagnostics()
+        self.readMuseSidebarDiagnostics(afterLearning: true)
       }
     }
   }

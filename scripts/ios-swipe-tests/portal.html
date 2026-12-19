@@ -1,0 +1,33 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+*{box-sizing:border-box}body{margin:0;color:#d1dbe7;background:#121721;font:16px system-ui}
+nav{position:fixed;inset:0 0 auto;height:86px;display:flex;align-items:center;gap:14px;padding:0 12px;background:#191f2a}
+#toggle{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:50%;background:#2b303c}
+#dot{position:absolute;top:3px;right:2px;width:9px;height:9px;background:#208aff;border-radius:100%}
+#panel{position:fixed;left:0;top:0;bottom:0;width:75%;background:#222531;z-index:1;padding:14px}
+#panel .main{position:absolute;top:23%;left:5%;right:5%;display:flex;align-items:center;justify-content:space-between;background:#313749;padding:10px;border-radius:9px;height:9%}
+h3{position:absolute;top:34%;left:10%}
+</style>
+<nav><div id="toggle" data-state="closed"><svg width="23" height="23" viewBox="0 0 24 24" aria-hidden="true">
+<path fill="white" d="M4 6a1 1 0 0 0 0 2h16a1 1 0 0 0 0-2ZM4 12a1 1 0 0 0 0 2h11a1 1 0 0 0 0-2Z"/></svg><span id="dot"></span></div>测试页</nav>
+<script>
+let count=0;
+const say=msg=>window.webkit.messageHandlers.result.postMessage(msg);
+const toggle=document.getElementById('toggle');
+toggle.addEventListener('click',()=>{
+  count++;
+  if(document.getElementById('panel')){say('duplicate');return;}
+  const side=document.createElement('div');
+  side.id='panel';
+  side.textContent='加载中';
+  document.body.appendChild(side);
+  setTimeout(()=>{
+    side.innerHTML='<div class="main" role="button"><span>主聊天</span><time>刚刚</time></div><h3><span>旁聊</span></h3>';
+    side.firstElementChild.onclick=()=>{side.remove();say('selected')};
+    say('row-mounted');
+  },200);
+});
+</script>

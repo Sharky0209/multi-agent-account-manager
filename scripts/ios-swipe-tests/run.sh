@@ -7,9 +7,9 @@ plugin="$PWD/src-tauri/plugins/account-session"
 project=${SWIPE_PROJECT:-$(mktemp -d)}
 mkdir -p "$project/App" "$project/Fixtures" "$project/Tests"
 cp "$src/project.yml" "$project/"
-cp "$src/Fixture.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer}.swift "$project/App/"
+cp "$src/Fixture.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer,SharkyMenuIcon,SharkyTide}.swift "$project/App/"
 cp "$src/Swipes.swift" "$project/Tests/"
-cp "$src/fixture.html" "$plugin/src/drawer.html" src-tauri/src/session_manager/muse_sidebar.js "$project/Fixtures/"
+cp "$src/fixture.html" "$src/portal.html" "$plugin/src/drawer.html" src-tauri/src/session_manager/muse_sidebar.js "$project/Fixtures/"
 cd "$project"
 xcodegen generate
 export SIM_SDK=$(xcrun --sdk iphonesimulator --show-sdk-version)
@@ -34,4 +34,4 @@ if [[ "${1:-}" == "--build-only" ]]; then
   exit 0
 fi
 xcrun simctl bootstatus "$id" -b
-xcodebuild test-without-building "${build[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 90
+xcodebuild test-without-building "${build[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 180

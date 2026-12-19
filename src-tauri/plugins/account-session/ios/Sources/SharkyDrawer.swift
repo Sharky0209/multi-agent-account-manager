@@ -1,7 +1,8 @@
 import UIKit
 import WebKit
 
-/// The two edges are mutually exclusive. The right sheet never navigates to
+/// Left-edge rightward and full-screen leftward gestures are mutually
+/// exclusive. The account sheet never navigates to
 /// the Internet. Left pans use only the current official Muse document.
 @MainActor
 final class SharkyDrawer: NSObject, UIGestureRecognizerDelegate, WKNavigationDelegate {
@@ -83,6 +84,13 @@ private let museSidebarProbe = #"""
   private var ready = false
   private var left: UIPanGestureRecognizer!
   private let right: SharkyRightSwipe
+  private let tide = SharkyTide()
+  private var animation: CADisplayLink?
+  private var transitionStart: CFTimeInterval = 0
+  private var transitionFrom: CGFloat = 0
+  private var transitionTo: CGFloat = 0
+  private var transitionDuration: CFTimeInterval = 0
+  private var closingFrom: CGFloat = 1
   private var leftOrigin: CGPoint?
   var accountPage: (() -> WKWebView?)?
   var accountPanBegan: ((Bool) -> Void)?
@@ -112,8 +120,12 @@ private let museSidebarProbe = #"""
   private var requestId: UInt64 = 0
   private var watchdog: DispatchWorkItem?
   private var probing = false
+  private var waitingForRows = false
   private var direction: CGFloat { mode == "accounts" ? -1 : 1 }
-  private var width: CGFloat { min(380, (host?.bounds.width ?? 375) * 0.86) }
+  private var width: CGFloat {
+    let available = host?.bounds.width ?? 375
+    return mode == "accounts" ? available : min(380, available * 0.86)
+  }
   var page: (() -> WKWebView?)?
   var request: ((String, UInt64) -> Void)?
   var choose: ((String, [String: Any], String) -> Void)?
@@ -160,6 +172,7 @@ private let museSidebarProbe = #"""
     host.addSubview(leftProgressCue)
     overlay.addSubview(shade)
     overlay.addSubview(sheet)
+    overlay.addSubview(tide)
     shade.backgroundColor = UIColor.black.withAlphaComponent(0.62)
     shade.accessibilityLabel = "关闭抽屉"
     shade.addTarget(self, action: #selector(close), for: .touchUpInside)
@@ -174,6 +187,8 @@ private let museSidebarProbe = #"""
   func reset(muse: Bool, source: String?) {
     officialSource = muse ? source : nil
     invalidateOfficialNavigation()
+    stopAnimation()
+    tide.hide()
     probing = false
     watchdog?.cancel()
     requestId += 1
@@ -322,6 +337,7 @@ private let museSidebarProbe = #"""
 
   private func finishOfficial(_ id: UInt64, opened: Bool, report: Bool = true) {
     guard probing && requestId == id else { return }
+    waitingForRows = false
     clearLeftProgressCue()
     if !opened { script("cancel") }
     officialPage = nil
@@ -333,24 +349,47 @@ private let museSidebarProbe = #"""
     if !opened && report { officialUnavailable?() }
   }
 
-  private func verifyOfficial(_ id: UInt64, _ remaining: Int) {
-    guard probing && requestId == id else { return }
-    script("visible") { [weak self] status in
-      guard let self = self, self.probing, self.requestId == id else { return }
-      if status == 1 { self.finishOfficial(id, opened: true) }
-      else if status < 0 { self.finishOfficial(id, opened: false) }
-      else if remaining > 0 {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in self?.verifyOfficial(id, remaining - 1) }
-      } else { self.finishOfficial(id, opened: false) }
+  private func verifyOfficial(_ id: UInt64) {
+    guard probing, requestId == id, let web = officialPage, let url = officialURL,
+          let nonce = officialDocumentNonce, page?() === web, web.url == url else { return }
+    waitingForRows = true
+    // Register one same-document wait. JS verifies a hit-testable row on
+    // mount and after animation; no round trip for each display update.
+    let check = "return await window.__sharkySidebarAwaitRows(nonce)"
+    web.callAsyncJavaScript(check, arguments: ["nonce":nonce], in:nil, in: Self.sidebarWorld) { [weak self, weak web] result in
+      guard let self = self, let web = web, self.probing, self.requestId == id,
+            self.page?() === web, self.officialPage === web, web.url == url,
+            self.officialURL == url, self.officialDocumentNonce == nonce else { return }
+      let status: Int
+      switch result {
+      case .success(let value):
+        status = (value as? NSNumber)?.intValue ?? -1
+      case .failure(let error):
+        self.officialEvidence["actionCode"] = (error as NSError).code
+        status = -1
+      }
+      self.officialEvidence["action"] = "visible"
+      self.officialEvidence["status"] = status
+      self.finishOfficial(id, opened: status == 1)
     }
   }
 
-  private func openOfficial(_ id: UInt64, action: String, remaining: Int) {
+  private func openOfficial(_ id: UInt64, action: String, remaining: Int, icon: CGPoint? = nil) {
     guard probing && requestId == id else { return }
-    script(action) { [weak self] status in
+    script(action, startPoint: icon) { [weak self] status in
       guard let self = self, self.probing, self.requestId == id else { return }
-      if status == 1 || status == 2 { self.verifyOfficial(id, 42) }
-      else if status == 0 && remaining > 0 {
+      if status == 1 || status == 2 {
+        self.verifyOfficial(id)
+      } else if status == 0, (action == "request" || action == "finish"), let web = self.officialPage {
+        // Only when the DOM has no unique opener. A late callback cannot
+        // activate another document or a newly selected account.
+        SharkyMenuIcon.locate(in: web) { [weak self, weak web] point in
+          guard let self = self, let web = web, self.probing, self.requestId == id,
+                self.page?() === web, self.officialPage === web, web.url == self.officialURL else { return }
+          self.officialEvidence["cornerBars"] = point != nil
+          self.openOfficial(id, action: point == nil ? "open" : "icon", remaining: remaining, icon: point)
+        }
+      } else if status == 0 && remaining > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
           self?.openOfficial(id, action: "open", remaining: remaining - 1)
         }
@@ -366,6 +405,8 @@ private let museSidebarProbe = #"""
     officialPage = web
     officialURL = url
     officialDocumentNonce = nonce
+    waitingForRows = false
+    officialEvidence = officialEvidence.filter { $0.key == "binding" || $0.key == "bindingCode" }
     requestId &+= 1
     mode = "officialMuse"
     progress = 0
@@ -374,8 +415,18 @@ private let museSidebarProbe = #"""
   }
 
   private func watchOfficial(_ id: UInt64) {
+    // If a web process was briefly suspended, reconcile with the actual
+    // visible row before reporting a failure. Never reissue the open.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 6.25) { [weak self] in
+      guard let self = self, self.probing, self.requestId == id, self.waitingForRows else { return }
+      self.script("visible") { [weak self] status in
+        if status == 1 { self?.finishOfficial(id, opened: true) }
+      }
+    }
     DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
-      self?.finishOfficial(id, opened: false)
+      guard let self = self, self.probing, self.requestId == id else { return }
+      if self.waitingForRows { self.officialEvidence["rowWaitExpired"] = true }
+      self.finishOfficial(id, opened: false)
     }
   }
 
@@ -401,6 +452,7 @@ private let museSidebarProbe = #"""
 
   private func begin(_ panel: String) {
     guard let host = host else { return }
+    stopAnimation()
     host.endEditing(true)
     host.bringSubviewToFront(overlay)
     mode = panel
@@ -490,23 +542,48 @@ private let museSidebarProbe = #"""
     if probing { return }
     sheet.transform = CGAffineTransform(translationX: direction * (progress - 1) * width, y: 0)
     shade.alpha = progress
+    if mode == "accounts" { tide.render(on: sheet, progress: progress) }
+  }
+
+  private func stopAnimation() {
+    animation?.invalidate()
+    animation = nil
   }
 
   private func animate(to value: CGFloat) {
-    let id = requestId
+    stopAnimation()
     if value == 0 { watchdog?.cancel() }
-    UIView.animate(withDuration: UIAccessibility.isReduceMotionEnabled ? 0 : 0.2, delay: 0,
-                   options: [.beginFromCurrentState, .curveEaseOut], animations: {
-      self.update(value)
-    }) { _ in
-      if self.progress == 0 && self.requestId == id {
-        self.overlay.isHidden = true
-        self.body = nil
-        self.mode = ""
-        self.requestId += 1
-        self.paint()
-      }
+    transitionFrom = progress
+    transitionTo = value
+    if UIAccessibility.isReduceMotionEnabled || abs(value - progress) < 0.001 {
+      finishAnimation()
+      return
     }
+    transitionStart = CACurrentMediaTime()
+    transitionDuration = 0.12 + 0.15 * Double(abs(value-progress))
+    let link = CADisplayLink(target:self, selector:#selector(stepTransition(_:)))
+    animation = link
+    link.add(to:.main, forMode:.common)
+  }
+
+  @objc private func stepTransition(_ link: CADisplayLink) {
+    guard link === animation else { return }
+    let elapsed = max(0, link.targetTimestamp - transitionStart)
+    if elapsed >= transitionDuration { finishAnimation(); return }
+    let remaining = CGFloat(1-elapsed/transitionDuration)
+    update(transitionTo + (transitionFrom-transitionTo)*remaining*remaining*remaining)
+  }
+
+  private func finishAnimation() {
+    stopAnimation()
+    update(transitionTo)
+    guard transitionTo == 0 else { return }
+    overlay.isHidden = true
+    tide.hide()
+    body = nil
+    mode = ""
+    requestId &+= 1
+    paint()
   }
 
   private func ownsLeftSwipe(_ swipe: LeftSwipe) -> Bool {
@@ -643,11 +720,14 @@ private let museSidebarProbe = #"""
     }
     guard pan === closePan else { return }
     switch pan.state {
+    case .began:
+      stopAnimation()
+      closingFrom = progress
     case .changed:
-      update(1 + direction * pan.translation(in: host).x / max(width, 1))
+      update(closingFrom + direction * pan.translation(in: host).x / max(width, 1))
     case .ended, .cancelled, .failed:
       if pan.state == .ended {
-        update(1 + direction * pan.translation(in: host).x / max(width, 1))
+        update(closingFrom + direction * pan.translation(in: host).x / max(width, 1))
       }
       animate(to: (pan.state == .ended ? progress > 0.5 : true) ? 1 : 0)
     default: break

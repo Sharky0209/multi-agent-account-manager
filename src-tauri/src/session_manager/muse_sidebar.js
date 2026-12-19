@@ -14,6 +14,9 @@
     'sidebar', 'open sidebar', 'show sidebar', 'toggle sidebar', 'conversation list',
     'show conversations', 'chat history', 'show chat history', 'open conversation list',
     'open navigation sidebar', 'toggle chat sidebar', 'open chat sidebar', 'open chat history',
+    'open chat list', 'show chat list', 'open navigation', 'open conversations', 'show history',
+    'expand sidebar', 'expand chat list', 'open side panel', 'toggle navigation', 'toggle conversations',
+    '展开会话', '切换会话列表', '打开聊天记录', '展开聊天记录', '展开对话栏', '打开聊天侧边栏',
     'open chats', '打开聊天列表', '展开聊天列表', '聊天列表', '展开对话', '展开侧栏',
     '侧栏', '侧边栏', '打开侧栏', '打开侧边栏', '展开侧边栏', '切换侧边栏',
     '对话列表', '打开对话列表', '展开对话列表', '会话列表', '打开会话列表', '展开会话列表',
@@ -28,8 +31,9 @@
   const label = el => (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().toLowerCase();
   const pathnameBlocked = () => /(?:^|\/)(?:login|log-in|signin|sign-in|oauth|auth|verify|verification|challenge|captcha)(?:\/|$)/i.test(location.pathname);
 
-  function drawable(el) {
-    if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"],[data-state="closed"]')) return false;
+  function drawable(el, control = false) {
+    if (!el?.isConnected || el.closest('[hidden],[inert],[aria-hidden="true"]') ||
+        (!control && el.closest('[data-state="closed"]'))) return false;
     for (let p = el; p; p = p.parentElement) {
       const css = getComputedStyle(p);
       if (css.display === 'none' || css.visibility !== 'visible' || Number(css.opacity) < .08) return false;
@@ -42,10 +46,11 @@
       y:Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(0, box.top)), box };
   }
   function clickable(el) {
-    if (!drawable(el) || el.disabled || el.getAttribute('aria-disabled') === 'true' ||
+    // A closed trigger is still visible. data-state="closed" describes its panel.
+    if (!drawable(el,true) || el.disabled || el.getAttribute('aria-disabled') === 'true' ||
         (el.type === 'submit' && el.form) || el.closest('form,article,[contenteditable="true"]')) return false;
     const { x, y, box } = geometry(el);
-    return x >= 12 && y >= 12 && el.contains(document.elementFromPoint(
+    return x >= 12 && y >= 12 && within(el, hitAt(
       Math.min(innerWidth - 1, Math.max(0, box.left + box.width / 2)),
       Math.min(innerHeight - 1, Math.max(0, box.top + box.height / 2))));
   }
@@ -56,7 +61,7 @@
   }
   function mapped(control) {
     const id = control?.getAttribute('aria-controls')?.trim();
-    return id && !/\s/.test(id) ? document.getElementById(id) : null;
+    return id && !/\s/.test(id) ? control.getRootNode().getElementById(id) : null;
   }
   function panelLike(el) {
     return !!el?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]');
@@ -67,6 +72,13 @@
   // state is optional). Never dispatch a blind tap at a screen coordinate.
   function hasMenuGlyph(el) {
     if (el.querySelector('[data-icon="menu"],[data-icon="hamburger"],.lucide-menu,svg[aria-label="Menu"]')) return true;
+    for (const mark of [el, ...el.querySelectorAll('svg,use,img,span,i,[data-icon]')]) {
+      if (iconName.test(mark.getAttribute('data-icon') || '') ||
+          ((mark.localName === 'svg' || mark.localName === 'i') &&
+           iconName.test(mark.getAttribute('class') || '') && !/account|user|profile|more|close|settings/i.test(mark.getAttribute('class') || '')) ||
+          (mark.localName === 'use' && iconName.test(mark.getAttribute('href') || mark.getAttribute('xlink:href') || '')) ||
+          (mark.localName === 'img' && menuName.test(mark.alt))) return true;
+    }
     const lines = new Set();
     for (const shape of el.querySelectorAll('svg line,svg rect,svg path,span,div,i')) {
       const r = shape.getBoundingClientRect();
@@ -77,7 +89,8 @@
         // A single path can encode several bars, but two M/L pairs also
         // describe an X. Count horizontal strokes only.
         const d = shape.getAttribute('d') || '';
-        if (d.length >= 480) continue;
+        if (d.length >= 2400) continue;
+        if (/[aAcCqQ]/.test(d) && filledBars(shape)) return true;
         const bars = new Set();
         for (const [,move,x,y,op,to,end] of d.matchAll(/([Mm])\s*([-\d.]+)[\s,]+([-\d.]+)\s*([HhLl])\s*([-\d.]+)(?:[\s,]+([-\d.]+))?/g)) {
           const relative = op === 'h' || op === 'l';
@@ -91,28 +104,93 @@
     }
     return lines.size >= 2 && lines.size <= 4;
   }
-  function cornerMenus() {
-    const candidates = new Set();
-    for (const y of [18, 36, 54, 72]) for (const x of [14, 30, 46, 62]) {
-      let el = document.elementFromPoint(x, y);
-      if (!el || el.closest('a,form,article,[role="dialog"],[role="menu"],[contenteditable="true"],[data-message-id]')) continue;
-      const btn = el.closest('button,[role="button"],[data-sidebar="trigger"],[data-slot="sidebar-trigger"]');
-      if (btn) el = btn;
-      else {
-        while (el && (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
-          !(el.tabIndex >= 0 || getComputedStyle(el).cursor === 'pointer'))) el = el.parentElement;
+  // Filled paths with rounded ends, SVG symbols and CSS masks often have
+  // no line elements. Sample only the local geometry of a small corner icon.
+  function filledBars(path) {
+    if (typeof path.isPointInFill !== 'function') return false;
+    let box;
+    try { box = path.getBBox(); } catch { return false; }
+    if (!box || box.width < 5 || box.height < 3 || box.width < box.height * .9) return false;
+    let runs = 0, thickness = 0;
+    for (let y=0; y<24; y++) {
+      let solid=0;
+      for (let x=1; x<=9; x++) {
+        const p = new DOMPoint(box.x + box.width*x/10, box.y + box.height*(y+.5)/24);
+        if (path.isPointInFill(p)) solid++;
       }
-      if (!el || candidates.has(el) || el.matches('input,select,textarea') || !clickable(el)) continue;
-      const box = el.getBoundingClientRect();
-      if (box.width > 76 || box.height > 76 || box.left < -2 || box.top < -2 ||
-          box.left > 48 || box.top > 60 || el.hasAttribute('aria-haspopup') && el.getAttribute('aria-haspopup') === 'menu') continue;
-      const target = mapped(el);
-      if (target && !panelLike(target) && !knownSidebar(target)) continue;
-      const name = label(el);
-      if (name && !/^(?:(?:open|toggle|show|expand) )?(?:main |chat |navigation |side )?menu$|^(?:展开|打开|显示|切换)?(?:主|侧边|导航|对话|聊天)?菜单$/.test(name)) continue;
-      if (hasMenuGlyph(el) || el.matches('[data-sidebar="trigger"],[data-slot="sidebar-trigger"]')) candidates.add(el);
+      if (solid >= 5) {
+        if (thickness++ === 0) runs++;
+        if (thickness > 8) return false;
+      } else {
+        if (thickness && thickness < 2) return false;
+        thickness = 0;
+      }
     }
-    return [...candidates];
+    return runs === 2 || runs === 3;
+  }
+  const parentOf = el => el.parentElement || el.getRootNode()?.host;
+  function hitAt(x,y) {
+    let hit = document.elementFromPoint(x,y);
+    for (let n=0; n<6 && hit?.shadowRoot; n++) {
+      const inner = hit.shadowRoot.elementFromPoint?.(x,y);
+      if (!inner || inner === hit) break;
+      hit = inner;
+    }
+    return hit;
+  }
+  function within(el, hit) {
+    while (hit) {
+      if (el.contains(hit)) return true;
+      hit = hit.getRootNode()?.host;
+    }
+    return false;
+  }
+  const unrelated = 'a,form,article,input,select,textarea,summary,iframe,video,[inert],[disabled],'+
+    '[aria-disabled="true"],[role="menu"],[role="dialog"],[role="link"],[role="textbox"],'+
+    '[role="switch"],[role="tab"],[contenteditable]:not([contenteditable="false"]),[data-message-id]';
+  const trigger = 'button,[role="button"],[data-sidebar="trigger"],[data-slot="sidebar-trigger"]';
+  const menuName = /^(?:(?:open|toggle|show|expand) )?(?:main |chat |navigation |side )?menu$|^(?:展开|打开|显示|切换)?(?:主|侧边|导航|对话|聊天)?菜单$/i;
+  const iconName = /(?:^|[-_#\s/])(?:hamburger|menu(?:-\d+)?|align-left|panel-left|sidebar(?:-open)?|bars(?:-\d+)?)(?:[.?_#\s/-]|$)/i;
+
+  // The native page may use an ordinary div with delegated touch handling.
+  // A hit point locates the owner. It is never sufficient to authorize a tap.
+  function cornerOwner(hit, observed = false) {
+    let owner = null;
+    for (let el=hit; el && el!==document.body; el=parentOf(el)) {
+      if (el.matches(unrelated) || el.isContentEditable) return null;
+      if (!(el instanceof HTMLElement || el instanceof SVGSVGElement)) continue;
+      const r=el.getBoundingClientRect();
+      if (r.width<12 || r.height<12 || r.width>84 || r.height>84 ||
+          r.left< -2 || r.top< -2 || r.left+r.width/2>76 || r.top+r.height/2>122) {
+        if (el.matches(trigger)) return null;
+        continue;
+      }
+      if (!owner || el.matches(trigger) ||
+          (r.width >= 26 && r.width <= 62 && r.height >= 26 && r.height <= 62)) owner=el;
+      if (el.matches(trigger)) break;
+    }
+    if (!owner || !clickable(owner) || !isOpening(owner)) return null;
+    const name=label(owner);
+    if (!observed && name && !controlLabels.has(name) && !menuName.test(name)) return null;
+    const target=mapped(owner);
+    if (target && !panelLike(target) && !knownSidebar(target) && !target.matches('[role="dialog"],[data-vaul-drawer]')) return null;
+    if (owner.querySelector('button,a[href],input,textarea,select,[role="button"]')) return null;
+    if (owner.closest('[aria-disabled=true],[contenteditable=true],[disabled],article,[role="dialog"],[role="menu"],[data-message-id],form,a,[inert]')) return null;
+    return owner;
+  }
+  function cornerControls() {
+    const found=new Set(), seen=new Set();
+    for (const y of [22,42,60,78,98,116]) for (const x of [12,28,44,60,74]) {
+      const hit=hitAt(x,y);
+      if (!hit || seen.has(hit)) continue;
+      seen.add(hit);
+      const owner=cornerOwner(hit);
+      if (owner) found.add(owner);
+    }
+    return [...found].filter(el=>![...found].some(other=>other!==el && other.contains(el)));
+  }
+  function cornerMenus() {
+    return cornerControls().filter(el => hasMenuGlyph(el) || el.matches('[data-sidebar="trigger"],[data-slot="sidebar-trigger"]'));
   }
   function controls() {
     const selector = 'button[aria-controls],button[aria-label],button[title],button[data-testid],' +
@@ -128,6 +206,8 @@
   }
   const isOpening = el => !closeLabels.has(label(el)) && el.getAttribute('aria-expanded') !== 'true';
   function openers() {
+    const remembered = learnedOpener();
+    if (remembered) return [remembered];
     const named = controls().filter(el => isOpening(el) && clickable(el));
     return named.length ? named : cornerMenus().filter(isOpening);
   }
@@ -137,13 +217,19 @@
     return candidates.length === 1 ? candidates[0] : null;
   }
   const idRow = '[data-session-id],[data-thread-id],[data-conversation-id],[data-chat-id]';
-  const actionRow = 'a[href],button,[role="link"],[role="button"],[role="option"],[tabindex="0"]';
+  const actionRow = 'a[href],button,[role="tab"],[role="menuitem"],[data-pressable],[data-radix-collection-item],[role="link"],[role="button"],[role="option"],[tabindex="0"]';
   const mainTitle = /^(?:主聊天|主会话|主聊|main chat|main conversation)(?:$|\s|刚刚|今天|昨天|\d)/i;
   const sideTitle = /^(?:旁聊|旁聊列表|侧聊|side chats?|side conversations?)(?:$|\s|[（(])/i;
   const caption = el => (el.textContent || '').trim().slice(0,64);
+  function localAnchor(el) {
+    const a=el.closest('a[href]');
+    if (!a) return true;
+    try { return new URL(a.href, location.href).origin === location.origin; } catch { return false; }
+  }
   function isAction(el) {
     return !el.closest('[disabled],[aria-disabled="true"],[inert],article,form,[contenteditable="true"]') &&
-      (el.matches(actionRow) || typeof el.onclick === 'function' || getComputedStyle(el).cursor === 'pointer');
+      (el.matches(actionRow) || typeof el.onclick === 'function' || getComputedStyle(el).cursor === 'pointer' ||
+        getComputedStyle(el).touchAction === 'manipulation');
   }
   function conversationItems(panel) {
     const rows = new Set();
@@ -160,16 +246,17 @@
       const row = isAction(el) ? el : el.querySelector(actionRow);
       if (row && isAction(row)) rows.add(row);
     }
-    if (rows.size) return [...rows];
+    if ([...rows].some(r=>drawable(r) && geometry(r).x >= 12)) return [...rows];
     // The Chinese mobile sheet uses a clickable main row followed by a
     // side-chat heading. Search, a title, a loading mask or + alone is not a row.
     const words = [...panel.querySelectorAll('button,span,div,p,h2,h3,[role="heading"]')]
       .filter(el => el.childElementCount < 2 && el.childNodes.length > 0 && el.childNodes.length < 6);
-    if (!words.some(el => sideTitle.test(caption(el)) && drawable(el))) return [];
+    if (!words.some(el => sideTitle.test(caption(el)) && drawable(el))) return [...rows];
     for (const word of words) {
       if (!mainTitle.test(caption(word))) continue;
       for (let el = word; el && el !== panel; el = el.parentElement) {
-        if (isAction(el) && !el.closest('a[href]') && el.getBoundingClientRect().width >= 64) {
+        const rect = el.getBoundingClientRect();
+        if (isAction(el) && localAnchor(el) && rect.width >= 64 && rect.height <= 104) {
           rows.add(el);
           break;
         }
@@ -192,6 +279,20 @@
         const r = el.getBoundingClientRect();
         if (r.left < 48 && r.width >= 140 && r.width < innerWidth && r.height >= innerHeight * .45 &&
             !el.closest('article,[data-message-id]')) { panels.add(el); break; }
+      }
+    }
+    // Some versions use a plain portal without a landmark or a real search
+    // input. Walk up from the left column, never scan the whole chat body.
+    for (const y of [.12,.26,.44,.68]) {
+      for (let el=hitAt(Math.min(80,innerWidth*.2),y*innerHeight); el && el!==document.body; el=parentOf(el)) {
+        if (el.matches('article,[data-message-id],form')) break;
+        const r=el.getBoundingClientRect();
+        if (r.left > 48 || r.width < 140 || r.width > innerWidth*.96 || r.height < innerHeight*.4) continue;
+        if (el.querySelector(idRow + ',a[href*="/chat/"],a[href*="/session/"]') ||
+            /主聊天|主聊|主会话|main chat|main conversation/i.test((el.textContent || '').slice(0,260))) {
+          panels.add(el);
+          break;
+        }
       }
     }
     return panels;
@@ -222,15 +323,16 @@
       const { x, y, box } = geometry(el);
       if (!isAction(el) || !drawable(el) || x < 12 || y < 12 ||
           getComputedStyle(el).pointerEvents === 'none') return false;
-      const onTop = document.elementFromPoint(
+      const onTop = hitAt(
         (Math.max(0,box.left) + Math.min(innerWidth,box.right)) / 2,
         (Math.max(0,box.top) + Math.min(innerHeight,box.bottom)) / 2);
-      return el.contains(onTop);
+      return within(el,onTop);
     });
   }
 
   let gesture;
   let pending;
+  let cancelRowWait;
 
   // Local, in-memory evidence only. No DOM HTML, text, full URLs, cookies, storage, or network.
   const samples = [];
@@ -272,6 +374,21 @@
       const tagged = [...sidebarPanRoots()].slice(0,4);
       item.menuCandidates = candidates.slice(0,5).map(structure);
       item.openingCandidates = candidates.length;
+      if (!candidates.length && !officialVisible()) {
+        // Keep the actual top-left hit chain even if every candidate was
+        // rejected. Never collect markup, classes, text, links or image data.
+        const hits = new Set([22,42,66,90,114].map(y=>hitAt(30,y)));
+        item.hits = [...hits].filter(Boolean).slice(0,5).map(el=>{
+          const r=el.getBoundingClientRect(), tag=el.localName;
+          return {tag:['svg','path','canvas','img','button','div','span','nav','a','iframe'].includes(tag) ? tag : 'other',
+            role:safeRole(el),rect:[r.left,r.top,r.width,r.height].map(Math.round),
+            named:!!label(el),touchable:!!cornerOwner(el,true)};
+        });
+        item.corner = cornerControls().slice(0,3).map(c=>({
+          ...structure(c),glyph:hasMenuGlyph(c),svg:!!c.querySelector('svg'),
+          raster:!!c.querySelector('canvas,img,picture'),pressed:c===learned?.node
+        }));
+      }
       item.taggedPanels = tagged.map(el=>({role:safeRole(el),testId:structuralTestId(el.dataset.testid),
         visible:drawable(el),dims:dims(el),conversationRows:Math.min(99,conversationItems(el).length)}));
       item.confirmedVisible = officialVisible();
@@ -284,24 +401,83 @@
     attempt = {started:attempt?.started ?? performance.now(),phase:event};
     evidence(event,control);
   }
+  // Only an observed, successful tap on this page may teach us an opaque
+  // glyph. Never save markup, coordinates, labels or account data to storage.
+  let learned = null, tap = null;
+  function learnedOpener() {
+    const node = learned?.node;
+    if (!node) return null;
+    if (!node.isConnected || learned.url !== location.href || label(node) !== learned.name) {
+      learned = null;
+      return null;
+    }
+    if (!clickable(node) || !isOpening(node)) return null;
+    const r = node.getBoundingClientRect();
+    return cornerOwner(hitAt(r.left+r.width/2,r.top+r.height/2),true)===node ? node : null;
+  }
+  function expireArm(token) {
+    if (!token || armed !== token) return;
+    armed = null;
+    if (token.url === location.href && !blocked()) evidence('manual-expired');
+  }
   function armDiagnostic() {
     if (blocked()) return false;
-    armed = {url:location.href,until:performance.now()+12000};
+    tap = null;
+    attempt = {started:performance.now(),phase:'manual-before'};
+    const token = armed = {url:location.href,until:performance.now()+5000};
     evidence('manual-before');
+    setTimeout(()=>expireArm(token),5000);
     return true;
   }
-  document.addEventListener('click', event => {
-    if (!armed || !event.isTrusted || armed.url !== location.href || performance.now() >= armed.until || blocked()) return;
-    const el = event.composedPath().find(node => node instanceof Element && node.matches('button,[role="button"],a'));
-    if (!el || !clickable(el)) return;
-    const scope = armed.url;
-    armed = null;
-    evidence('manual-click',el);
-    for (const ms of [120,480,1400,2800]) setTimeout(() => {
-      if (location.href === scope && !blocked()) evidence('manual-after-'+ms,el.isConnected ? el : null);
+  function watchTap(record) {
+    for (const ms of [120,480,1400,2800,4400]) setTimeout(() => {
+      if (tap !== record || !documentNonce || record.url !== location.href || blocked()) return;
+      if (record.diagnostic) evidence('manual-after-'+ms,record.node?.isConnected ? record.node : null);
+      if (record.node && officialVisible()) {
+        learned = {node:record.node,url:record.url,name:record.name};
+        tap = null;
+        armed = null;
+        outcome('manual-verified');
+      } else if (ms === 4400) {
+        tap = null;
+        if (record.diagnostic) outcome('manual-no-rows');
+      }
     },ms);
-  }, true);
-
+  }
+  function observeTap(event) {
+    const point=event.touches?.[0] || event;
+    if (!event.isTrusted || !documentNonce || (event.type==='pointerdown' && event.isPrimary===false) ||
+        event.touches?.length>1) return;
+    if (point.clientX>96 || point.clientY>144) {
+      if (armed && event.type==='pointerdown' && !blocked()) evidence('manual-outside');
+      return;
+    }
+    if (blocked()) return;
+    const now=performance.now();
+    if (armed && (armed.url!==location.href || now>=armed.until)) expireArm(armed);
+    const hit=event.composedPath().find(n=>n instanceof Element);
+    if (!hit) return;
+    if (event.type==='click' && tap && tap.url===location.href && now-tap.started<1250 &&
+        (tap.node?.contains(hit) || tap.hit===hit)) {
+      if (tap.diagnostic) evidence('manual-click',tap.node || hit);
+      return;
+    }
+    // Collect a pointer/touch sample before the page has a chance to unmount
+    // its toggle. A delegated div may never send a click on iOS.
+    if (event.type!=='click' && tap && now-tap.started<120 && tap.hit===hit) return;
+    const node=cornerOwner(hit,true);
+    const diagnostic = !!armed;
+    if ((!node && !diagnostic) || officialVisible()) return;
+    const record=tap={node,hit,started:now,url:location.href,name:node?label(node):'',diagnostic};
+    if (diagnostic) {
+      armed = null;
+      evidence(event.type==='click'?'manual-click':'manual-down',node || hit);
+    }
+    watchTap(record);
+  }
+  for (const type of ['pointerdown','touchstart','click']) {
+    window.addEventListener(type,observeTap,{capture:true,passive:true});
+  }
   const clamp = p => Math.max(0, Math.min(1, Number.isFinite(p) ? p : 0));
 
   function restorePreview(g) {
@@ -390,15 +566,45 @@
   function stalePending() {
     return pending && (pending.url !== location.href || performance.now() >= pending.expires);
   }
-  function issueOpen() {
+  function checkedIcon(point) {
+    if (!Array.isArray(point) || point.length!==2 || !point.every(v=>Number.isFinite(v) && v>0 && v<1)) return null;
+    const x=point[0]*innerWidth, y=point[1]*innerHeight;
+    if (x>76 || y>122 || openers().length!==0) return null;
+    const owner=cornerOwner(hitAt(x,y));
+    if (!owner || !isOpening(owner) || owner.closest('aside') ||
+        owner.matches('[aria-haspopup="listbox"],[aria-haspopup="tree"]')) return null;
+    // Do not turn a text chip, arbitrary tool, or form action into a menu
+    // even when two light lines nearby resemble a hamburger.
+    if (!owner.querySelector('svg,canvas,img,picture,i') && !owner.matches('canvas,img') &&
+        (owner.textContent || '').trim().length > 1) return null;
+    const r=owner.getBoundingClientRect();
+    if (Math.abs(x-r.left-r.width/2)>r.width*.36 || Math.abs(y-r.top-r.height/2)>r.height*.36) return null;
+    return owner;
+  }
+  function issueOpen(iconPoint) {
     if (stalePending()) { outcome('scope-or-deadline'); return -1; }
     if (officialVisible()) { pending = undefined; outcome('visible-confirmed'); return 1; }
     if (pending) return 2;   // one request already issued, never toggle again
-    const control = menu();
+    const control = menu() || (iconPoint && checkedIcon(iconPoint));
     if (!control) { outcome('awaiting-unique-control'); return 0; }
     pending = { url: location.href, expires: performance.now() + 4700 };
     outcome('single-click-issued',control);
-    control.click();
+    // Dispatch one normal DOM activation. Preserve delegated handlers on an
+    // inner HTML icon without dispatching a second click on its parent.
+    const rect=control.getBoundingClientRect();
+    const child=hitAt(rect.left+rect.width/2,rect.top+rect.height/2);
+    const target=child instanceof HTMLElement && within(control,child) &&
+      !child.closest('a,input,select,textarea,form,[disabled],[aria-disabled="true"]') ? child : control;
+    if (typeof target.click === 'function') target.click();
+    else if (target instanceof SVGElement) {
+      // An SVG may itself be the labelled button. Its interface has no
+      // HTMLElement.click(). Activate that verified element once, no touch
+      // sequence, coordinates or second event on an ancestor.
+      target.dispatchEvent(new MouseEvent('click',{bubbles:true,cancelable:true,composed:true,view:window}));
+    } else {
+      pending = undefined;
+      return -1;
+    }
     return 2;
   }
 
@@ -415,11 +621,14 @@
     return true;
   }
   function operate(action, fraction, startPoint) {
-    if (action === 'cancel') { stopPreview(); return 0; }
+    if (action === 'cancel') { cancelRowWait?.(); stopPreview(); return 0; }
     if (blocked()) { stopPreview(); outcome('blocked-authentication'); return -2; }
     if (action === 'visible') {
-      if (stalePending()) { outcome('scope-or-deadline'); return -1; }
+      // A busy WebKit process may deliver the first check after the
+      // deadline. Only a read of the same route can confirm late rows.
+      if (pending && pending.url !== location.href) { outcome('scope-or-deadline'); return -1; }
       if (officialVisible()) { pending = undefined; outcome('visible-confirmed'); return 1; }
+      if (stalePending()) { outcome('scope-or-deadline'); return -1; }
       if (pending) {
         if (attempt?.phase !== 'single-click-issued' && attempt?.phase !== 'awaiting-visible-rows') outcome('awaiting-visible-rows');
         // One post-click sample after paint; do not rescan the entire DOM on every poll.
@@ -436,6 +645,7 @@
       return issueOpen();
     }
     if (action === 'open') return issueOpen();
+    if (action === 'icon') return issueOpen(startPoint);
     if (action === 'start') {
       // R5 iOS sends normalized touch coordinates. Existing Android entry
       // uses its existing native exclusions and the same nonce check.
@@ -473,7 +683,9 @@
     if (event.isTrusted && gesture?.control?.contains(event.target)) stopPreview();
   }, true);
   addEventListener('pagehide', () => {
+    cancelRowWait?.();
     documentNonce = null;
+    learned = tap = null;
     stopPreview(); pending = undefined; armed = null; attempt = null;
     samples.length = 0;
   });
@@ -488,10 +700,58 @@
     try { return operate(action, p, startPoint); }
     catch { stopPreview(); return -1; }
   }});
+  // iOS awaits one result in the isolated document. A provider DOM update
+  // can mount the row while the app's main thread is busy. Never click here.
+  Object.defineProperty(window,'__sharkySidebarAwaitRows', {value:nonce => {
+    if (!documentNonce || nonce !== documentNonce) return -4;
+    cancelRowWait?.();
+    const request = pending;
+    const read = () => window.__sharkySidebar('visible',0,nonce);
+    const first = read();
+    if (first !== 0 || !request) return first;
+    return new Promise(resolve => {
+      let timer, frame, finished = false;
+      const finish = status => {
+        if (finished) return;
+        finished = true;
+        observer.disconnect();
+        clearTimeout(timer);
+        cancelAnimationFrame(frame);
+        document.removeEventListener('transitionend',schedule,true);
+        document.removeEventListener('animationend',schedule,true);
+        if (cancelRowWait === cancel) cancelRowWait = undefined;
+        resolve(status);
+      };
+      function cancel() { finish(-1); }
+      function check() {
+        frame = 0;
+        if (finished) return;
+        if (request !== pending || request.url !== location.href) return cancel();
+        const status = read();
+        if (status !== 0) return finish(status);
+        const remaining = request.expires - performance.now();
+        if (remaining <= 0) return cancel();
+        // Canvas rendering and pure CSS transitions may produce no mutation.
+        clearTimeout(timer);
+        timer = setTimeout(check,Math.min(350,remaining));
+      }
+      function schedule() {
+        if (!frame && !finished) frame = requestAnimationFrame(check);
+      }
+      const observer = new MutationObserver(schedule);
+      cancelRowWait = cancel;
+      observer.observe(document,{childList:true,subtree:true,characterData:true,
+        attributes:true,attributeFilter:['class','style','hidden','inert','aria-hidden','aria-disabled','data-state']});
+      document.addEventListener('transitionend',schedule,true);
+      document.addEventListener('animationend',schedule,true);
+      timer = setTimeout(check,350);
+    });
+  }});
   window.__sharkySidebarReport = () => {
     if (blocked()) return JSON.stringify({schema:1,blocked:true,page:pageKind()});
+    if (armed && (performance.now()>=armed.until || armed.url!==location.href)) expireArm(armed);
     evidence('report-now');
-    const report = {schema:1,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,samples:samples.slice()};
+    const report = {schema:2,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,samples:samples.slice()};
     while (report.samples.length > 1 && JSON.stringify(report).length > 18000) report.samples.shift();
     return JSON.stringify(report);
   };

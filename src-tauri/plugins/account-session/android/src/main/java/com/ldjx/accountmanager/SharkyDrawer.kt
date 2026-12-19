@@ -1,6 +1,11 @@
 package com.ldjx.accountmanager
 
 import android.annotation.SuppressLint
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.graphics.Canvas
+import android.view.animation.DecelerateInterpolator
 import android.graphics.Color
 import android.graphics.Rect
 import android.graphics.Typeface
@@ -20,7 +25,7 @@ import android.widget.Toast
 import org.json.JSONObject
 import kotlin.math.abs
 
-/** Native edge gestures own the transition. Account data goes only to the
+/** Native directional gestures own the transition. Account data goes only to the
  * offline, network-disabled sheet, never to the provider WebView. */
 @SuppressLint("SetJavaScriptEnabled")
 internal class SharkyDrawer(
@@ -100,7 +105,42 @@ private val museSidebarProbe =
     private val scale = context.resources.displayMetrics.density
     private fun dp(v: Int) = (v * scale).toInt()
     private val shade = View(context)
-    private val sheet = WebView(context)
+    private val tide = SharkyTide(context)
+    private var animator: ValueAnimator? = null
+    private val sheet: WebView = object : WebView(context) {
+        override fun draw(canvas: Canvas) {
+            if (tide.contour.isEmpty) { super.draw(canvas); return }
+            val saved = canvas.save()
+            canvas.clipPath(tide.contour)
+            super.draw(canvas)
+            canvas.restoreToCount(saved)
+        }
+    }
+    // Same touch-origin veto as WKWebView, verified in the bridge tests.
+    private val hitTest = """
+if (window !== window.top || document.getSelection()?.type === 'Range' ||
+    Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.02) return false;
+const px = x * innerWidth, py = y * innerHeight;
+let node = document.elementFromPoint(px, py);
+if (!node) return false;
+while (node.shadowRoot) {
+  const inside = node.shadowRoot.elementFromPoint?.(px, py);
+  if (!inside || inside === node) break;
+  node = inside;
+}
+const control = 'a,button,input,textarea,select,option,label,summary,iframe,audio,video,' +
+  '[contenteditable]:not([contenteditable="false"]),[draggable=true],[role=button],[role=link],' +
+  '[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton],[role=checkbox],[role=radio],' +
+  '[role=switch],[role=menuitem],[role=tab],[role=slider],[role=tablist],[role=scrollbar],' +
+  '[data-carousel],[aria-roledescription=carousel]';
+for (; node; node = node.parentElement || node.getRootNode().host) {
+  if (node.matches(control) || node.isContentEditable) return false;
+  const css = getComputedStyle(node);
+  if (node.scrollWidth > node.clientWidth + 2 && /^(auto|scroll|overlay)$/.test(css.overflowX)) return false;
+  if (/(?:^|\s)(?:pan-x|pan-left|pan-right)(?:\s|$)/.test(css.touchAction)) return false;
+}
+return true;
+"""
     private var mode = ""
     private var ready = false
     private var loaded = false
@@ -147,14 +187,15 @@ private val museSidebarProbe =
         }
         host.addView(shade, FrameLayout.LayoutParams(-1, -1))
         host.addView(sheet, FrameLayout.LayoutParams(width, -1))
+        host.addView(tide, FrameLayout.LayoutParams(dp(136), -1, Gravity.LEFT))
         shade.visibility = View.GONE
         sheet.visibility = View.GONE
         host.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
-            val w = minOf(dp(380), (host.width * 0.86f).toInt())
+            val w = host.width
             if (w > 0 && w != width) {
                 width = w
                 position()
-                if (dragging) update(progress)
+                if (!probing && sheet.visibility == View.VISIBLE) update(progress)
             }
             edgeExclusion()
         }
@@ -199,10 +240,10 @@ private val museSidebarProbe =
         request++
         mode = ""
         body = null
-        sheet.animate().cancel()
-        shade.animate().cancel()
+        stopAnimation()
         sheet.visibility = View.GONE
         shade.visibility = View.GONE
+        tide.frame(0f, 0, 0)
         tracking = false
         dragging = false
         edgeExclusion()
@@ -218,6 +259,8 @@ private val museSidebarProbe =
         disposed = true
         request++
         probing = false
+        stopAnimation()
+        host.removeView(tide)
         host.removeView(sheet)
         sheet.destroy()
     }
@@ -232,13 +275,13 @@ private val museSidebarProbe =
     private fun begin(panel: String) {
         mode = panel
         direction = if (panel == "accounts") -1f else 1f
-        sheet.animate().cancel()
-        shade.animate().cancel()
+        stopAnimation()
         position()
         shade.visibility = View.VISIBLE
         sheet.visibility = View.VISIBLE
         shade.bringToFront()
         sheet.bringToFront()
+        tide.bringToFront()
         update(0f)
         fetch()
     }
@@ -429,6 +472,10 @@ private val museSidebarProbe =
 
     fun invalidateOfficialNavigation() {
         officialDocumentRevision++
+        gestureId++
+        tracking = false
+        if (dragging && !probing && sheet.visibility == View.VISIBLE) settle(fromOpen)
+        dragging = false
         preparedOfficialPage = null
         preparedOfficialNonce = null
         if (!probing || mode != "officialMuse") return
@@ -448,12 +495,21 @@ private val museSidebarProbe =
         else {
             sheet.translationX = direction * (progress - 1f) * width
             shade.alpha = progress
+            tide.frame(progress, width, host.height)
+            sheet.invalidate()
         }
     }
 
+    private fun stopAnimation() {
+        animator?.removeAllListeners()
+        animator?.cancel()
+        animator = null
+    }
+
     private fun settle(open: Boolean) {
-        progress = if (open) 1f else 0f
+        val end = if (open) 1f else 0f
         if (probing) {
+            progress = end
             val id = request
             if (open) {
                 openOfficial(id, "finish", 20)
@@ -462,66 +518,101 @@ private val museSidebarProbe =
             return
         }
         val id = request
-        shade.animate().alpha(progress).setDuration(180).start()
-        sheet.animate().translationX(direction * (progress - 1f) * width).setDuration(180).withEndAction {
-            if (!open && request == id && !disposed) reset()
-        }.start()
+        stopAnimation()
+        animator = ValueAnimator.ofFloat(progress, end).apply {
+            duration = (120 + 150 * abs(end-progress)).toLong()
+            interpolator = DecelerateInterpolator(1.5f)
+            addUpdateListener { update(it.animatedValue as Float) }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    animator = null
+                    if (!open && request == id && !disposed) reset()
+                }
+            })
+        }
+        animator?.start()
     }
 
-    // Deliver one ACTION_CANCEL after horizontal intent is established. All
-    // other touches remain with the page, including vertical edge scrolling.
+    // Resolve direction after movement. This keeps left-edge rightward drags
+    // reserved for Muse while a leftward drag may start anywhere on the page.
+    private var gestureId = 0L
+    private var allowed = false
+    private var startX = 0f
+    private var travel = 1f
+    private var initialProgress = 0f
+
+    private fun checkTarget(web: WebView, x: Float, y: Float, id: Long) {
+        val revision = officialDocumentRevision
+        val url = web.url
+        web.evaluateJavascript("((x,y)=>{ $hitTest })($x,$y)") { result ->
+            if (id == gestureId && tracking && !disposed && officialDocumentRevision == revision &&
+                web.url == url && (if (fromOpen) sheet else page()) === web) {
+                allowed = result == "true"
+                if (!allowed) tracking = false
+            }
+        }
+    }
+
     fun touch(event: MotionEvent, cancelChild: () -> Unit): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                gestureId++
+                dragging = false
+                tracking = false
+                allowed = false
+                if (disposed || probing || host.width <= 0 || host.height <= 0) return false
                 fromOpen = sheet.visibility == View.VISIBLE
+                val web = if (fromOpen) sheet else page() ?: return false
+                val location = IntArray(2)
+                web.getLocationOnScreen(location)
                 x0 = event.rawX
                 y0 = event.rawY
-                val location = IntArray(2)
-                host.getLocationOnScreen(location)
-                val x = x0 - location[0]
+                startX = x0 - location[0]
                 val y = y0 - location[1]
-                val edge = dp(20).toFloat()
-                val left = account()?.providerId == "muse" && x in 0f..dp(42).toFloat()
-                val right = x in (host.width - edge)..host.width.toFloat()
-                tracking = !probing && y in 0f..host.height.toFloat() && (fromOpen || left || right)
-                if (tracking && !fromOpen) direction = if (right) -1f else 1f
-                dragging = false
+                if (startX < 0f || startX >= web.width || y < 0f || y >= web.height) return false
+                tracking = true
+                checkTarget(web, startX / web.width, y / web.height, gestureId)
             }
             MotionEvent.ACTION_MOVE -> if (tracking) {
-                val dx = direction * (event.rawX - x0)
+                val dx = event.rawX - x0
                 val dy = event.rawY - y0
-                if (!dragging && abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
-                val required = if (!fromOpen && direction > 0) maxOf(slop.toFloat(), abs(dy) * 1.35f)
-                    else slop.toFloat()
-                if (!dragging && tracking && (if (fromOpen) -dx else dx) > required) {
-                    if (!fromOpen && direction >= 0 && startOfficial() == null) {
+                if (!dragging) {
+                    if (abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
+                    if (!tracking || !allowed || abs(dx) <= maxOf(slop.toFloat(), abs(dy) * 1.35f)) return false
+                    val official = !fromOpen && dx > 0f
+                    if (official && (startX > dp(42) || account()?.providerId != "muse" || startOfficial() == null)) {
                         tracking = false
                         return false
                     }
+                    if (fromOpen && dx < 0f) { tracking = false; return false }
                     cancelChild()
                     dragging = true
-                    sheet.animate().cancel()
-                    shade.animate().cancel()
-                    if (!fromOpen) {
-                        if (direction < 0) begin("accounts")
-                        else drive("start")
+                    stopAnimation()
+                    initialProgress = if (fromOpen) progress else 0f
+                    if (official) {
+                        direction = 1f
+                        travel = minOf(dp(380).toFloat(), host.width * .86f)
+                        drive("start")
+                    } else {
+                        direction = -1f
+                        travel = if (fromOpen) width.toFloat() else maxOf(dp(40).toFloat(), startX)
+                        if (!fromOpen) begin("accounts")
                     }
                 }
-                if (dragging) {
-                    update((if (fromOpen) 1f else 0f) + dx / width)
-                    return true
-                }
+                update(initialProgress + direction * dx / travel)
+                return true
             }
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_UP -> {
                 tracking = false
                 if (dragging) {
                     dragging = false
-                    val finalProgress = (if (fromOpen) 1f else 0f) + direction * (event.rawX - x0) / width
-                    val accepted = if (probing) {
-                        val threshold = maxOf(dp(36).toFloat(), minOf(dp(68).toFloat(), width * 0.21f))
-                        event.rawX - x0 >= threshold
-                    } else finalProgress > 0.5f
-                    settle(if (event.actionMasked != MotionEvent.ACTION_UP) fromOpen else accepted)
+                    val dx = direction * (event.rawX - x0)
+                    val accepted = when {
+                        event.actionMasked != MotionEvent.ACTION_UP -> fromOpen
+                        probing -> dx >= maxOf(dp(36).toFloat(), minOf(dp(68).toFloat(), travel * .21f))
+                        else -> initialProgress + dx / travel > .5f
+                    }
+                    settle(accepted)
                     return true
                 }
             }

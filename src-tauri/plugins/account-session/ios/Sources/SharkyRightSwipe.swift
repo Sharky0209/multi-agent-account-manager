@@ -6,7 +6,7 @@ import WebKit
 @MainActor
 final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   private let edge = UIScreenEdgePanGestureRecognizer()
-  private let half = UIPanGestureRecognizer()
+  private let full = UIPanGestureRecognizer()
   private weak var host: UIView?
   private var origin = CGPoint.zero
   private weak var owner: UIPanGestureRecognizer?
@@ -25,7 +25,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     self.host = host
     super.init()
     edge.edges = .right
-    for gesture in [edge, half] {
+    for gesture in [edge, full] {
       gesture.maximumNumberOfTouches = 1
       gesture.cancelsTouchesInView = false
       gesture.delaysTouchesBegan = false
@@ -35,7 +35,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     }
     // Preserve the working screen-edge path. The regular pan also covers
     // devices on which UIKit doesn't grant the system edge to this window.
-    half.require(toFail: edge)
+    full.require(toFail: edge)
   }
 
   func invalidate() {
@@ -58,7 +58,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     }
     let point = touch.location(in: web)
     guard web.bounds.contains(point), host.bounds.width > 0,
-          point.x >= web.bounds.midX else { return false }
+          web.bounds.width > 0, web.bounds.height > 0 else { return false }
     origin = CGPoint(x: (point.x - web.bounds.minX) / web.bounds.width,
                      y: (point.y - web.bounds.minY) / web.bounds.height)
     return true
@@ -108,7 +108,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
         case .success(let value): allowed = (value as? Bool) == true
         case .failure:
           // Keep the physical edge usable if the web process itself is
-          // unavailable. Never broaden that fallback to the half-screen pan.
+          // unavailable. Never broaden that fallback to the full-screen pan.
           allowed = self.owner === self.edge && !page.scrollView.isZooming &&
             page.scrollView.contentSize.width <= page.bounds.width + 2
         }
@@ -124,9 +124,12 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     guard owner === pan else { return }
     if pan.state == .cancelled || pan.state == .failed { invalidate(); return }
     let dx = max(0, -pan.translation(in: host).x)
-    distance = min(1, dx / max(1, min(380, host.bounds.width * 0.86)))
+    // A gesture starting in the left third cannot travel half a screen.
+    // Use the distance available to that finger; keep a small intent floor.
+    let travel = max(40, origin.x * host.bounds.width)
+    distance = min(1, dx / travel)
     released = pan.state == .ended
-    flick = released && dx >= 48 && -pan.velocity(in: host).x >= 480
+    flick = released && dx >= min(48, travel * 0.45) && -pan.velocity(in: host).x >= 480
     paint()
   }
 

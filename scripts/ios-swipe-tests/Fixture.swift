@@ -48,17 +48,24 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     drawer = SharkyDrawer(host: host, html: resource("drawer","html"))
     drawer.page = { [weak self] in self?.web }
     drawer.accountPage = drawer.page
-    drawer.accountPanBegan = { [weak self] edge in self?.route = edge ? "edge" : "half" }
+    drawer.accountPanBegan = { [weak self] edge in self?.route = edge ? "edge" : "screen" }
     drawer.officialGestureBegan = { [weak self] in self?.status.text = "started" }
     drawer.request = { [weak self] mode, id in
       guard let self = self else { return }
+      let sheet = self.host.subviews.flatMap { $0.subviews }.compactMap { $0 as? WKWebView }.first
+      guard sheet?.bounds.width == self.host.bounds.width else { self.status.text = "wrong-width"; return }
       self.opened += 1
       self.status.text = "\(self.route)-\(mode)-\(self.opened)"
-      self.drawer.receive(mode, ["requestId":id,"items":[["title":"Test row","state":"online"]]])
+      self.drawer.receive(mode, ["requestId":id,"items":[
+        ["title":"Test row","state":"online","detail":"Muse"],
+        ["title":"Muse · 珊瑚","state":"online","detail":"Muse"],
+        ["title":"Dot · 海盐","state":"online","detail":"Dot"],
+        ["title":"Hark · 灯塔","state":"unknown","detail":"Hark"]
+      ]])
     }
     drawer.choose = { [weak self] _, row, _ in self?.status.text = row["title"] as? String }
     drawer.officialUnavailable = { [weak self] in
-      self?.status.text = "failed"
+      self?.status.text = "failed: \(self?.drawer.officialEvidence ?? [:])"
       print("Failed:", self?.drawer.officialEvidence ?? [:])
     }
     drawer.reset(muse: true, source: source)
@@ -78,8 +85,43 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     web.allowsBackForwardNavigationGestures = false
     host.addSubview(web)
     // Simulated request provides a top-frame origin without a network request.
-    let request = URLRequest(url: URL(string:"https://muse.ai/chat/local")!)
-    web.loadSimulatedRequest(request, responseHTML: resource("fixture", "html"))
+    let args = ProcessInfo.processInfo.arguments
+    let portal = args.contains("--portal")
+    let request = URLRequest(url: URL(string:portal ? "https://muse.ai/" : "https://muse.ai/chat/local")!)
+    var document = resource(portal ? "portal" : "fixture", "html")
+    if args.contains("--canvas") {
+      document += """
+        <script>
+          const canvas=document.createElement('canvas');
+          canvas.width=24; canvas.height=24;
+          toggle.replaceChildren(canvas);
+          const ink=canvas.getContext('2d');
+          ink.fillStyle='#f4fcff';
+          ink.fillRect(2,4,20,2); ink.fillRect(2,11,20,2); ink.fillRect(2,18,14,2);
+        </script>
+        """
+    }
+    if args.contains("--svg-button") {
+      document += """
+        <script>
+          const glyph=toggle.querySelector('svg');
+          glyph.removeAttribute('aria-hidden');
+          glyph.setAttribute('role','button');
+          glyph.setAttribute('aria-label','Open chat list');
+          glyph.addEventListener('click',()=>toggle.click());
+          toggle.replaceWith(glyph);
+        </script>
+        """
+    }
+    if args.contains("--learn") {
+      document += """
+        <script>
+          toggle.setAttribute('aria-label','Unknown control');
+          toggle.innerHTML='<i style="width:22px;height:22px;border-radius:50%;background:teal"></i>';
+        </script>
+        """
+    }
+    web.loadSimulatedRequest(request, responseHTML:document)
   }
   override func viewDidLayoutSubviews() {
     super.viewDidLayoutSubviews()
@@ -94,6 +136,15 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     route = "button"
     drawer.accounts()
   }
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    status.text = "web-process-terminated"
+  }
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    status.text = "navigation-error-\((error as NSError).code)"
+  }
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    status.text = "provisional-error-\((error as NSError).code)"
+  }
   func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
     drawer.prepareOfficialDocument(view)
     // Order this check on the same WK evaluation queue as preparation.
@@ -104,7 +155,16 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     guard let text = message.body as? String else { return }
     if text == "selected" {
-      let ok = drawer.officialEvidence["status"] as? Int == 1 && drawer.officialEvidence["action"] as? String == "visible"
+      // The first selection in this case follows an actual tap, not a pan.
+      if ProcessInfo.processInfo.arguments.contains("--learn"), drawer.officialEvidence["status"] == nil {
+        SharkyDrawer.evaluate("JSON.parse(window.__sharkySidebarReport()).phase", on:web) { [weak self] value, _ in
+          self?.status.text = value as? String
+        }
+        return
+      }
+      let raster = ProcessInfo.processInfo.arguments.contains("--canvas")
+      let found = !raster || drawer.officialEvidence["cornerBars"] as? Bool == true
+      let ok = found && drawer.officialEvidence["status"] as? Int == 1 && drawer.officialEvidence["action"] as? String == "visible"
       status.text = ok ? "verified-selection" : "unverified"
     } else { status.text = text }
   }

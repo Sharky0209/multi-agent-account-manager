@@ -9,6 +9,8 @@ const read = file => readFileSync(file,"utf8");
 const native = "src-tauri/plugins/account-session/ios/Sources/";
 const drawer = read(native+"SharkyDrawer.swift");
 const veto = read(native+"SharkyRightSwipe.swift").match(/static let hitTest = #"""\n([\s\S]*?)\n"""#/)[1];
+const android = read("src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/SharkyDrawer.kt");
+assert.equal(android.match(/private val hitTest = """\n([\s\S]*?)\n"""/)[1],veto,"Both platforms must exclude the same controls.");
 const bridge = read("src-tauri/src/session_manager/muse_sidebar.js");
 const timezone = read("src-tauri/src/platform.rs").split("pub fn build_timezone_override_init_js")[1]
   .split('r#"')[1].split('"#')[0].replaceAll("{{","{").replaceAll("}}","}");
@@ -47,7 +49,7 @@ try {
     assert.deepEqual(date,[tz,offset,"function"]);
     assert.match(await run("window.__sharkySidebarDocumentNonce"),/^[a-f0-9]{32}$/);
     await page.evaluate(()=>document.querySelector("input").focus());
-    for (const x of [.72,.995]) {
+    for (const x of [.21,.49,.72,.995]) {
       for (const y of [.16,.27,.38,.49]) assert.equal(await hit(x,y),false,"control @ "+x+","+y);
       assert.equal(await hit(x,.7),true,"body while a different editor is focused");
     }
@@ -103,7 +105,7 @@ try {
       assert.equal(await page.evaluate(()=>count),1,"wrong control clicked");
     }
     assert.deepEqual(errors,[]);
-    state.push({tz,offset,isolated:true,clicks:1,pointChecks:10,disabledOrEmpty:7,unrelated:7});
+    state.push({tz,offset,isolated:true,clicks:1,pointChecks:20,disabledOrEmpty:7,unrelated:7});
     await page.close();
   }
   console.log(JSON.stringify(state));

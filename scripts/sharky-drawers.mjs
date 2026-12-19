@@ -81,8 +81,7 @@ export async function verifyDrawers(open, shot, platform) {
   const page = await open(platform,false,390,844,true);
   const rows = await page.evaluate(()=>window.__reviewRows);
   // The account website and native header cannot be captured in a browser
-  // test. Keep the uncovered strip empty. Render the unmodified offline bundle
-  // at the same width (86%, capped at 380) and account content height.
+  // test. Exercise the offline account page at its native full width.
   await page.setViewportSize({width:390,height:740});
   await page.setContent('<meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<body style="margin:0;background:#040b13"><iframe title="drawer" style="position:absolute;top:0;left:0;border:0;width:min(86%,380px);height:100%"></iframe></body>');
@@ -91,6 +90,7 @@ export async function verifyDrawers(open, shot, platform) {
   await sheet.locator("h1").waitFor();
   const render = async (kind,data) => {
     await page.locator("iframe").evaluate((el, [kind,data])=>{
+      el.style.width=kind==="accounts"?"100%":"min(86%,380px)";
       el.style.left=kind==="accounts"?"auto":"0";
       el.style.right=kind==="accounts"?"0":"auto";
       el.contentWindow.drawSharkyPanel(kind,42,data);
@@ -121,7 +121,7 @@ export async function verifyDrawers(open, shot, platform) {
   assert.equal(await sheet.locator(".warm,.tag:not(.current)").count(),2);
   await shot(page,"review-accounts");
   const onscreen=await page.locator('iframe').boundingBox();
-  assert.ok(onscreen.x>50 && Math.abs(onscreen.x+onscreen.width-390)<1);
+  assert.ok(onscreen.x===0 && Math.abs(onscreen.width-390)<1);
   await sheet.getByPlaceholder("搜索账号").fill("北极星");
   assert.equal(await sheet.locator(".row").count(),1);
   assert.match(await sheet.locator(".row").innerText(),/需重新登录/);
