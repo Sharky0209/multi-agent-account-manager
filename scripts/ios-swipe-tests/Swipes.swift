@@ -60,21 +60,40 @@ final class Swipes: XCTestCase {
     expect("manual-verified")
     verifyLeft()
   }
+  private func selectFirstAccount() {
+    // The request callback fires at the beginning of the drag. Only a
+    // mounted, onscreen cell in the actual drawer can verify selection.
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Test row")).firstMatch
+    let width = app.frame.width
+    let onScreen = NSPredicate { _, _ in
+      guard row.exists, row.isHittable else { return false }
+      let frame = row.frame
+      return frame.width > width * 0.8 && abs(frame.midX - width / 2) < 3
+    }
+    let visible = XCTNSPredicateExpectation(predicate: onScreen, object: row)
+    guard XCTWaiter.wait(for: [visible], timeout: 5) == .completed else {
+      XCTFail("Full-width account row never settled or became tappable")
+      return
+    }
+    row.tap()
+    expect("Test row")
+    let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format:"exists == NO"), object: row)
+    XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed, "Selection must dismiss the drawer")
+  }
   func testStartInsideLeftQuarter() {
     start()
     drag(0.23,0.02)
     expect("screen-accounts-1")
-    point(0.54, 145/(app.frame.height-110)).tap()
-    expect("Test row")
+    selectFirstAccount()
   }
   func testNativeEdgeAndButton() {
     start(args:["--portal"])
     drag(0.995,0.17)
     expect("edge-accounts-1")
-    point(0.56, 145/(app.frame.height-110)).tap()
-    expect("Test row")
+    selectFirstAccount()
     app.buttons["Switch"].tap()
     expect("button-accounts-2")
+    selectFirstAccount()
   }
   func testFullScreenAndProtectedTargets() {
     start()
@@ -84,7 +103,6 @@ final class Swipes: XCTestCase {
     }
     drag(0.75,0.15)
     expect("screen-accounts-1")
-    point(0.54,145/(app.frame.height-110)).tap()
-    expect("Test row")
+    selectFirstAccount()
   }
 }

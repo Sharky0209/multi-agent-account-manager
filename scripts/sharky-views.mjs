@@ -56,6 +56,10 @@ async function verifySavedSkin(open, platform) {
     assert.equal(await reload(),style);
     assert.equal(await page.locator('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').count(),
       style === "classic" ? 0 : 3);
+    const visible = await page.locator(".mobile-im-header-actions .ghost-icon-btn").evaluateAll(buttons =>
+      buttons.map(b=>[...b.querySelectorAll("svg")].filter(svg=>svg.getBoundingClientRect().width>0)
+        .map(svg=>svg.classList.contains("tidal-action"))));
+    assert.deepEqual(visible,[[style==="tidal-album"],[style==="tidal-album"]]);
   };
   await select("classic");
   await select("tidal-album");
@@ -119,10 +123,17 @@ export async function verifyMobileViews(open, shot, platform) {
       const dock = await page.evaluate(() => {
         const n = document.querySelector(".mobile-bottom-nav");
         const water = getComputedStyle(n,"::after");
+        const tide = getComputedStyle(n,"::before");
+        const art = [...n.querySelectorAll("[data-mobile-dock-art] > svg")];
+        const labelBottom = Math.max(...[...n.querySelectorAll(".mobile-nav-label")].map(el=>el.getBoundingClientRect().bottom));
         const b = [...n.querySelectorAll("button[data-mobile-tab]")].map(el=>el.getBoundingClientRect());
         return {
           style:document.documentElement.dataset.sharkyStyle,
           pixel:n.querySelectorAll('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').length,
+          palette:art.map(svg=>new Set([...svg.querySelectorAll('path')].map(el=>getComputedStyle(el).fill)).size),
+          surface:innerHeight-labelBottom-parseFloat(water.height),
+          tide:tide.backgroundImage.includes("tidal-water.svg") && tide.bottom==="0px" &&
+            tide.pointerEvents==="none" && water.animationName==="none",
           water:water.backgroundImage.includes("tidal-water.svg") && parseFloat(water.height)>0 &&
             water.bottom === "0px" && water.pointerEvents === "none",
           bottom:b.map(r=>Math.round(r.bottom)), height:b.map(r=>Math.round(r.height)),
@@ -131,6 +142,8 @@ export async function verifyMobileViews(open, shot, platform) {
       assert.equal(dock.style,"tidal-album");
       assert.equal(dock.pixel,3);
       assert.equal(dock.water,true);
+      assert.equal(dock.tide,true);
+      assert.ok(dock.surface>=0 && dock.palette.every(count=>count>=3),JSON.stringify(dock));
       assert.deepEqual(dock.bottom,Array(3).fill(height-bottom));
       assert.deepEqual(dock.height,Array(3).fill(platform === "android" ? 48 : width>height ? 44 : 46));
       if (tab === "messages") {
@@ -205,13 +218,59 @@ async function verifyTidalUI(open, shot, platform) {
       const one=s=>document.querySelector(s);
       const rect=s=>one(s).getBoundingClientRect();
       const reset=one(".wx-mob-chat-row .wx-quota-reset");
-      return [rect(".sharky-preview-wordmark").right<=rect(".mobile-sort-btn").left,
+      const alias=one(".wx-mob-chat-row[data-switch-uuid='sample-5'] .wx-chat-name");
+      return [alias.scrollWidth<=alias.clientWidth+1,
+        rect(".sharky-preview-wordmark").right<=rect(".mobile-sort-btn").left,
         rect(".mobile-plus-btn").right<=innerWidth, reset.scrollWidth<=reset.clientWidth+1,
         document.documentElement.scrollWidth<=innerWidth];
     });
     assert.ok(result.every(Boolean), "Home overflow "+width+" "+JSON.stringify(result));
   }
+  // Bring the last filter into view. Clicking it must not switch accounts or
+  // scroll the whole page, including when an active filter grows in width.
+  await p.setViewportSize({width:320,height:680});
+  for (const reduce of [false,true]) {
+    await p.emulateMedia({reducedMotion:reduce?"reduce":"no-preference"});
+    for (const id of ["dot","all"]) {
+      const movement=await p.evaluate(id=>{
+        const get=s=>document.querySelector(".wx-chat-filter-bar.is-mobile "+s);
+        const pill=get('[data-chat-filter="'+id+'"]');
+        const rail=pill.parentElement;
+        rail.scrollLeft=id==="dot"?rail.scrollWidth:0;
+        const wasVisible=get(".tidal-filter-light").getBoundingClientRect();
+        const limit=rail.getBoundingClientRect();
+        pill.click();
+        const active=get(".wx-chat-filter-pill.active");
+        const b=active.getBoundingClientRect();
+        const light=active.querySelector(".tidal-filter-light");
+        return [active.dataset.chatFilter,b.left>=limit.left-1 && b.right<=limit.right+1,
+          light.getAnimations().length, wasVisible.left<=limit.right && wasVisible.right>=limit.left,scrollY];
+      },id);
+      assert.deepEqual(movement,[id,true,reduce||!movement[3]?0:1,movement[3],0]);
+    }
+  }
+  assert.equal(await p.evaluate(()=>window.__sharkyCalls.some(c=>c.cmd==="switch_account")),false);
+  await p.emulateMedia({reducedMotion:"no-preference"});
   await p.setViewportSize({width:393,height:852});
+  await p.evaluate(()=>window.__testSnapshot("quotaTones"));
+  await p.locator(".wx-quota-strip.extra").waitFor();
+  const bars = await p.locator(".wx-quota-bar i").evaluateAll(items=>items.slice(0,4).map(bar=>{
+    const style=getComputedStyle(bar);
+    return [bar.style.width,style.backgroundColor,style.backgroundImage];
+  }));
+  assert.deepEqual(bars.map(x=>x[0]),["18%","92%","100%","50%"]);
+  assert.equal(new Set(bars.map(x=>x[1])).size,4);
+  assert.match(bars[0][2],/gradient/);
+  assert.ok(bars.slice(1).every(x=>x[2]==="none"));
+  const limited=p.locator(".wx-mob-chat-row.is-limited");
+  assert.equal(await limited.locator(".wx-chat-preview").count(),0);
+  assert.equal(await limited.locator(".wx-quota-reset").count(),1);
+  assert.ok(await limited.locator(".wx-presence-dot").getAttribute("aria-label"));
+  await shot(p,"tidal-quota");
+  await p.locator('[data-mobile-tab="contacts"]').click();
+  const fills=await p.locator(".quota-bar-fill").evaluateAll(items=>items.slice(0,4).map(el=>getComputedStyle(el).backgroundColor));
+  assert.deepEqual(fills,bars.map(x=>x[1]));
+  await p.locator('[data-mobile-tab="messages"]').click();
   await p.locator("#mobile-messages-search").fill("远洋计划");
   await p.locator(".empty-list").waitFor();
   assert.ok(await p.locator(".empty-icon-circle").evaluate(e=>getComputedStyle(e).backgroundImage.includes("tidal-fin.svg")));
@@ -237,11 +296,23 @@ async function verifyTidalUI(open, shot, platform) {
     await p.locator('[data-mobile-tab="contacts"]').click();
     assert.deepEqual(await p.evaluate(()=>{
       const nav=document.querySelector(".mobile-bottom-nav");
-      return [getComputedStyle(nav,"::after").animationName,
+      return [getComputedStyle(nav,"::after").animationName, getComputedStyle(nav,"::before").animationName,
         document.querySelector(".mobile-im-body").getAnimations().length,
         document.querySelector(".mobile-nav-item.active .mobile-nav-icon").getAnimations().length];
-    }),["none",0,0],reduce);
+    }),["none","none",0,0],reduce);
+  }
+  await p.evaluate(()=>localStorage.setItem("maam_language","en"));
+  await p.reload();
+  await p.locator(".wx-quota-reset").first().waitFor();
+  for (const width of [320,360,375,390,402,430]) {
+    await p.setViewportSize({width,height:812});
+    const clipped=await p.evaluate(()=>{
+      const nodes=document.querySelectorAll(".mobile-im-title,.mobile-sort-btn,.wx-quota-reset,.wx-quota-text,.mobile-nav-label");
+      return [...nodes].filter(el=>el.clientWidth>0 && el.scrollWidth>el.clientWidth+1).map(el=>el.className);
+    });
+    assert.deepEqual(clipped,[],"English labels at "+width+" "+clipped);
   }
   await p.close();
-  console.log(JSON.stringify({suite:"tidal-album mobile",platform,pin:"independent",homeWidths:4,settingsWidths:6,motionModes:2}));
+  console.log(JSON.stringify({suite:"tidal-album mobile",platform,pin:"independent",homeWidths:4,
+    englishWidths:6,settingsWidths:6,motionModes:2,quotaStates:4}));
 }

@@ -12,7 +12,7 @@ xcrun simctl install "$id" "$project/build/Build/Products/Debug-iphonesimulator/
 dir=$(xcrun simctl get_app_container "$id" "$app" data)/Documents
 mkdir -p "$dir/site"
 cp -R dist/. "$dir/site/"
-scenes=(home group contacts me appearance empty loading)
+scenes=(home group contacts me appearance empty loading quota light)
 for scene in "${scenes[@]}"; do
   node scripts/ios-swipe-tests/album.mjs "$scene" "$dir/fixture-$scene.js"
   printf '{}' > "$dir/frame-$scene.json"

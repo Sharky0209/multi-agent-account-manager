@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.11 像素底栏与额度状态
+
+[模拟器截图与实测数据](v0911.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.11-sharky)
+
+底栏使用三枚分层像素图标，近岸珊瑚固定，远处海浪缓慢移动。四种额度状态同时用文字和颜色区分。分类下划线只响应点击，刷新数据时保持原位。
+
 ## 0.9.10 潮汐相簿 B
 
 [iOS 模拟器截图、交互回归和真机待验](v0910.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.10-sharky)

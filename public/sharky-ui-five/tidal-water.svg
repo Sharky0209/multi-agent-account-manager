@@ -1,39 +1,38 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 393 76" preserveAspectRatio="none" aria-hidden="true">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 393 76" preserveAspectRatio="none" shape-rendering="crispEdges">
+  <!-- The top and bottom 19-unit bands are independent layers. The
+       foreground stays put, including both corals. Only the rear tide moves. -->
   <defs>
-    <linearGradient id="surface" x1="0" x2="0" y1="1" y2="65" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#4e8da5" stop-opacity=".77"/>
-      <stop offset=".34" stop-color="#408fa7" stop-opacity=".76"/>
-      <stop offset=".72" stop-color="#307591" stop-opacity=".80"/>
-      <stop offset="1" stop-color="#205a78" stop-opacity=".83"/>
+    <linearGradient id="far" x2="0" y2="1">
+      <stop stop-color="#3587ad" stop-opacity=".69"/>
+      <stop offset="1" stop-color="#1d5475" stop-opacity=".81"/>
     </linearGradient>
-    <linearGradient id="water" x1="0" x2="0" y1="5" y2="64" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#51c2c3" stop-opacity=".57"/>
-      <stop offset=".32" stop-color="#319aa9" stop-opacity=".52"/>
-      <stop offset=".72" stop-color="#267d9a" stop-opacity=".69"/>
-      <stop offset="1" stop-color="#1c6385" stop-opacity=".78"/>
+    <linearGradient id="near" x2="0" y2="1">
+      <stop stop-color="#41adbc"/>
+      <stop offset=".64" stop-color="#226e8c"/>
+      <stop offset="1" stop-color="#195573"/>
     </linearGradient>
-    <linearGradient id="foam" x1="0" x2="1" y1="0" y2="0">
-      <stop stop-color="#78d5d5" stop-opacity=".26"/>
-      <stop offset=".37" stop-color="#a8eee5" stop-opacity=".63"/>
-      <stop offset=".64" stop-color="#63b5c8" stop-opacity=".22"/>
-      <stop offset=".87" stop-color="#79d9d4" stop-opacity=".54"/>
-      <stop offset="1" stop-color="#a7eae1" stop-opacity=".29"/>
+    <linearGradient id="foam">
+      <stop stop-color="#77d5d2" stop-opacity=".36"/>
+      <stop offset=".28" stop-color="#a4ffe8"/>
+      <stop offset=".55" stop-color="#66c2c4" stop-opacity=".24"/>
+      <stop offset=".81" stop-color="#80e7dd"/>
+      <stop offset="1" stop-color="#54bcd1" stop-opacity=".34"/>
     </linearGradient>
   </defs>
-  <!-- Original crest coordinates. Both fills continue below the visible dock;
-       there is no 19-unit cut, leftover tail, second image or join. -->
-  <path d="M0 12h17v-2h17V8h16v2h17v2h23v-1h16V9h11V7h12V5h15V3h19v3h12v3h18v3h23v-1h19v2h20v-2h11V8h11V5h12V3h10V1h26v2h12v3h14v3h13v1h9v3h21V76H0Z" fill="url(#surface)"/>
-  <path d="M0 14h22v-2h13v-1h14v1h17v2h18v-1h8v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h21v1h11v-1h16v-1h18v-2h15V8h14V6h16v1h12v2h17v3h11v2h18v1h11v-2h9v2h21V76H0Z" fill="url(#water)"/>
-  <path d="M0 14H22v-2h13v-1h14m36 2h7v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h9m47 0h9v-1h16v-2h14V8h14V6h16v1h12v2h17v3h11m24 2h11m13 1h10v-2h7" fill="none" stroke="url(#foam)" stroke-width="1"/>
-  <path d="M133 2h4v1h-4zm-20 3h3v1h-3zm206-3h4v1h-4zm14 4h3v1h-3zm-278 3h2v1h-2zm174 6h5v1h-5z" fill="#c5f7eb" opacity=".64"/>
-  <g fill="none" stroke-linecap="butt" stroke-width="1">
-    <path d="M13 18h18m82 2h12m56-2h9m61 2h16m67-1h13" stroke="#d5f6ef" opacity=".25"/>
-    <path d="M47 22h13m100 4h16m51-4h10m44 7h14m64-6h18" stroke="#a0e1dd" opacity=".20"/>
-    <path d="M5 31h7m76-5h15m126 7h9m56-9h11m73 9h8" stroke="#93cbd5" opacity=".16"/>
+  <path fill="url(#near)" d="M0 14h22v-2h13v-1h14v1h17v2h18v-1h8v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h21v1h11v-1h16v-1h18v-2h15V8h14V6h16v1h12v2h17v3h11v2h18v1h11v-2h9v2h21V20H0Z"/>
+  <path fill="none" d="M0 14h22v-2h13v-1h14m35 2h8v-2h10V9h11V7h14V5h17v1h13v3h11v2h15v2h9m39-1h18v-2h15V8h14V6h16v1h12v2h17v3h11m19 3h11v-2h9m12 2h9" stroke="url(#foam)"/>
+  <path fill="#aafcf0" opacity=".7" d="M126 5h10v1h-10zM110 7h3v1h-3zM133 1h2v2h-2zM282 5h8v1h-8zM299 3h3v1h-3zM55 9h2v1h-2z"/>
+  <path fill="#93d9eb" opacity=".36" d="M30 15h15v1H30zM118 10h9v1h-9zM143 8h7v1h-7zM85 17h26v1H85zM265 13h14v1h-14zM292 11h9v1h-9zM313 16h7v1h-7zM333 16h11v1h-11z"/>
+  <path fill="#0c4469" opacity=".56" d="M0 17h25v1h18v1h35v1H0zM124 13h12v1h-12zM155 17h24v-1h13v2h-37zM222 15h24v1h-24zM340 18h53v2h-53z"/>
+  <g transform="translate(7)">
+    <path fill="#c56136" d="M9 16v-4H6V9H4V6h2v2h2v2h1V5h2v4h2V7h2v4h-2v1h-2v4Z"/>
+    <path fill="#ffbc71" d="M4 5h2v2H4zM9 4h2v3H9zM13 6h2v2h-2z"/>
+    <path fill="#46c6c4" d="M18 13h2v-3h2v5h-4zM1 14h2v-3H1z"/>
   </g>
-  <!-- Tiny tips at the outer margins leave the Home indicator clear. -->
-  <path fill="#c26032" d="M9 16v-4H6V9H4V6h2v2h2v2h1V5h2v4h2V7h2v4h-2v1h-2v4Z"/>
-  <path fill="#ffba69" d="M4 5h2v2H4zM9 4h2v3H9zM13 6h2v2h-2z"/>
-  <path fill="#93f4e4" d="M18 7h2v1h-2zM304 1h7v1h-7zM278 6h6v1h-6zM132 4h8v1h-8zM333 3h3v1h-3z"/>
-  <path fill="#37b4c0" d="M375 16v-5h-2V9h-2V6h2v2h2v2h1V7h2v5h2v-2h2v4h-4v2z"/>
+  <path fill="#2bb1b7" d="M374 16v-5h-2V9h-2V6h2v2h2v2h1V7h2v5h2v-2h2v4h-4v2z"/>
+  <path fill="#91f2da" d="M370 5h2v2h-2zM375 6h2v2h-2zM379 9h2v2h-2z"/>
+  <g transform="translate(0 57)">
+    <path fill="url(#far)" d="M0 12h17v-2h17V8h16v2h17v2h23v-1h16V9h11V7h12V5h15V3h19v3h12v3h18v3h23v-1h19v2h20v-2h11V8h11V5h12V3h10V1h26v2h12v3h14v3h13v1h9v3h21V20H0Z"/>
+    <path fill="#76e6f2" opacity=".58" d="M35 8h9v1h-9zM144 3h13v1h-13zM163 6h7v1h-7zM298 1h14v1h-14zM288 3h10v1h-10zM324 3h8v1h-8zM341 6h7v1h-7z"/>
+  </g>
 </svg>

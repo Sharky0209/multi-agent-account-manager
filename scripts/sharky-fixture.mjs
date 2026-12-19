@@ -124,6 +124,12 @@ export function fixture({ platform, group, review, version }) {
       state.refreshingAccounts = [];
       state.quotaErrors = [{ ...keys[1], message: "Muse 额度接口返回 HTTP 503" }];
     }
+    if (event === "quotaTones") {
+      Object.assign(accounts[1].quotaDetail,{planUsedPercent:92,planValue:"剩余 8%"});
+      Object.assign(accounts[2].quotaDetail,{planUsedPercent:100,planValue:"已用尽"});
+      Object.assign(accounts[3].quotaDetail,{planUsedPercent:100,planValue:"已用尽",
+        extraLabel:"额外额度",extraValue:"剩余 50%",extraUsedPercent:50,extraSubtext:"明日 08:00 重置"});
+    }
     if (event === "avatar") accounts[8].avatarUrl = picture(6);
     if (event === "standalone") accounts[0].proxyUrl = location.origin + "/?hidden=sample";
     if (event === "quote") messages.push({ ...message(8, -1, "请复查潮汐时刻表。"),

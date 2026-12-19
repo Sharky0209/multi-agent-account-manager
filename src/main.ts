@@ -17,6 +17,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
+import { TIDAL_MOBILE_DOCK_ART, TIDAL_PLUS, TIDAL_SORT } from "./sharkyDock";
 import "./styles.css";
 import "./ocean.css";
 import "./sharky-v92.css";
@@ -2327,17 +2328,14 @@ function hexToRgba(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
 
+function mobileMotionEnabled(): boolean {
+  return !appearanceConfig.reduceMotion && !appearanceConfig.performanceMode &&
+    !matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 function effectiveSharkyStyle(): AppearanceConfig["style"] {
   return sharkyUiPreview ? "tidal-album" : appearanceConfig.style;
 }
-
-// Keep the approved pixel paths from public/sharky-ui-five/dock-*.svg
-// in the actual button DOM. WebKit does not need a second mask layer to reveal them.
-const TIDAL_MOBILE_DOCK_ART: Record<MobileTab, string> = {
-  messages: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M5 2h14v2h2v2h2v10h-2v2h-2v2H9v1H7v2H2v-3h1v-2H2v-2H1V6h2V4h2zm1 2v2H4v2H3v7h2v2h1v2H5v1h1v-1h2v-1h10v-2h3V7h-2V5h-2V4z"/><path d="M7 8h10v2H7zm0 5h7v2H7z"/></svg>`,
-  contacts: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M6 2h5v1h2v2h1v5h-1v2h-2v1H6v-1H4v-2H3V5h1V3h2zm1 2v1H5v5h2v1h3v-1h2V5h-2V4z"/><path d="M4 15h9v1h3v2h2v4h-2v-3h-2v-2H5v2H3v3H1v-4h2v-2h1zm13-12h4v2h2v5h-2v2h-4v-2h3V8h1V6h-1V5h-3zm2 12h2v2h2v5h-2v-4h-2z"/></svg>`,
-  me: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" shape-rendering="crispEdges" fill="currentColor" focusable="false" aria-hidden="true"><path fill-rule="evenodd" d="M8 2h8v2h2v2h1v4h-1v2h-2v2H8v-2H6v-2H5V6h1V4h2zm1 2v2H7v4h2v2h6v-2h2V6h-2V4z"/><path d="M6 15h12v1h2v2h2v4h-2v-3h-2v-2H6v2H4v3H2v-4h2v-2h2z"/></svg>`,
-};
 
 function mobileDockArtwork(kind: MobileTab, style: AppearanceConfig["style"]): string {
   if (style === "tidal-album") return TIDAL_MOBILE_DOCK_ART[kind];
@@ -3799,7 +3797,7 @@ function renderPresencePip(presence: { state: AccountPresenceState; label: strin
     ? `${presence.label} · ${presence.resetText}`
     : presence.label;
   if (presence.state === "limited") {
-    return `<span class="wx-presence-dot limited" title="${escapeHtml(title)}">${tHtml("限")}</span>`;
+    return `<span class="wx-presence-dot limited" role="img" aria-label="${escapeHtml(title)}" title="${escapeHtml(title)}">${tHtml("限")}</span>`;
   }
   if (presence.state === "offline") {
     return `<span class="wx-presence-dot offline" title="${escapeHtml(title)}">!</span>`;
@@ -3829,6 +3827,13 @@ function formatCompactSidebarReset(raw: string | null): string {
   if (!short) return "";
   if (!/(重置|有效|后|天|小时|分|秒|reset|expire|valid|\d)/i.test(short)) {
     return "";
+  }
+  if (getLanguage() === "en" && isMobilePlatform(snapshot?.platform) && effectiveSharkyStyle() === "tidal-album") {
+    // Mirror the compact Chinese strip. Localized absolute times still keep
+    // the day and clock together, even with both day and week percentages.
+    return short.replace(/^Resets\s+/i, "")
+      .replace(/^(?:明日|明天|tomorrow)\s+/i, "Tmr ")
+      .replace(/^(?:今日|今天)\s+/, "Today ");
   }
   return short.replace(/^约\s*/, "").replace(/\s*重置$/, "").trim();
 }
@@ -4686,6 +4691,31 @@ function matchesChatFilterForHit(hit: GlobalSearchHit, filter: string): boolean 
   return hit.kind !== "group" && hit.providerId === filter;
 }
 
+// Move only the light under the selected category. A server snapshot, a
+// quota update or returning to the tab must never start this animation.
+function showMobileCategory(previous: DOMRect | undefined): void {
+  const bar = document.querySelector<HTMLElement>(".wx-chat-filter-bar.is-mobile");
+  const chip = bar?.querySelector<HTMLElement>(".wx-chat-filter-pill.active");
+  if (!bar || !chip) return;
+  const viewport = bar.getBoundingClientRect();
+  const bounds = chip.getBoundingClientRect();
+  // A partially visible chip may grow after its label becomes bold. Adjust
+  // only this horizontal scroller, never the page or the conversation list.
+  if (bounds.left < viewport.left) bar.scrollLeft -= viewport.left - bounds.left;
+  if (bounds.right > viewport.right) bar.scrollLeft += bounds.right - viewport.right;
+  lastChatFilterBarScrollLeft = bar.scrollLeft;
+  const light = chip.querySelector<HTMLElement>(".tidal-filter-light");
+  if (!previous?.width || !light || !mobileMotionEnabled() ||
+      previous.right < viewport.left || previous.left > viewport.right) return;
+  const current = light.getBoundingClientRect();
+  if (!current.width) return;
+  const dx = previous.left - current.left;
+  light.animate?.([
+    { transform: `translateX(${dx}px) scaleX(${previous.width / current.width})` },
+    { transform: "none" },
+  ], { duration: 185, easing: "cubic-bezier(.16,.72,.23,1)" });
+}
+
 function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" | "mobile"): string {
   const allPills = buildAllChatPlatformFilterPills(state);
   if (allPills.length <= 2) return "";
@@ -4704,7 +4734,8 @@ function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" 
               : !active && !unsupported && p.hasAlert
                 ? `<span class="wx-filter-dot alert"></span>`
                 : "";
-          return `<button class="wx-chat-filter-pill ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" role="tab" aria-selected="${active}" type="button" ${unsupported ? `disabled aria-disabled="true" title="${tHtml("暂未支持")}"` : ""}>${escapeHtml(p.label)}${dotHtml}</button>`;
+          const indicator = active && variant === "mobile" ? '<i class="tidal-filter-light" aria-hidden="true"></i>' : "";
+          return `<button class="wx-chat-filter-pill ${active ? "active" : ""} ${unsupported ? "is-unsupported" : ""}" data-chat-filter="${escapeHtml(p.id)}" role="tab" aria-selected="${active}" type="button" ${unsupported ? `disabled aria-disabled="true" title="${tHtml("暂未支持")}"` : ""}>${escapeHtml(p.label)}${dotHtml}${indicator}</button>`;
         })
         .join("")}
       <button id="chat-filter-config-btn" class="wx-chat-filter-config-btn" type="button" title="${tHtml("自定义显示与排序")}" aria-label="${tHtml("自定义显示与排序")}">${ICON_SETTINGS}</button>
@@ -11879,7 +11910,11 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     }
     // Without a conversation, use the second line for useful live data.
     // An actual message or a routing error always keeps its own line.
-    const compactQuota = !lastMsg && !isAlertSub && sidebarQuota;
+    // A limited-account preview repeats the very same reset time as the
+    // quota strip. Never suppress a real chat or an unavailable reset value.
+    const limitInStrip = effectiveSharkyStyle() === "tidal-album" && sidebarQuota?.tone === "limited" &&
+      (!presence.resetText || sidebarQuota.resetText);
+    const compactQuota = !lastMsg && (!isAlertSub || limitInStrip) && sidebarQuota;
 
     const timeText = lastMsg ? formatShortTime(lastMsg.createdAtMs) : "";
     const unread = getUnreadCount(unreadKeyForAccount(acc.providerId, acc.uuid));
@@ -11903,7 +11938,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
           <div class="wx-chat-body">
             <div class="wx-chat-top">
               <span class="wx-chat-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? t(" ⚡协议") : t(" · 网页")}</span>
+              <span class="wx-brand-tag ${lightweight ? "proto" : "web"}"><span class="wx-brand-provider">${escapeHtml(localizeProviderShortName(prov))}${lightweight ? " " : " · "}</span>${lightweight ? tHtml("⚡协议") : tHtml("网页")}</span>
               ${timeText ? `<span class="wx-chat-time">${escapeHtml(timeText)}</span>` : ""}
             </div>
             <div class="wx-chat-sub">
@@ -12052,8 +12087,8 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
-        <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+        <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}${TIDAL_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
@@ -12262,7 +12297,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">${tHtml("联系人")}</div>
       <div class="mobile-im-header-actions">
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}</button>
+        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
@@ -16646,8 +16681,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       render();
       // Animate only on explicit navigation. A snapshot or a quota update
       // must not re-trigger the transition or move the scroll position.
-      if (!appearanceConfig.reduceMotion && !appearanceConfig.performanceMode &&
-          !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      if (mobileMotionEnabled()) {
         document.querySelector(".mobile-im-body")?.animate?.([
           { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
           { opacity: 1, transform: "none" },
@@ -17013,6 +17047,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       saveScrollPosition();
       const bar = btn.closest<HTMLElement>(".wx-chat-filter-bar");
       if (bar) lastChatFilterBarScrollLeft = bar.scrollLeft;
+      const tidal = !isDesktop && effectiveSharkyStyle() === "tidal-album" && bar?.classList.contains("is-mobile");
+      const previous = tidal ? bar?.querySelector(".tidal-filter-light")?.getBoundingClientRect() : undefined;
       if (isDesktop) {
         changeDesktopTab("chats");
         desktopQuickMenuOpen = false;
@@ -17031,6 +17067,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       scrollOffsets["mobile:messages"] = 0;
       render();
       restoreScrollPosition();
+      if (tidal) showMobileCategory(previous);
       if (isDesktop) {
         lastSyncedDesktopLayoutKey = "";
         syncDesktopLeftPaneWidthToBackend(true);

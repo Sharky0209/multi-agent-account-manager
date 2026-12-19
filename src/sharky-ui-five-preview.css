@@ -103,12 +103,19 @@
   font:13px/1.2 var(--prose);color:var(--polish-muted);border:0;border-radius:0;padding-inline:9px;
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-config-btn { margin-inline-start:auto; }
+#app .wx-chat-filter-pill .tidal-filter-light { display:none; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active {
   position:relative;color:var(--polish-aqua);font-weight:650;box-shadow:none;
-  background:linear-gradient(0deg,var(--polish-aqua-soft),transparent 78%);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active::after {
-  content:"";position:absolute;inset:auto 4px 0;height:2px;background:currentColor;box-shadow:0 -2px 8px var(--polish-aqua-soft);
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active::before {
+  content:"";position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(0deg,var(--polish-aqua-soft),transparent 72%);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-bar.is-mobile .wx-chat-filter-pill.active .tidal-filter-light {
+  display:block;position:absolute;inset:auto 3px 0;height:3px;pointer-events:none;
+  transform-origin:left center;box-shadow:0 -2px 8px var(--polish-aqua-soft);
+  background:linear-gradient(90deg,var(--polish-aqua),var(--polish-mint));
+  clip-path:polygon(0 0,100% 0,100% 66%,96% 66%,96% 100%,4% 100%,4% 66%,0 66%);
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-filter-dot.alert {
   background:var(--s-amber);box-shadow:0 0 0 2px #e39a2514;width:5px;height:5px;
@@ -153,6 +160,12 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-presence-dot {
   border-color:var(--polish-canvas);box-shadow:0 0 0 1px var(--polish-canvas);
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-presence-dot.limited {
+  font-size:0;display:grid;place-items:center;color:var(--polish-on-accent);background:var(--s-negative);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-presence-dot.limited::before {
+  content:"";width:2px;height:6px;background:currentColor;transform:translateX(-2px);box-shadow:4px 0 currentColor;
+}
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-body { position:relative;gap:3px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-pin-btn) .wx-chat-body > :is(.wx-chat-top,.wx-chat-sub) { padding-inline-end:44px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-pin-btn {
@@ -174,18 +187,24 @@
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag:is(.proto,.group) { color:var(--polish-mint);background:#4cdbb61a; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row[data-provider-id="hark"] .wx-brand-tag { color:var(--polish-lilac);background:#9170e925; }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-reset { color:var(--polish-secondary);margin-left:0;font-size:11px; }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-strip { gap:6px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-reset { color:var(--polish-secondary);margin-inline-start:auto;font-size:11px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-strip { gap:6px;font-variant-numeric:tabular-nums; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-text { font:11.5px/15px var(--prose);font-variant-numeric:tabular-nums; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-bar { width:clamp(36px,14vw,76px);min-width:18px;flex-shrink:1; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar,.quota-bar-track,.mini-quota-track) {
   height:5px;border:0;border-radius:2px;background:var(--polish-track);overflow:hidden;
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar:not(.low,.depleted) i,.quota-bar-fill:not(.low,.depleted,.warning),.mini-quota-fill:not(.low,.empty)) {
+/* The list uses "limited" for a "critical" contact. Extra capacity
+   remains distinct from the normal plan and from exhaustion. */
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar.normal i,.quota-bar-fill.normal,.mini-quota-fill:not(.low,.empty)) {
   border-radius:1px;background:linear-gradient(90deg,var(--polish-level),var(--polish-mint));
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-quota-bar.low i, :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-quota-strip.low .wx-quota-text { color:var(--s-amber); }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-quota-strip.depleted .wx-quota-text { color:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar.low i,.quota-bar-fill.low,.mini-quota-fill.low) { background:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar.limited i,.quota-bar-fill.critical,.mini-quota-fill.empty) { background:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-bar.extra i,.quota-bar-fill.extra) { background:var(--polish-lilac); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-strip.low .wx-quota-text,.quota-val.low,.quota-plan-label.low) { color:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-strip.limited .wx-quota-text,.quota-val.critical,.quota-plan-label.critical) { color:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.wx-quota-strip.extra .wx-quota-text,.quota-val.extra,.quota-plan-label.extra) { color:var(--polish-lilac); }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-bar { position:relative; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-bar::after {
   content:"";position:absolute;inset:0;pointer-events:none;
@@ -209,21 +228,25 @@
      Water occupies the bottom pixels, never a second layout row. */
   position:relative;isolation:isolate;flex:0 0 auto;margin-block:0;
   padding-block:0 var(--polish-system-bottom);
-  --polish-trim:clamp(9px,var(--polish-system-bottom),20px);
+  --polish-trim:clamp(6px,calc(var(--polish-system-bottom) + 5px),20px);
+  --polish-label-lift:clamp(0px,calc(6px - var(--polish-system-bottom)),2px);
   background:linear-gradient(180deg,var(--polish-dock),var(--polish-dock-deep));border-top:1px solid var(--polish-line);
   box-shadow:0 -4px 18px var(--polish-shadow);
 }
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav::before,
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
   content:"";position:absolute;inset:auto 0 0;
   height:var(--polish-trim);
   background:url("/sharky-ui-five/tidal-water.svg") center top / 100% 400% no-repeat;
   z-index:0;pointer-events:none;
 }
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav::before {
+  background-size:calc(100% + 20px) 400%;background-position:center bottom;
+}
 @media (prefers-reduced-motion: no-preference) {
-  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
-    /* Only one scene moves: crest, surface and small ripples stay together. */
-    background-size:calc(100% + 20px) 400%;
-    animation:sharky-tide-drift 6s steps(8,end) infinite;
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app [data-skin="sharky-v92"] .mobile-bottom-nav::before {
+    /* Move the far crest behind a fixed reef. */
+    animation:sharky-tide-drift 8s steps(12,end) infinite;
   }
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell::before {
     /* The tiny crest breathes apart from the dock. Do not move its flex
@@ -237,13 +260,13 @@
     78% { transform:translate(1px,0); }
   }
   @keyframes sharky-tide-drift {
-    0%,100% { background-position-x:calc(50% - 5px); }
-    50% { background-position-x:calc(50% + 5px); }
+    0%,100% { background-position-x:calc(50% - 6px); }
+    50% { background-position-x:calc(50% + 6px); }
   }
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item {
   z-index:1;min-height:var(--s-touch);height:max(46px,var(--s-touch));
-  box-sizing:border-box;padding:3px 4px 4px;gap:1px;line-height:13px;
+  box-sizing:border-box;padding:calc(3px - var(--polish-label-lift)) 4px calc(4px + var(--polish-label-lift));gap:1px;line-height:13px;
   color:var(--polish-muted);font:500 11.5px/13px var(--prose);
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active {
@@ -270,12 +293,18 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:has(.wx-mob-del-btn) .wx-pin-btn {
   position:static;transform:none;flex:0 0 44px;
 }
-@media (max-width:355px) {
-  /* The portrait already carries its provider badge. Keep the same label
-     in the accessible tree, but give narrow title lines to account names. */
-  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row :is(.wx-brand-tag.web,.wx-brand-tag.proto) {
+@media (max-width:375px) {
+  /* The avatar already identifies the provider. Keep the mode on the
+     title line and the full provider text available to VoiceOver. */
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-provider,
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-top:has(.wx-chat-time) :is(.wx-brand-tag.web,.wx-brand-tag.proto) {
     position:absolute;clip-path:inset(50%);inline-size:1px;block-size:1px;overflow:hidden;padding:0;
   }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell { visibility:hidden;margin:0; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn { padding-inline:6px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag { padding-inline:5px; }
+}
+@media (max-width:355px) {
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row:not([data-switch-uuid]) .wx-chat-time {
     position:absolute;clip-path:inset(50%);inline-size:1px;block-size:1px;overflow:hidden;
   }
@@ -288,35 +317,65 @@
   border:1px solid color-mix(in srgb,var(--polish-top-edge) 74%,var(--polish-aqua));
   box-shadow:inset 0 1px var(--polish-soft-line),0 2px 0 var(--polish-shadow);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) svg {
-  width:18px;height:18px;opacity:0;flex:0 0 18px;
+/* Paint the two action glyphs inline so they can switch themes immediately. */
+#app .mobile-im-header-actions .ghost-icon-btn .tidal-action { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) > svg:not(.tidal-action) { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn) > .tidal-action {
+  display:block;width:18px;height:18px;flex:0 0 18px;stroke:none;
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn)::after {
-  content:"";display:block;position:absolute;width:18px;height:18px;top:50%;
-  pointer-events:none;background:linear-gradient(var(--polish-ink),var(--polish-muted));
-  transform:translateY(-50%);mask-size:contain;mask-repeat:no-repeat;mask-position:center;
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .tidal-action-light { fill:#fff;opacity:.45; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .tidal-action-shade { fill:var(--polish-on-accent);opacity:.32; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn.active {
+  color:var(--polish-aqua);background:var(--polish-raised);border-color:var(--polish-aqua);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn::after {
-  inset-inline-start:9px;
-  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Cpath d='M1 4h16v2H1zm3 4h10v2H4zm3 4h4v2H7z'/%3E%3C/svg%3E");
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn { color:var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions :is(.mobile-sort-btn,.mobile-plus-btn):active {
+  color:var(--polish-on-accent);background:var(--polish-accent);box-shadow:inset 0 2px var(--polish-shadow);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-plus-btn::after {
-  inset-inline-start:50%;transform:translate(-50%,-50%);
-  background:linear-gradient(var(--polish-ink),var(--polish-aqua));
-  mask-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' shape-rendering='crispEdges'%3E%3Cpath d='M8 2h2v1h1v5h5v2h-1v1h-4v5H8v-1H7v-4H2V8h1V7h4V3h1z'/%3E%3C/svg%3E");
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-sub .dedicated-route {
+  border-color:#c6854859;color:var(--s-amber);background:#d88e311c;
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-sub .dedicated-route:active {
+  border-color:var(--s-amber);background:#d88e3147;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-search-bar:focus-within .mobile-search-icon { color:var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-search-bar .mini-link-btn {
+  color:var(--polish-aqua);font:600 12px var(--prose);height:100%;min-width:44px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-pin-btn:active svg { color:var(--s-amber);opacity:1; }
 
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-icon[data-mobile-dock-art] {
+  width:24px;height:24px;flex:none;
+  --dock-edge:#93adc5;--dock-fill:#2e536b;--dock-shade:#1b3a52;
+  --dock-gleam:#c8ddea;--dock-peer:#7397b6;--dock-ink:#c8ddea;
+}
+:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon[data-mobile-dock-art] {
+  --dock-edge:#70edeb;--dock-fill:#56d3de;--dock-shade:#1299b3;
+  --dock-gleam:#e5fffa;--dock-peer:#cabaff;--dock-ink:#0e3850;
+}
+:root[data-sharky-style="tidal-album"][data-theme="light"] #app [data-skin="sharky-v92"] .mobile-nav-icon[data-mobile-dock-art] {
+  --dock-edge:#4d7185;--dock-fill:#d5eaf2;--dock-shade:#97bfd2;
+  --dock-gleam:#63889d;--dock-peer:#607e93;--dock-ink:#3b6477;
+}
+:root[data-sharky-style="tidal-album"][data-theme="light"] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon[data-mobile-dock-art] {
+  --dock-edge:#075b72;--dock-fill:#47d6d7;--dock-shade:#18a1b3;
+  --dock-gleam:#0b8194;--dock-peer:#7365ad;--dock-ink:#103b52;
+}
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-icon[data-mobile-dock-art] > svg {
-  display:block;width:22px;height:22px;color:var(--polish-muted);
+  display:block;width:24px;height:24px;color:var(--dock-edge);
 }
-:root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active .mobile-nav-icon[data-mobile-dock-art] > svg {
-  color:var(--polish-aqua);filter:drop-shadow(0 0 3px var(--polish-aqua-soft));
-}
+.mobile-nav-icon[data-mobile-dock-art] .dock-fill { fill:var(--dock-fill); }
+.mobile-nav-icon[data-mobile-dock-art] .dock-shade { fill:var(--dock-shade); }
+.mobile-nav-icon[data-mobile-dock-art] .dock-gleam { fill:var(--dock-gleam); }
+.mobile-nav-icon[data-mobile-dock-art] .dock-ink { fill:var(--dock-ink); }
+.mobile-nav-icon[data-mobile-dock-art] .dock-peer { fill:var(--dock-peer); }
+.mobile-nav-icon[data-mobile-dock-art] .dock-detail { fill:var(--dock-ink); }
 
 @media (max-width:355px) {
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-list { margin-inline:9px 4px; }
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-bar { width:22px; }
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-reset { flex:none;max-width:39%; }
+  :root[lang="en"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-bar { width:18px; }
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-quota-text { font-size:11px; }
 }
 /* Keep both style options usable on narrow mobile settings. */

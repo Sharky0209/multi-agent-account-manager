@@ -658,7 +658,7 @@ export const english = {
   "点击右上角 + 新增 AI 账号或发起多账号群聊": "Tap + to add an AI account or start a group chat",
   "前往联系人": "Go to Contacts",
   "快捷菜单": "Quick menu",
-  "搜索对话、账号或群聊": "Search conversations, accounts, or groups",
+  "搜索对话、账号或群聊": "Search chats, accounts or groups",
   "无匹配群聊": "No matching group chats",
   "暂无群聊，点击右侧 + 创建": "No groups yet. Tap + to create one.",
   "成员": "Members",

@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-assert.ok(["home","group","contacts","me","appearance","empty","loading"].includes(scene));
+assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light"].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:scene==="group", platform:"ios", review:true };
 async function check(name) {
@@ -33,6 +33,10 @@ async function check(name) {
       await waitFor("#group-chat-input");
     } else {
       await waitFor(".mobile-bottom-nav");
+      if(name==="quota"){
+        window.__testSnapshot("quotaTones");
+        await waitFor(".wx-quota-strip.extra");
+      }
       if(["contacts","me","appearance"].includes(name)){
         query('[data-mobile-tab="'+(name==="contacts"?"contacts":"me")+'"]').click();
         await waitFor(name==="contacts"?".qq-section":".me-section");
@@ -54,13 +58,24 @@ async function check(name) {
     await twoFrames();
     await new Promise(resolve=>setTimeout(resolve,520));
     const rect=el=>el.getBoundingClientRect();
-    const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:document.documentElement.dataset.sharkyStyle};
+    const root=document.documentElement;
+    const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:root.dataset.sharkyStyle,theme:root.dataset.theme};
     const bar=query(".mobile-bottom-nav");
     if(metrics.style!=="tidal-album")throw Error("Wrong default appearance");
+    if(name==="light" && metrics.theme!=="light")throw Error("Missing light theme");
     if(bar){
       const safe=parseFloat(getComputedStyle(bar).paddingBottom);
       const buttons=[...bar.querySelectorAll("button[data-mobile-tab]")].map(b=>Math.round(rect(b).bottom));
       const water=getComputedStyle(bar,"::after");
+      const tide=getComputedStyle(bar,"::before");
+      const palette=[...bar.querySelectorAll("[data-mobile-dock-art] > svg")].map(svg=>
+        new Set([...svg.querySelectorAll("path")].map(p=>getComputedStyle(p).fill)).size);
+      const labelBottom=Math.max(...[...bar.querySelectorAll(".mobile-nav-label")].map(el=>rect(el).bottom));
+      Object.assign(metrics,{palette,labelBottom});
+      if(palette.some(n=>n<3) || !tide.backgroundImage.includes("tidal-water.svg") ||
+         water.animationName!=="none" || innerHeight-labelBottom<parseFloat(water.height)){
+        send({...metrics,error:"Missing dock layers or overlapping label"});return;
+      }
       const icons=bar.querySelectorAll('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').length;
       Object.assign(metrics,{safe,buttons,icons,barEnd:Math.round(rect(bar).bottom),water:water.height});
       if(Math.abs(metrics.barEnd-innerHeight)>1 || icons!==3 || !water.backgroundImage.includes("tidal-water.svg") ||
@@ -68,6 +83,13 @@ async function check(name) {
         send({...metrics,error:"Dock mismatch"});return;
       }
       if(name==="home" && !query('.sharky-preview-wordmark img')?.naturalWidth)throw Error("Missing B");
+    }
+    if(name==="quota"){
+      const fills=[...document.querySelectorAll(".wx-quota-bar i")].slice(0,4);
+      const colors=fills.map(el=>getComputedStyle(el).backgroundColor);
+      metrics.quota=fills.map(el=>el.style.width);
+      if(new Set(colors).size!==4 || metrics.quota.join()!=="18%,92%,100%,50%" ||
+         query(".wx-mob-chat-row.is-limited .wx-chat-preview"))throw Error("Mismatched quota state");
     }
     if(name==="group"){
       const rows=[...document.querySelectorAll(".group-composer > :is(.group-workflow-bar,.group-target-chips,.group-input-wrap)")];
@@ -86,4 +108,6 @@ async function check(name) {
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
-writeFileSync(output,'try{localStorage.setItem("maam_language","zh-CN")}catch{}\n('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');
+const preferences='try{localStorage.setItem("maam_language","zh-CN");'+
+  (scene==="light"?'localStorage.setItem("sharky_theme_mode","light");':'')+'}catch{}\n';
+writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');
