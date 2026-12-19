@@ -3083,12 +3083,16 @@ impl SessionManager {
   pub(super) fn build_mobile_session_init_script(timezone: Option<&str>, auto_approve: bool) -> Option<String> {
     let flag = if auto_approve { "true" } else { "false" };
     let avatar_probe = include_str!("avatar.js");
-    let sidebar = include_str!("muse_sidebar.js");
+    // On iOS the sidebar has its own main-frame WKUserScript and content
+    // world. Android runs it separately from the timezone override below.
+    let sidebar = if cfg!(target_os = "ios") { "" } else { include_str!("muse_sidebar.js") };
     let approve_js = format!(
       "(() => {{\n  if (window !== window.top) return;\n  {sidebar}\n  {avatar_probe}\n  window.__sharkyAvatar = extractAvatar;\n  window.__maamAutoApprove = {flag};\n{WEBVIEW_AUTO_APPROVE_WATCHER_JS}\n  if (window.__maamAutoApprove === true && typeof window.__maamScanAutoApprove === 'function') {{\n    window.__maamScanAutoApprove();\n  }}\n}})();"
     );
     match timezone.map(platform::build_timezone_override_init_js) {
-      Some(tz_js) if !tz_js.trim().is_empty() => Some(format!("{tz_js}\n{approve_js}")),
+      Some(tz_js) if !tz_js.trim().is_empty() => Some(format!(
+        "try {{\n{tz_js}\n}} catch (_) {{ console.warn('Sharky timezone unavailable'); }}\n{approve_js}"
+      )),
       _ => Some(approve_js),
     }
   }
@@ -3201,6 +3205,8 @@ impl SessionManager {
       proxy_url: resolved_mobile_proxy,
       timezone: account.timezone.clone(),
       timezone_init_script,
+      #[cfg(target_os = "ios")]
+      muse_sidebar_script: (account.provider_id.as_str() == "muse").then_some(include_str!("muse_sidebar.js")),
       desktop_bridge_script,
       switch_seq: expected_seq,
       view_instance_id,

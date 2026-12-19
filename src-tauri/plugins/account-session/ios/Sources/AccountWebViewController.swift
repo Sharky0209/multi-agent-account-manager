@@ -15,6 +15,7 @@ struct MobileAccountSessionSpec {
   let proxyUrl: String?
   let timezone: String?
   let timezoneInitScript: String?
+  let museSidebarScript: String?
   let switchSeq: UInt64
   let viewInstanceId: UInt64
   let isColdStart: Bool
@@ -717,6 +718,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
     let panel = SharkyDrawer(host: contentContainer, html: currentSpec.drawerHtml)
     panel.page = { [weak self] in self?.mainWebView }
+    panel.accountPage = { [weak self] in
+      guard let self = self, let page = self.mainWebView, !self.currentSpec.prewarmOnly,
+            self.viewIfLoaded?.window != nil, UIApplication.shared.applicationState == .active,
+            self.popupWebView == nil, self.presentedViewController == nil,
+            AccountSessionCoordinator.shared.isCurrent(self.currentSpec.switchSeq, self.currentSpec.viewInstanceId)
+      else { return nil }
+      return page
+    }
+    panel.accountPanBegan = { [weak self] _ in self?.museSidebarDeadline = nil }
+    panel.officialGestureBegan = { [weak self] in
+      guard let self = self else { return }
+      self.museSidebarDeadline = nil
+      self.museSidebarHandoffEvidence = ["stage": "page-edge-gesture", "pageCommitted": self.committedSent]
+    }
     panel.request = { [weak self] kind, id in
       guard let self = self else { return }
       AccountSessionCoordinator.shared.requestPanel(self.currentSpec, panel: kind, id: id)
@@ -764,12 +779,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private func readMuseSidebarDiagnostics() {
     guard let (web, url) = museDiagnosticPage() else { return }
     let revision = museSidebarDocumentRevision
-    web.evaluateJavaScript("window.__sharkySidebarReport ? window.__sharkySidebarReport() : null") { [weak self, weak web] report, _ in
+    SharkyDrawer.evaluate("window.__sharkySidebarReport ? window.__sharkySidebarReport() : null",
+                          on: web) { [weak self, weak web] report, error in
       guard let self = self, let web = web, self.mainWebView === web, web.url == url,
             self.museSidebarDocumentRevision == revision,
             self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
-      let projected = self.projectMuseSidebarReport(report)
-      let result: [String: Any] = ["schema": 1,
+      var projected = self.projectMuseSidebarReport(report)
+      if let error = error {
+        projected = ["bridge": "report-evaluation-error", "code": (error as NSError).code]
+      }
+      let result: [String: Any] = ["schema": 2,
+          "native": self.drawer?.officialEvidence ?? [:],
           "handoff": self.museSidebarHandoffEvidence,
           "web": projected]
       guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
@@ -822,16 +842,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       }
       return nil
     }
-    guard let raw = value as? String, raw.utf8.count <= 20000,
-          let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)),
-          let clean = sanitize(obj) as? [String: Any] else { return ["bridge":"unavailable"] }
+    guard let raw = value as? String else { return ["bridge":"report-missing"] }
+    guard raw.utf8.count <= 20000 else { return ["bridge":"report-oversize"] }
+    guard let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)),
+          let clean = sanitize(obj) as? [String: Any] else { return ["bridge":"report-invalid"] }
     return clean
   }
 
   private func armMuseSidebarDiagnostics() {
     guard let (web, url) = museDiagnosticPage() else { return }
     let revision = museSidebarDocumentRevision
-    web.evaluateJavaScript("window.__sharkySidebarArmDiagnostic ? window.__sharkySidebarArmDiagnostic() : false") { [weak self, weak web] result, _ in
+    SharkyDrawer.evaluate("window.__sharkySidebarArmDiagnostic ? window.__sharkySidebarArmDiagnostic() : false", on: web) { [weak self, weak web] result, _ in
       guard let self = self, let web = web, self.mainWebView === web, web.url == url,
             self.museSidebarDocumentRevision == revision else { return }
       guard (result as? Bool) == true else { self.readMuseSidebarDiagnostics(); return }
@@ -894,7 +915,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     SharkyPages.shared.park(page, currentSpec)
   }
 
-  private func install(_ page: WKWebView, _ spec: MobileAccountSessionSpec, rebindAccountSwipe: Bool = true) {
+  private func install(_ page: WKWebView, _ spec: MobileAccountSessionSpec) {
     page.navigationDelegate = self
     page.uiDelegate = self
     page.allowsBackForwardNavigationGestures = spec.providerId != "muse"
@@ -909,9 +930,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     ])
     SharkyKeyboard.install(page)
     mainWebView = page
-    if rebindAccountSwipe {
-      bindAccountSwipe(to: page.configuration.userContentController)
-    }
     if !spec.prewarmOnly {
       probeTimer = Timer.scheduledTimer(withTimeInterval: 1.1, repeats: true) { [weak self] _ in
         self?.runProbeTick()
@@ -922,7 +940,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
     museSidebarDocumentRevision &+= 1
     SharkyPortrait.cancel(spec.uuid)
-    drawer?.reset(muse: spec.providerId == "muse")
+    drawer?.reset(muse: spec.providerId == "muse", source: spec.museSidebarScript)
     parkCurrentPage()
     currentSpec = spec
     museSidebarDeadline = spec.revealMuseSidebar && spec.providerId == "muse" && !spec.prewarmOnly
@@ -1026,8 +1044,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       config.preferences.javaScriptEnabled = true
     }
     config.userContentController.add(WeakScriptMessageProxy(self), name: "diehaoDesktop")
-    bindAccountSwipe(to: config.userContentController)
-    SharkyRightSwipe.addScript(to: config.userContentController)
+    if spec.providerId == "muse", let source = spec.museSidebarScript, !source.isEmpty {
+      // This main-frame script, its nonce, commands and diagnostics all live
+      // together. A failure in the page-world timezone code cannot skip it.
+      SharkyDrawer.installSidebar(source, into: config.userContentController)
+    }
     config.userContentController.addUserScript(
       WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
     )
@@ -1043,7 +1064,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     let wv = WKWebView(frame: .zero, configuration: config)
-    install(wv, spec, rebindAccountSwipe: false)
+    install(wv, spec)
 
     if let entryUrl = URL(string: spec.entryUrl) {
       spinner.startAnimating()
@@ -1193,46 +1214,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     mainWebView?.evaluateJavaScript(js, completionHandler: nil)
   }
 
-  private func bindAccountSwipe(to controller: WKUserContentController) {
-    controller.removeScriptMessageHandler(forName: SharkyRightSwipe.name, contentWorld: SharkyRightSwipe.world)
-    controller.add(WeakScriptMessageProxy(self), contentWorld: SharkyRightSwipe.world, name: SharkyRightSwipe.name)
-  }
-
-  // The content-world handler can only request the existing drawer opening:
-  // no account choice, navigation, or other desktop bridge action is accepted.
-  private func acceptAccountSwipe(_ message: WKScriptMessage) {
-    guard let page = mainWebView, message.webView === page, message.frameInfo.isMainFrame,
-          let url = page.url, url.scheme == "https",
-          let host = url.host, message.frameInfo.securityOrigin.host == host,
-          let ticket = message.body as? String, ticket.utf8.count <= 55,
-          accountSwipeIsCurrent(page) else { return }
-    let revision = museSidebarDocumentRevision
-    let spec = currentSpec
-    page.callAsyncJavaScript(
-      "return window.__sharkyTakeAccountSwipe?.(ticket) === true;",
-      arguments: ["ticket": ticket], in: message.frameInfo, in: SharkyRightSwipe.world
-    ) { [weak self, weak page] result in
-      guard let self = self, let page = page, case .success(let value) = result,
-            value as? Bool == true, self.accountSwipeIsCurrent(page),
-            page.url == url, self.museSidebarDocumentRevision == revision,
-            self.currentSpec.switchSeq == spec.switchSeq,
-            self.currentSpec.viewInstanceId == spec.viewInstanceId else { return }
-      self.switchTapped()
-    }
-  }
-
-  private func accountSwipeIsCurrent(_ page: WKWebView) -> Bool {
-    return mainWebView === page && !page.isLoading && !currentSpec.prewarmOnly &&
-      viewIfLoaded?.window != nil && UIApplication.shared.applicationState == .active &&
-      popupWebView == nil && presentedViewController == nil && drawer?.allowsAccountSwipe() == true &&
-      AccountSessionCoordinator.shared.isCurrent(currentSpec.switchSeq, currentSpec.viewInstanceId)
-  }
-
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
-    if message.name == SharkyRightSwipe.name {
-      acceptAccountSwipe(message)
-      return
-    }
     guard message.name == "diehaoDesktop", message.webView === mainWebView, message.frameInfo.isMainFrame else { return }
     guard let bodyStr = message.body as? String,
           let data = bodyStr.data(using: .utf8),

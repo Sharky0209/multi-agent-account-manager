@@ -2269,7 +2269,7 @@ const ACCENT_PRESETS: Array<{ label: string; color: string }> = [
 ];
 
 const DEFAULT_APPEARANCE: AppearanceConfig = {
-  style: "classic",
+  style: "tidal-album",
   accent: "#42d2e9",
   density: "comfortable",
   glassBlurPx: 0,
@@ -2281,7 +2281,7 @@ function loadAppearanceConfig(): AppearanceConfig {
   try {
     const raw = localStorage.getItem(APPEARANCE_STORAGE_KEY);
     if (!raw) return { ...DEFAULT_APPEARANCE };
-    const parsed = JSON.parse(raw) as Partial<AppearanceConfig>;
+    const parsed = JSON.parse(raw) as Partial<AppearanceConfig> & { styleRevision?: number };
     const accent =
       typeof parsed.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(parsed.accent.trim())
         ? parsed.accent.trim()
@@ -2291,7 +2291,9 @@ function loadAppearanceConfig(): AppearanceConfig {
       ? Math.max(0, Math.min(60, Math.round(Number(parsed.glassBlurPx))))
       : DEFAULT_APPEARANCE.glassBlurPx;
     return {
-      style: parsed.style === "tidal-album" ? "tidal-album" : "classic",
+      // 0.9.5–7 also wrote "classic" when only the accent/density changed.
+      // Start those installs on B once. Respect every choice saved from here on.
+      style: parsed.styleRevision === 2 && parsed.style === "classic" ? "classic" : DEFAULT_APPEARANCE.style,
       accent,
       density,
       glassBlurPx,
@@ -2382,7 +2384,7 @@ function updateAppearanceConfig(patch: Partial<AppearanceConfig>, rerender = tru
     ),
   };
   try {
-    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify(appearanceConfig));
+    localStorage.setItem(APPEARANCE_STORAGE_KEY, JSON.stringify({ ...appearanceConfig, styleRevision: 2 }));
   } catch {
     // ignore storage errors
   }

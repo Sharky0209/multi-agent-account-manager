@@ -108,6 +108,7 @@ final class SharkyPages: NSObject, WKNavigationDelegate {
     guard let (page, old) = pages.removeValue(forKey: spec.uuid) else { return nil }
     guard old.providerId == spec.providerId, old.proxyUrl == spec.proxyUrl,
           old.timezone == spec.timezone, old.allowedHosts == spec.allowedHosts,
+          old.museSidebarScript == spec.museSidebarScript,
           old.timezoneInitScript == spec.timezoneInitScript, old.desktopBridgeScript == spec.desktopBridgeScript,
           !spec.isColdStart else {
       page.stopLoading()

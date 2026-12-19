@@ -245,7 +245,8 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
   window.__maamTimezoneOverride = TZ;
 
   const nativeResolvedOptions = NativeDTF.prototype.resolvedOptions;
-  const nativeFormat = NativeDTF.prototype.format;
+  // "format" is an accessor requiring an initialized DateTimeFormat
+  // receiver. Never read it from the prototype at document start.
   const nativeFormatToParts = NativeDTF.prototype.formatToParts;
   const nativeValueOf = NativeDate.prototype.valueOf;
   const nativeGetUTCFullYear = NativeDate.prototype.getUTCFullYear;
@@ -478,7 +479,6 @@ pub fn build_timezone_override_init_js(timezone: &str) -> String {
       return _origResolved.call(this);
     }};
   }}
-  void nativeFormat;
 }})();"#
   )
 }

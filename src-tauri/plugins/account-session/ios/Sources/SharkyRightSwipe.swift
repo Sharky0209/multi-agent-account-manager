@@ -1,100 +1,160 @@
+import UIKit
 import WebKit
 
-// Watch real touches inside the active account page, not in the manager list
-// or a UIKit-wide pan that cannot identify editable WebKit/scrolling controls.
+/// Recognition, tracking and completion are UIKit's. A single read of the
+/// original hit point vetoes web controls. No page listeners or touchend IPC.
 @MainActor
-enum SharkyRightSwipe {
-  static let name = "sharkyAccountSwipe"
-  static var world: WKContentWorld { WKContentWorld.world(name: "Sharky.AccountSwipe") }
+final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
+  private let edge = UIScreenEdgePanGestureRecognizer()
+  private let half = UIPanGestureRecognizer()
+  private weak var host: UIView?
+  private var origin = CGPoint.zero
+  private weak var owner: UIPanGestureRecognizer?
+  private var serial: UInt64 = 0
+  private var distance: CGFloat = 0
+  private var opened = false
+  private var released = false
+  private var flick = false
 
-  static func addScript(to controller: WKUserContentController) {
-    controller.addUserScript(WKUserScript(
-      source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world
-    ))
+  var currentPage: (() -> WKWebView?)?
+  var begin: ((Bool) -> Bool)?
+  var move: ((CGFloat) -> Void)?
+  var end: ((Bool) -> Void)?
+
+  init(host: UIView) {
+    self.host = host
+    super.init()
+    edge.edges = .right
+    for gesture in [edge, half] {
+      gesture.maximumNumberOfTouches = 1
+      gesture.cancelsTouchesInView = false
+      gesture.delaysTouchesBegan = false
+      gesture.delegate = self
+      gesture.addTarget(self, action: #selector(drag(_:)))
+      host.addGestureRecognizer(gesture)
+    }
+    // Preserve the working screen-edge path. The regular pan also covers
+    // devices on which UIKit doesn't grant the system edge to this window.
+    half.require(toFail: edge)
   }
 
-  static let source = #"""
-(() => {
-  'use strict';
-  if (window !== window.top || location.protocol !== 'https:') return;
-  const channel = window.webkit?.messageHandlers?.sharkyAccountSwipe;
-  if (!channel) return;
-  const documentKey = Array.from(crypto.getRandomValues(new Uint8Array(16)),
-    n => n.toString(16).padStart(2, '0')).join('');
-  const control =
-    'a,button,input,textarea,select,option,label,summary,iframe,audio,video,' +
-    '[contenteditable],[draggable=true],[role=button],[role=link],[role=textbox],' +
-    '[role=searchbox],[role=combobox],[role=spinbutton],[role=checkbox],[role=radio],' +
-    '[role=switch],[role=menuitem],[role=tab],[role=slider],[role=tablist],' +
-    '[data-carousel],[aria-roledescription=carousel]';
-  const editable = 'input,textarea,select,[contenteditable],[role=textbox],[role=searchbox],[role=combobox]';
-  let move = null, pending = null, sequence = 0;
-  const focusedEditor = () => {
-    let node = document.activeElement;
-    while (node?.shadowRoot?.activeElement) node = node.shadowRoot.activeElement;
-    return Boolean(node?.matches(editable));
-  };
-  const protectsTarget = event => {
-    if (focusedEditor() || document.getSelection()?.type === 'Range') return true;
-    return event.composedPath().some(node => {
-      if (!(node instanceof Element)) return false;
-      if (node.matches(control)) return true;
-      const style = getComputedStyle(node);
-      const action = style.touchAction;
-      return /(?:^|\s)(?:none|pan-x|pan-left|pan-right)(?:\s|$)/.test(action) ||
-        (node.scrollWidth > node.clientWidth + 2 && /^(auto|scroll|overlay)$/.test(style.overflowX));
-    });
-  };
-  const samePage = active => active.url === location.href && active.width === innerWidth &&
-    document.visibilityState === 'visible' && !focusedEditor() &&
-    Math.abs((window.visualViewport?.scale ?? 1) - 1) <= 0.02;
-  const cancel = () => { move = null; pending = null; };
-  const options = {capture:true, passive:true};
-  window.addEventListener('touchstart', event => {
-    if (!event.isTrusted) return;
-    cancel();
-    if (event.touches.length !== 1 || event.defaultPrevented || protectsTarget(event)) return;
-    const t = event.touches[0];
-    const active = {id:t.identifier, x:t.clientX, y:t.clientY, width:innerWidth, url:location.href,
-                    scrollX, scrollY, lock:false};
-    if (active.x < active.width / 2 || active.x > active.width || !samePage(active)) return;
-    move = active;
-  }, options);
-  const distance = (event, active) => {
-    const t = Array.from(event.changedTouches).find(x => x.identifier === active.id);
-    return t ? [active.x - t.clientX, Math.abs(active.y - t.clientY)] : [0, 0];
-  };
-  window.addEventListener('touchmove', event => {
-    if (!event.isTrusted || !move) return;
-    if (event.touches.length !== 1 || event.defaultPrevented || !samePage(move) ||
-        Math.abs(scrollX - move.scrollX) > 10 || Math.abs(scrollY - move.scrollY) > 10) {
-      move = null; return;
+  func invalidate() {
+    serial &+= 1
+    owner = nil
+    if opened { end?(false) }
+    opened = false
+    released = false
+    flick = false
+    distance = 0
+  }
+
+  func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard let host = host, let web = currentPage?(), owner == nil,
+          let target = touch.view, target.isDescendant(of: web) || target === web else { return false }
+    var parent: UIView? = target
+    while let node = parent, node !== web {
+      if node is UIControl { return false }
+      parent = node.superview
     }
-    const [x, y] = distance(event, move);
-    if (Math.max(Math.abs(x), y) < 12) return;
-    if (x <= y * 1.35 || (!move.lock && y >= 18)) { move = null; return; }
-    move.lock = true;
-  }, options);
-  window.addEventListener('touchend', event => {
-    if (!event.isTrusted || !move) return;
-    const active = move;
-    move = null;
-    if (!active.lock || event.touches.length !== 0 || event.defaultPrevented || !samePage(active) ||
-        Math.abs(scrollX - active.scrollX) > 10 || Math.abs(scrollY - active.scrollY) > 10) return;
-    const [x, y] = distance(event, active);
-    if (x < Math.min(380, active.width * 0.86) / 2 || x <= y * 1.35) return;
-    pending = {ticket:documentKey + ':' + ++sequence, until:performance.now() + 900, active};
-    channel.postMessage(pending.ticket);
-  }, options);
-  window.addEventListener('touchcancel', event => { if (event.isTrusted) cancel(); }, options);
-  window.addEventListener('pagehide', cancel, options);
-  document.addEventListener('visibilitychange', () => { if (document.hidden) cancel(); }, options);
-  Object.defineProperty(window, '__sharkyTakeAccountSwipe', {value: ticket => {
-    if (!pending || ticket !== pending.ticket) return false;
-    const current = pending;
-    pending = null;
-    return performance.now() <= current.until && samePage(current.active);
-  }});
-})();
+    let point = touch.location(in: web)
+    guard web.bounds.contains(point), host.bounds.width > 0,
+          point.x >= web.bounds.midX else { return false }
+    origin = CGPoint(x: (point.x - web.bounds.minX) / web.bounds.width,
+                     y: (point.y - web.bounds.minY) / web.bounds.height)
+    return true
+  }
+
+  func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
+    guard let host = host, let pan = gesture as? UIPanGestureRecognizer,
+          owner == nil, currentPage?() != nil else { return false }
+    let v = pan.velocity(in: host)
+    return -v.x > max(0, 1.35 * abs(v.y))
+  }
+
+  func gestureRecognizer(_ gesture: UIGestureRecognizer,
+                         shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+    // Avoid waiting for a vertical web scroll or cancelling a horizontal
+    // carousel before the isolated point check returns.
+    guard let web = currentPage?(), let view = other.view else { return false }
+    return view === web || view.isDescendant(of: web)
+  }
+
+  private func paint() {
+    guard opened else { return }
+    move?(distance)
+    if released {
+      let show = distance > 0.5 || flick
+      opened = false
+      invalidate()
+      end?(show)
+    }
+  }
+
+  @objc private func drag(_ pan: UIPanGestureRecognizer) {
+    guard let host = host else { return }
+    if pan.state == .began {
+      guard owner == nil, let page = currentPage?() else { return }
+      owner = pan
+      serial &+= 1
+      let id = serial, url = page.url, size = page.bounds.size
+      let start = origin
+      page.callAsyncJavaScript(Self.hitTest, arguments: ["x": Double(start.x), "y": Double(start.y)],
+                               in: nil, in: .defaultClient) { [weak self, weak page] result in
+        guard let self = self, self.serial == id else { return }
+        guard let page = page, self.currentPage?() === page, page.url == url,
+              page.bounds.size == size else { self.invalidate(); return }
+        let allowed: Bool
+        switch result {
+        case .success(let value): allowed = (value as? Bool) == true
+        case .failure:
+          // Keep the physical edge usable if the web process itself is
+          // unavailable. Never broaden that fallback to the half-screen pan.
+          allowed = self.owner === self.edge && !page.scrollView.isZooming &&
+            page.scrollView.contentSize.width <= page.bounds.width + 2
+        }
+        guard allowed, self.begin?(self.owner === self.edge) == true else { self.invalidate(); return }
+        self.opened = true
+        self.paint()
+      }
+      // A hung process cannot open a drawer after the user has moved on.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+        if let self = self, self.serial == id, !self.opened { self.invalidate() }
+      }
+    }
+    guard owner === pan else { return }
+    if pan.state == .cancelled || pan.state == .failed { invalidate(); return }
+    let dx = max(0, -pan.translation(in: host).x)
+    distance = min(1, dx / max(1, min(380, host.bounds.width * 0.86)))
+    released = pan.state == .ended
+    flick = released && dx >= 48 && -pan.velocity(in: host).x >= 480
+    paint()
+  }
+
+  // Executed directly in WebKit's client world. The page cannot post an
+  // account-switch request. Only the target chain matters, not another
+  // editor that the chat UI keeps focused or touch-action on its root.
+  static let hitTest = #"""
+if (window !== window.top || document.getSelection()?.type === 'Range' ||
+    Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.02) return false;
+const px = x * innerWidth, py = y * innerHeight;
+let node = document.elementFromPoint(px, py);
+if (!node) return false;
+while (node.shadowRoot) {
+  const inside = node.shadowRoot.elementFromPoint?.(px, py);
+  if (!inside || inside === node) break;
+  node = inside;
+}
+const control = 'a,button,input,textarea,select,option,label,summary,iframe,audio,video,' +
+  '[contenteditable]:not([contenteditable="false"]),[draggable=true],[role=button],[role=link],' +
+  '[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton],[role=checkbox],[role=radio],' +
+  '[role=switch],[role=menuitem],[role=tab],[role=slider],[role=tablist],[role=scrollbar],' +
+  '[data-carousel],[aria-roledescription=carousel]';
+for (; node; node = node.parentElement || node.getRootNode().host) {
+  if (node.matches(control) || node.isContentEditable) return false;
+  const css = getComputedStyle(node);
+  if (node.scrollWidth > node.clientWidth + 2 && /^(auto|scroll|overlay)$/.test(css.overflowX)) return false;
+  if (/(?:^|\s)(?:pan-x|pan-left|pan-right)(?:\s|$)/.test(css.touchAction)) return false;
+}
+return true;
 """#
 }

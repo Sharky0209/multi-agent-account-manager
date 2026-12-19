@@ -4,7 +4,34 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
-## v0.9.2-sharky 修复轮
+## 0.9.8 侧栏、切号与潮汐相簿
+
+[手机首页实渲图](screenshots/v098-messages.png)使用 Chromium、390 × 844 的手机视口、模拟的顶部 52 和底部 34 像素安全区及本地测试数据。没有传入皮肤预览参数。安装包仍需在实际手机上验收。
+
+- **左缘右滑**。0.9.7 将时区与侧栏拼接在一起。读取 `Intl.DateTimeFormat.prototype.format` 会在未初始化的接收者上抛出异常，后面的侧栏、诊断与头像脚本都无法执行。Chromium 和 WebKitGTK 都复现了这一点。现已删除错误读取，iOS 的主框架单独安装侧栏脚本。初始化、命令与诊断使用同一个隔离环境，重新绑定时只补装缺失的桥接。页面内手势也会记录阶段。优先识别官方菜单，兼容左上角无文字的汉堡图标，蓝点可有可无。只点击一次，等待官方页面上能点到的会话行。不会生成替代对话列表。
+- **右侧左滑**。0.9.7 删除了原生右缘识别，只在网页上完整收到触摸序列且回传校验成功时才打开。现在右缘用 `UIScreenEdgePanGestureRecognizer`，右半屏用普通原生平移手势。起手点检查排除编辑区、按钮、链接与横向滚动区。常规拖动过半或明确快速左甩时打开，取消时收回。右上方「切号」也打开同一抽屉。
+- **手机首页**。旧设置保存其他选项时也会写入「经典」，无法判断是否手选。未配置和旧版偏好统一以 B 街机鲨鳍潮汐相簿启动，保留配色、密度和减少动画设置。可在「我 → 应用设置 → 外观 → 界面风格」选择经典，之后按新选择启动。按钮区在 iOS 竖屏高 46 像素，横屏最少 44 像素，Android 最少 48 像素。安全区只留一次，浪花不接收触摸。
+
+### 回归测试
+
+在仓库根目录运行以下命令。Chromium 可执行文件可通过 `SHARKY_CHROMIUM` 指定。
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml
+npm run test:assets
+npm run build
+npm run test:ui
+SHARKY_MOBILE=android npm run test:ui
+node scripts/sharky-v98-bridge.mjs
+node scripts/sharky-v94-document-race.mjs
+node scripts/sharky-v93-official-race.mjs
+```
+
+[桥接用例](../../scripts/sharky-v98-bridge.mjs)隔离模拟站点脚本与侧栏脚本，检查时区、取消与重复点击、空面板、失效行、菜单误点和控件避让。[界面检查](../../scripts/sharky-views.mjs)覆盖新装、旧配置、切回经典后重启，以及消息、联系人、我三页的底栏和手势区边界。
+
+在具备 Xcode、iPhone 模拟器和 XcodeGen 的 macOS 上可运行 `bash scripts/ios-swipe-tests/run.sh`。[模拟器工程](../../scripts/ios-swipe-tests/)直接使用仓库的两个 Swift 手势文件、会话脚本与切号抽屉页面。WKWebView 接收本地 HTML，XCUITest 驱动滑动和点选。未连接真实账号，也不会向 Muse 发送消息。真机复核时应确认官方菜单的主聊天与旁聊可点、切号后预热页未重载，且三页底栏均避开 Home 手势区。
+
+## v0.9.2-sharky 修复轮（历史记录）
 
 [安装包和校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.2-sharky) · [从 6270524 起的改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/6270524...v0.9.2-sharky) · [双亲合并提交](https://github.com/Sharky0209/multi-agent-account-manager/commit/00ed16d72cddb3a8e2fcb6afa25a3574130aed8a)
 

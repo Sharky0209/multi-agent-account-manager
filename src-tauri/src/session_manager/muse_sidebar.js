@@ -13,14 +13,18 @@
   const controlLabels = new Set([
     'sidebar', 'open sidebar', 'show sidebar', 'toggle sidebar', 'conversation list',
     'show conversations', 'chat history', 'show chat history', 'open conversation list',
+    'open navigation sidebar', 'toggle chat sidebar', 'open chat sidebar', 'open chat history',
+    'open chats', '打开聊天列表', '展开聊天列表', '聊天列表', '展开对话', '展开侧栏',
     '侧栏', '侧边栏', '打开侧栏', '打开侧边栏', '展开侧边栏', '切换侧边栏',
     '对话列表', '打开对话列表', '展开对话列表', '会话列表', '打开会话列表', '展开会话列表',
   ]);
   const closeLabels = new Set(['close sidebar', 'hide sidebar', 'close conversation list',
     '关闭侧栏', '关闭侧边栏', '收起侧栏', '收起侧边栏', '关闭会话列表', '收起会话列表', '关闭对话列表']);
-  const knownControls = new Set(['open-sidebar-button', 'sidebar-toggle', 'sidebar-trigger']);
+  const knownControls = new Set(['open-sidebar-button', 'sidebar-toggle', 'sidebar-trigger',
+    'open-conversation-list', 'chat-sidebar-trigger', 'toggle-sidebar-button', 'mobile-sidebar-toggle']);
   const panelSelector = '[data-testid="conversation-sidebar"],[data-testid="session-sidebar"],' +
-    '[data-testid="chat-sidebar"],[data-sidebar="sidebar"]';
+    '[data-testid="chat-sidebar"],[data-sidebar="sidebar"],[data-testid="conversation-list"],' +
+    '[data-testid="chat-history"],[data-testid="mobile-sidebar"],[data-slot="sidebar"]';
   const label = el => (el.getAttribute('aria-label') || el.getAttribute('title') || '').trim().toLowerCase();
   const pathnameBlocked = () => /(?:^|\/)(?:login|log-in|signin|sign-in|oauth|auth|verify|verification|challenge|captcha)(?:\/|$)/i.test(location.pathname);
 
@@ -58,43 +62,137 @@
     return !!el?.matches('nav,aside,[role="navigation"],[role="complementary"],[data-sidebar]');
   }
   function knownSidebar(el) { return !!el?.matches(panelSelector); }
+  // Mobile Muse can omit aria-controls until the overlay is mounted.
+  // Identify a menu glyph by the bars, not the notification dot (unread
+  // state is optional). Never dispatch a blind tap at a screen coordinate.
+  function hasMenuGlyph(el) {
+    if (el.querySelector('[data-icon="menu"],[data-icon="hamburger"],.lucide-menu,svg[aria-label="Menu"]')) return true;
+    const lines = new Set();
+    for (const shape of el.querySelectorAll('svg line,svg rect,svg path,span,div,i')) {
+      const r = shape.getBoundingClientRect();
+      if (r.width >= 9 && r.width <= 40 && r.height <= 4 && r.height < r.width / 3) {
+        lines.add(Math.round(r.top));
+      }
+      if (shape.localName === 'path') {
+        // A single path can encode several bars, but two M/L pairs also
+        // describe an X. Count horizontal strokes only.
+        const d = shape.getAttribute('d') || '';
+        if (d.length >= 480) continue;
+        const bars = new Set();
+        for (const [,move,x,y,op,to,end] of d.matchAll(/([Mm])\s*([-\d.]+)[\s,]+([-\d.]+)\s*([HhLl])\s*([-\d.]+)(?:[\s,]+([-\d.]+))?/g)) {
+          const relative = op === 'h' || op === 'l';
+          if (Math.abs(Number(to) - (relative ? 0 : Number(x))) < 5) continue;
+          if ((op === 'L' || op === 'l') && Number(end) !== (relative ? 0 : Number(y))) continue;
+          if (move === 'M' || !bars.size) bars.add(Number(y));
+          else if (Number(y)) bars.add('relative-' + bars.size);
+        }
+        if (bars.size >= 2 && bars.size <= 4) return true;
+      }
+    }
+    return lines.size >= 2 && lines.size <= 4;
+  }
+  function cornerMenus() {
+    const candidates = new Set();
+    for (const y of [18, 36, 54, 72]) for (const x of [14, 30, 46, 62]) {
+      let el = document.elementFromPoint(x, y);
+      if (!el || el.closest('a,form,article,[role="dialog"],[role="menu"],[contenteditable="true"],[data-message-id]')) continue;
+      const btn = el.closest('button,[role="button"],[data-sidebar="trigger"],[data-slot="sidebar-trigger"]');
+      if (btn) el = btn;
+      else {
+        while (el && (el.namespaceURI !== 'http://www.w3.org/1999/xhtml' ||
+          !(el.tabIndex >= 0 || getComputedStyle(el).cursor === 'pointer'))) el = el.parentElement;
+      }
+      if (!el || candidates.has(el) || el.matches('input,select,textarea') || !clickable(el)) continue;
+      const box = el.getBoundingClientRect();
+      if (box.width > 76 || box.height > 76 || box.left < -2 || box.top < -2 ||
+          box.left > 48 || box.top > 60 || el.hasAttribute('aria-haspopup') && el.getAttribute('aria-haspopup') === 'menu') continue;
+      const target = mapped(el);
+      if (target && !panelLike(target) && !knownSidebar(target)) continue;
+      const name = label(el);
+      if (name && !/^(?:(?:open|toggle|show|expand) )?(?:main |chat |navigation |side )?menu$|^(?:展开|打开|显示|切换)?(?:主|侧边|导航|对话|聊天)?菜单$/.test(name)) continue;
+      if (hasMenuGlyph(el) || el.matches('[data-sidebar="trigger"],[data-slot="sidebar-trigger"]')) candidates.add(el);
+    }
+    return [...candidates];
+  }
   function controls() {
     const selector = 'button[aria-controls],button[aria-label],button[title],button[data-testid],' +
-      '[role="button"][aria-controls],[role="button"][aria-label],[role="button"][title],[role="button"][data-testid]';
-    return [...document.querySelectorAll(selector)].filter(btn => {
+      '[role="button"][aria-controls],[role="button"][aria-label],[role="button"][title],[role="button"][data-testid],' +
+      '[data-sidebar="trigger"],[data-slot="sidebar-trigger"]';
+    const named = [...document.querySelectorAll(selector)].filter(btn => {
       const name = label(btn), target = mapped(btn);
-      if (btn.tagName !== 'BUTTON' && !target) return false;
+      if (btn.closest('a,article,form,[data-message-id]')) return false;
       return controlLabels.has(name) || closeLabels.has(name) || knownControls.has(btn.dataset.testid) ||
-        // A generic name is safe only when the live ARIA relation points at a
-        // known conversation sidebar, never at a generic dialog or account menu.
-        knownSidebar(target);
+        btn.matches('[data-sidebar="trigger"],[data-slot="sidebar-trigger"]') || knownSidebar(target);
     });
+    return named;
   }
   const isOpening = el => !closeLabels.has(label(el)) && el.getAttribute('aria-expanded') !== 'true';
+  function openers() {
+    const named = controls().filter(el => isOpening(el) && clickable(el));
+    return named.length ? named : cornerMenus().filter(isOpening);
+  }
   function menu() {
     if (blocked()) return null;
-    const candidates = controls().filter(el => isOpening(el) && clickable(el));
+    const candidates = openers();
     return candidates.length === 1 ? candidates[0] : null;
   }
+  const idRow = '[data-session-id],[data-thread-id],[data-conversation-id],[data-chat-id]';
+  const actionRow = 'a[href],button,[role="link"],[role="button"],[role="option"],[tabindex="0"]';
+  const mainTitle = /^(?:主聊天|主会话|主聊|main chat|main conversation)(?:$|\s|刚刚|今天|昨天|\d)/i;
+  const sideTitle = /^(?:旁聊|旁聊列表|侧聊|side chats?|side conversations?)(?:$|\s|[（(])/i;
+  const caption = el => (el.textContent || '').trim().slice(0,64);
+  function isAction(el) {
+    return !el.closest('[disabled],[aria-disabled="true"],[inert],article,form,[contenteditable="true"]') &&
+      (el.matches(actionRow) || typeof el.onclick === 'function' || getComputedStyle(el).cursor === 'pointer');
+  }
   function conversationItems(panel) {
-    return [...panel.querySelectorAll('[data-session-id],[data-thread-id],[data-conversation-id],a[href],[role="listitem"]')]
-      .filter(el => {
-        if (el.closest('article,form,[contenteditable="true"]')) return false;
-        if ([el.dataset.sessionId, el.dataset.threadId, el.dataset.conversationId].some(Boolean)) return true;
-        if (el.tagName === 'A') {
-          try {
-            const url = new URL(el.href, location.href);
-            return url.origin === location.origin && /\/(?:thread|chat|conversation)\/(?!new(?:\/|$))[^/]+/i.test(url.pathname);
-          } catch { return false; }
+    const rows = new Set();
+    for (const el of panel.querySelectorAll(idRow + ',a[href]')) {
+      if (el.tagName === 'A') {
+        try {
+          const url = new URL(el.href, location.href);
+          if (url.origin !== location.origin ||
+              !(/\/(?:threads?|chats?|conversations?|sessions?|c)\/(?!new(?:\/|$))[^/]+/i.test(url.pathname) ||
+                ['sessionId','chatId','threadId','conversationId'].some(k => url.searchParams.get(k)) ||
+                el.matches(idRow))) continue;
+        } catch { continue; }
+      } else if (![el.dataset.sessionId,el.dataset.threadId,el.dataset.conversationId,el.dataset.chatId].some(Boolean)) continue;
+      const row = isAction(el) ? el : el.querySelector(actionRow);
+      if (row && isAction(row)) rows.add(row);
+    }
+    if (rows.size) return [...rows];
+    // The Chinese mobile sheet uses a clickable main row followed by a
+    // side-chat heading. Search, a title, a loading mask or + alone is not a row.
+    const words = [...panel.querySelectorAll('button,span,div,p,h2,h3,[role="heading"]')]
+      .filter(el => el.childElementCount < 2 && el.childNodes.length > 0 && el.childNodes.length < 6);
+    if (!words.some(el => sideTitle.test(caption(el)) && drawable(el))) return [];
+    for (const word of words) {
+      if (!mainTitle.test(caption(word))) continue;
+      for (let el = word; el && el !== panel; el = el.parentElement) {
+        if (isAction(el) && !el.closest('a[href]') && el.getBoundingClientRect().width >= 64) {
+          rows.add(el);
+          break;
         }
-        return false;  // an empty list/footer does not prove loaded chats
-      });
+      }
+    }
+    return [...rows];
   }
   function sidebarPanRoots() {
     const panels = new Set(document.querySelectorAll(panelSelector));
     for (const button of controls()) {
       const target = mapped(button);
       if (panelLike(target) || knownSidebar(target)) panels.add(target);
+    }
+    // Portals can be siblings of the app root and have no ARIA relation.
+    for (const panel of document.querySelectorAll('aside,nav,[role="navigation"],[role="dialog"],[data-slot="sheet-content"],[data-vaul-drawer]')) {
+      if (!panel.closest('article,form,[data-message-id]') && panel.getBoundingClientRect().left < 48) panels.add(panel);
+    }
+    for (const search of document.querySelectorAll('input[type="search"],[role="searchbox"],input[placeholder*="搜索"],input[placeholder*="search" i]')) {
+      for (let el = search.parentElement; el && el !== document.body; el = el.parentElement) {
+        const r = el.getBoundingClientRect();
+        if (r.left < 48 && r.width >= 140 && r.width < innerWidth && r.height >= innerHeight * .45 &&
+            !el.closest('article,[data-message-id]')) { panels.add(el); break; }
+      }
     }
     return panels;
   }
@@ -122,7 +220,8 @@
     if (x < Math.max(72, box.width * .8) || y < Math.min(120, box.height * .55)) return false;
     return conversationItems(panel).some(el => {
       const { x, y, box } = geometry(el);
-      if (!drawable(el) || x < 12 || y < 12) return false;
+      if (!isAction(el) || !drawable(el) || x < 12 || y < 12 ||
+          getComputedStyle(el).pointerEvents === 'none') return false;
       const onTop = document.elementFromPoint(
         (Math.max(0,box.left) + Math.min(innerWidth,box.right)) / 2,
         (Math.max(0,box.top) + Math.min(innerHeight,box.bottom)) / 2);
@@ -169,10 +268,10 @@
     const item = {event,ms:Math.round(performance.now() - (attempt?.started ?? performance.now())),
       page:pageKind(),blocked:blocked()};
     if (!item.blocked) {
-      const candidates = controls();
+      const candidates = openers();
       const tagged = [...sidebarPanRoots()].slice(0,4);
       item.menuCandidates = candidates.slice(0,5).map(structure);
-      item.openingCandidates = candidates.filter(el => isOpening(el) && clickable(el)).length;
+      item.openingCandidates = candidates.length;
       item.taggedPanels = tagged.map(el=>({role:safeRole(el),testId:structuralTestId(el.dataset.testid),
         visible:drawable(el),dims:dims(el),conversationRows:Math.min(99,conversationItems(el).length)}));
       item.confirmedVisible = officialVisible();
@@ -392,7 +491,9 @@
   window.__sharkySidebarReport = () => {
     if (blocked()) return JSON.stringify({schema:1,blocked:true,page:pageKind()});
     evidence('report-now');
-    return JSON.stringify({schema:1,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,samples});
+    const report = {schema:1,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,samples:samples.slice()};
+    while (report.samples.length > 1 && JSON.stringify(report).length > 18000) report.samples.shift();
+    return JSON.stringify(report);
   };
   window.__sharkySidebarArmDiagnostic = armDiagnostic;
   window.__sharkyChatMenu = menu;

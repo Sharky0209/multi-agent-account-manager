@@ -1,0 +1,40 @@
+name: SwipeCheck
+options:
+  deploymentTarget:
+    iOS: "16.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    GENERATE_INFOPLIST_FILE: YES
+    TARGETED_DEVICE_FAMILY: "1"
+targets:
+  SwipeCheck:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: Fixtures
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.sharky.SwipeCheck
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+  SwipeCheckUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [Tests]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: local.sharky.SwipeCheck.UITests
+        TEST_TARGET_NAME: SwipeCheck
+    dependencies:
+      - target: SwipeCheck
+schemes:
+  SwipeCheck:
+    build:
+      targets:
+        SwipeCheck: all
+        SwipeCheckUITests: [test]
+    test:
+      targets:
+        - SwipeCheckUITests

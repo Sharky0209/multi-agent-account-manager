@@ -3,6 +3,7 @@ import WebKit
 
 /// The two edges are mutually exclusive. The right sheet never navigates to
 /// the Internet. Left pans use only the current official Muse document.
+@MainActor
 final class SharkyDrawer: NSObject, UIGestureRecognizerDelegate, WKNavigationDelegate {
 // BEGIN SHARKY MUSE PROBE
 private let museSidebarProbe = #"""
@@ -81,6 +82,29 @@ private let museSidebarProbe = #"""
   private let html: String
   private var ready = false
   private var left: UIPanGestureRecognizer!
+  private let right: SharkyRightSwipe
+  private var leftOrigin: CGPoint?
+  var accountPage: (() -> WKWebView?)?
+  var accountPanBegan: ((Bool) -> Void)?
+  var officialGestureBegan: (() -> Void)?
+  private var officialSource: String?
+  private(set) var officialEvidence: [String: Any] = [:]
+  static let sidebarWorld = WKContentWorld.world(name: "Sharky.MuseSidebar")
+
+  static func installSidebar(_ source: String, into controller: WKUserContentController) {
+    controller.addUserScript(WKUserScript(
+      source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: sidebarWorld))
+  }
+
+  static func evaluate(_ source: String, on web: WKWebView, done: @escaping (Any?, Error?) -> Void) {
+    web.evaluateJavaScript(source, in: nil, in: sidebarWorld) { result in
+      switch result {
+      case .success(let value): done(value, nil)
+      case .failure(let error): done(nil, error)
+      }
+    }
+  }
+
   private var closePan: UIPanGestureRecognizer!
   private var progress: CGFloat = 0
   private var mode = ""
@@ -98,6 +122,7 @@ private let museSidebarProbe = #"""
   init(host: UIView, html: String) {
     self.host = host
     self.html = html
+    self.right = SharkyRightSwipe(host: host)
     let config = WKWebViewConfiguration()
     config.websiteDataStore = .nonPersistent()
     sheet = WKWebView(frame: .zero, configuration: config)
@@ -105,7 +130,20 @@ private let museSidebarProbe = #"""
     left = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     left.maximumNumberOfTouches = 1
     left.delegate = self
+    left.cancelsTouchesInView = false
     host.addGestureRecognizer(left)
+    right.currentPage = { [weak self] in
+      guard let self = self, self.overlay.isHidden, !self.probing, self.leftSwipe == nil else { return nil }
+      return self.accountPage?()
+    }
+    right.begin = { [weak self] edge in
+      guard let self = self, self.overlay.isHidden, !self.probing, self.leftSwipe == nil else { return false }
+      self.accountPanBegan?(edge)
+      self.begin("accounts")
+      return true
+    }
+    right.move = { [weak self] in self?.update($0) }
+    right.end = { [weak self] in self?.animate(to: $0 ? 1 : 0) }
     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     closePan.delegate = self
     sheet.addGestureRecognizer(closePan)
@@ -133,7 +171,8 @@ private let museSidebarProbe = #"""
     sheet.loadHTMLString(html, baseURL: nil)
   }
 
-  func reset(muse: Bool) {
+  func reset(muse: Bool, source: String?) {
+    officialSource = muse ? source : nil
     invalidateOfficialNavigation()
     probing = false
     watchdog?.cancel()
@@ -157,13 +196,22 @@ private let museSidebarProbe = #"""
     update(progress)
   }
 
+  func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+    guard gesture === left else { return true }
+    guard let host = host, overlay.isHidden, !probing, let web = page?(),
+          let target = touch.view, target === web || target.isDescendant(of: web) else { return false }
+    let point = touch.location(in: host)
+    guard host.bounds.contains(point), point.x <= 36 else { return false }
+    leftOrigin = point
+    return true
+  }
+
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
     guard let pan = gesture as? UIPanGestureRecognizer, let host = host else { return false }
     let v = pan.velocity(in: host)
     if pan === left {
-      let start = pan.location(in: host).x - pan.translation(in: host).x
       return overlay.isHidden && !probing && page?() != nil &&
-        start >= 0 && start <= 36 && v.x > max(0, 1.35 * abs(v.y))
+        leftOrigin != nil && v.x > max(0, 1.35 * abs(v.y))
     }
     guard abs(v.x) > abs(v.y) else { return false }
     return pan === closePan && !overlay.isHidden && direction * v.x < 0
@@ -171,13 +219,8 @@ private let museSidebarProbe = #"""
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                          shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
-    // The left action never waits for WK's vertical scroller to fail. It owns
-    // only rightward intent from its narrow start rail; right/account is unchanged.
-    if let scroll = page?()?.scrollView.panGestureRecognizer {
-      return (gestureRecognizer === left && otherGestureRecognizer === scroll) ||
-        (otherGestureRecognizer === left && gestureRecognizer === scroll)
-    }
-    return false
+    guard gestureRecognizer === left, let web = page?(), let view = otherGestureRecognizer.view else { return false }
+    return view === web || view.isDescendant(of: web)
   }
 
   private weak var officialPage: WKWebView?
@@ -221,13 +264,38 @@ private let museSidebarProbe = #"""
           url.scheme == "https", let host = url.host?.lowercased(),
           host == "muse.ai" || host == "www.muse.ai" else { return }
     let revision = officialDocumentRevision
-    web.evaluateJavaScript("window.__sharkySidebarDocumentNonce || null") { [weak self, weak web] result, _ in
+    // A restored page or an interrupted document-start injection may not
+    // have the receiver. Reinstall only our own idempotent script, without
+    // executing the timezone, identity, approval or desktop scripts again.
+    let read = "typeof window.__sharkySidebar === 'function' && typeof window.__sharkySidebarReport === 'function' ? window.__sharkySidebarDocumentNonce : null"
+    let source = officialSource ?? ""
+    let bootstrap = """
+      (() => {
+        const existing = \(read);
+        if (existing) return "ready:" + existing;
+        \(source)
+        const installed = \(read);
+        return installed ? "installed:" + installed : "missing";
+      })()
+      """
+    Self.evaluate(bootstrap, on: web) { [weak self, weak web] result, error in
       guard let self = self, let web = web, self.page?() === web, web.url == url,
-            self.officialDocumentRevision == revision,
-            let nonce = result as? String, nonce.utf8.count == 32,
-            nonce.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return }
+            self.officialDocumentRevision == revision else { return }
+      if let error = error {
+        self.officialEvidence["binding"] = "evaluation-error"
+        self.officialEvidence["bindingCode"] = (error as NSError).code
+        return
+      }
+      let fields = (result as? String ?? "").split(separator: ":", maxSplits: 1)
+      guard fields.count == 2, ["ready", "installed"].contains(String(fields[0])),
+            fields[1].utf8.count == 32,
+            fields[1].utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else {
+        self.officialEvidence["binding"] = source.isEmpty ? "missing-source" : "missing-receiver"
+        return
+      }
+      self.officialEvidence["binding"] = String(fields[0])
       self.preparedOfficialPage = web
-      self.preparedOfficialNonce = nonce
+      self.preparedOfficialNonce = String(fields[1])
     }
   }
 
@@ -238,11 +306,17 @@ private let museSidebarProbe = #"""
     // checks the captured token in its own document before taking any action.
     let point = startPoint.map { ",[\(Double($0.x)),\(Double($0.y))]" } ?? ""
     let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point)) : -4"
-    web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
+    Self.evaluate(js, on: web) { [weak self, weak web] result, error in
       guard let self = self, let web = web, self.page?() === web,
             self.officialPage === web, self.officialURL == url, self.officialDocumentNonce == nonce,
             web.url == url else { done?(-1); return }
-      done?((result as? NSNumber)?.intValue ?? -1)
+      let status = (result as? NSNumber)?.intValue ?? -1
+      if action != "cancel" {
+        self.officialEvidence["action"] = action
+        self.officialEvidence["status"] = status
+        if let error = error { self.officialEvidence["actionCode"] = (error as NSError).code }
+      }
+      done?(status)
     }
   }
 
@@ -306,6 +380,9 @@ private let museSidebarProbe = #"""
   }
 
   func invalidateOfficialNavigation() {
+    right.invalidate()
+    leftOrigin = nil
+    officialEvidence = [:]
     officialDocumentRevision &+= 1
     leftSwipe = nil
     clearLeftProgressCue()
@@ -333,9 +410,10 @@ private let museSidebarProbe = #"""
     fetch()
   }
 
-  func allowsAccountSwipe() -> Bool { overlay.isHidden && !probing && leftSwipe == nil }
-
   func accounts() {
+    right.invalidate()
+    leftSwipe = nil
+    clearLeftProgressCue()
     if probing { script("cancel"); probing = false }
     if !overlay.isHidden && mode == "accounts" { close(); return }
     begin("accounts")
@@ -528,9 +606,9 @@ private let museSidebarProbe = #"""
       guard leftSwipe == nil, let web = page?(), let url = web.url, url.scheme == "https",
             ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? ""),
             host.bounds.width > 0, host.bounds.height > 0 else { return }
-      let location = pan.location(in: host)
-      let start = CGPoint(x: (location.x - translation.x) / host.bounds.width,
-                          y: (location.y - translation.y) / host.bounds.height)
+      guard let location = leftOrigin else { return }
+      officialGestureBegan?()
+      let start = CGPoint(x: location.x / host.bounds.width, y: location.y / host.bounds.height)
       let swipe = LeftSwipe(page: web, url: url, revision: officialDocumentRevision,
                            entryRequestId: requestId, point: start)
       leftSwipe = swipe

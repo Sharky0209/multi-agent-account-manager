@@ -1,0 +1,31 @@
+<!doctype html>
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<style>
+body{margin:0;overflow:hidden}button,a,input,#scroller{position:fixed;left:0;width:100%;height:9%;font:18px system-ui}
+#menu{width:46px;height:46px;background:#eee;border:0}
+#menu::after{content:'';position:absolute;top:4px;right:4px;width:7px;height:7px;background:blue;border-radius:50%}
+#scroller{overflow-x:auto;top:45%}#wide{width:260%;height:100%;background:linear-gradient(90deg,lightblue,orange)}
+aside{position:fixed;inset:0 20% 0 0;background:#222;color:white}
+aside button{position:absolute;top:23%;left:0}
+</style>
+<button id="menu"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M3 5H20M3 12H21M3 19H15" stroke="black" stroke-width="2"/></svg></button>
+<input style="top:12%" placeholder="Text">
+<a style="top:23%" href="#test">Link</a>
+<button style="top:34%">Button</button>
+<div id="scroller"><div id="wide">Horizontal</div></div>
+<script>
+let count=0;
+const say=msg=>window.webkit.messageHandlers.result.postMessage(msg);
+document.getElementById('menu').onclick=()=>{
+  if (++count>1) { say('duplicate'); return; }
+  const side=document.createElement('aside');
+  side.textContent="Loading";
+  document.body.appendChild(side);
+  setTimeout(()=>{
+    side.innerHTML='<button data-session-id="sample">Official test row</button>';
+    side.firstElementChild.onclick=()=>say('selected');
+    say('row-mounted');
+  },220);
+};
+</script>

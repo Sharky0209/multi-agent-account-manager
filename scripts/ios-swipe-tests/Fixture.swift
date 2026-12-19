@@ -1,0 +1,111 @@
+import UIKit
+import WebKit
+
+// Only the host and page data are fixtures. The two native recognizers,
+// nonce-bound script, right drawer HTML, animation and selection are shipped code.
+enum Ocean {
+  static let cyan = UIColor.cyan
+  static let sea = UIColor.black
+}
+
+@main
+final class AppDelegate: UIResponder, UIApplicationDelegate {
+  var window: UIWindow?
+  func application(_ application: UIApplication,
+                   didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+    let main = UIWindow(frame: UIScreen.main.bounds)
+    main.rootViewController = Fixture()
+    window = main
+    main.makeKeyAndVisible()
+    return true
+  }
+}
+
+final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHandler {
+  let host = UIView()
+  let status = UILabel()
+  let toggle = UIButton(type: .system)
+  var drawer: SharkyDrawer!
+  var web: WKWebView!
+  var route = "button"
+  var opened = 0
+  func resource(_ name: String, _ ext: String) -> String {
+    try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: ext)!, encoding: .utf8)
+  }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .white
+    status.accessibilityIdentifier = "state"
+    status.text = "boot"
+    status.textColor = .black
+    status.adjustsFontSizeToFitWidth = true
+    toggle.setTitle("Switch", for: .normal)
+    toggle.addTarget(self, action: #selector(button), for: .touchUpInside)
+    view.addSubview(status)
+    view.addSubview(toggle)
+    view.addSubview(host)
+    let source = resource("muse_sidebar", "js")
+    drawer = SharkyDrawer(host: host, html: resource("drawer","html"))
+    drawer.page = { [weak self] in self?.web }
+    drawer.accountPage = drawer.page
+    drawer.accountPanBegan = { [weak self] edge in self?.route = edge ? "edge" : "half" }
+    drawer.officialGestureBegan = { [weak self] in self?.status.text = "started" }
+    drawer.request = { [weak self] mode, id in
+      guard let self = self else { return }
+      self.opened += 1
+      self.status.text = "\(self.route)-\(mode)-\(self.opened)"
+      self.drawer.receive(mode, ["requestId":id,"items":[["title":"Test row","state":"online"]]])
+    }
+    drawer.choose = { [weak self] _, row, _ in self?.status.text = row["title"] as? String }
+    drawer.officialUnavailable = { [weak self] in
+      self?.status.text = "failed"
+      print("Failed:", self?.drawer.officialEvidence ?? [:])
+    }
+    drawer.reset(muse: true, source: source)
+    let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
+    let user = config.userContentController
+    user.add(self, name: "result")
+    // Reproduce the previous page-world exception before the real bridge.
+    user.addUserScript(WKUserScript(source:"void Intl.DateTimeFormat.prototype.format",
+                                   injectionTime:.atDocumentStart, forMainFrameOnly:true))
+    if !ProcessInfo.processInfo.arguments.contains("--skip-injection") {
+      SharkyDrawer.installSidebar(source, into: user)
+    }
+    web = WKWebView(frame:.zero, configuration:config)
+    web.scrollView.contentInsetAdjustmentBehavior = .never
+    web.navigationDelegate = self
+    web.allowsBackForwardNavigationGestures = false
+    host.addSubview(web)
+    // Simulated request provides a top-frame origin without a network request.
+    let request = URLRequest(url: URL(string:"https://muse.ai/chat/local")!)
+    web.loadSimulatedRequest(request, responseHTML: resource("fixture", "html"))
+  }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    let w = view.bounds.width
+    status.frame = CGRect(x:16, y:62, width:w-120, height:44)
+    toggle.frame = CGRect(x:w-100, y:62, width:90, height:44)
+    host.frame = CGRect(x:0, y:110, width:w, height:view.bounds.height-110)
+    web.frame = host.bounds
+    drawer.layout()
+  }
+  @objc func button() {
+    route = "button"
+    drawer.accounts()
+  }
+  func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) {
+    drawer.prepareOfficialDocument(view)
+    // Order this check on the same WK evaluation queue as preparation.
+    SharkyDrawer.evaluate("typeof window.__sharkySidebar", on:view) { [weak self] value, _ in
+      self?.status.text = (value as? String) == "function" ? "ready" : "missing"
+    }
+  }
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard let text = message.body as? String else { return }
+    if text == "selected" {
+      let ok = drawer.officialEvidence["status"] as? Int == 1 && drawer.officialEvidence["action"] as? String == "visible"
+      status.text = ok ? "verified-selection" : "unverified"
+    } else { status.text = text }
+  }
+}

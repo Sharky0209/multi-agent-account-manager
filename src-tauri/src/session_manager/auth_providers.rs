@@ -2511,6 +2511,8 @@ impl SessionManager {
         proxy_url: resolved_mobile_proxy,
         timezone,
         timezone_init_script,
+        #[cfg(target_os = "ios")]
+        muse_sidebar_script: None,
         desktop_bridge_script,
         switch_seq: expected_seq,
         view_instance_id,

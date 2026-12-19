@@ -30,13 +30,48 @@ async function verifyTaskDrawer(chat) {
   assert.deepEqual(await stage.boundingBox(), before);
 }
 
+async function verifySavedSkin(open, platform) {
+  const page = await open(platform, false, 390, 844);
+  const key = "sharky_appearance_v1";
+  const reload = async () => {
+    await page.reload();
+    await page.locator(".mobile-bottom-nav").waitFor();
+    return page.evaluate(() => document.documentElement.dataset.sharkyStyle);
+  };
+  assert.equal(new URL(page.url()).searchParams.has("sharky-ui-preview"), false);
+  // v0.9.7 wrote classic implicitly on an unrelated settings change.
+  await page.evaluate(key => localStorage.setItem(key, JSON.stringify({
+    style: "classic", accent: "#2468ab", density: "compact", reduceMotion: true,
+  })), key);
+  assert.equal(await reload(), "tidal-album");
+  const select = async style => {
+    await page.locator('[data-mobile-tab="me"]').click();
+    await page.locator("#settings-btn").click();
+    await page.locator('[data-settings-tab="appearance"]').click();
+    await page.locator('[data-appearance-style="' + style + '"]').click();
+    assert.equal(await page.evaluate(() => document.documentElement.dataset.sharkyStyle), style);
+    const saved = JSON.parse(await page.evaluate(key => localStorage.getItem(key),key));
+    assert.deepEqual([saved.style, saved.accent, saved.density, saved.reduceMotion],
+      [style,"#2468ab","compact",true]);
+    assert.equal(await reload(),style);
+    assert.equal(await page.locator('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').count(),
+      style === "classic" ? 0 : 3);
+  };
+  await select("classic");
+  await select("tidal-album");
+  await page.evaluate(key => localStorage.setItem(key, "{broken"),key);
+  assert.equal(await reload(),"tidal-album");
+  await page.close();
+}
+
 // Use a real viewport, not an extra overlay that can conceal the last row.
 // Only the two insets are simulated. The tested layout and controls ship.
 export async function verifyMobileViews(open, shot, platform) {
-  for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20]]) {
+  await verifySavedSkin(open,platform);
+  for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {
     const page = await open(platform, false, width, height, true);
     await page.addStyleTag({content: `
-      :root { --nav-safe-bottom: ${bottom}px; }
+      :root { --nav-safe-bottom: ${bottom}px; --preview-safe-top:${width===390?52:0}px; }
       :root[data-platform=ios] #app .wx-mobile {padding-top:${bottom ? 52 : 0}px;}`});
     for (const tab of ["messages", "contacts", "me"]) {
       if (tab !== "messages") await page.locator(`[data-mobile-tab="${tab}"]`).click();
@@ -45,6 +80,26 @@ export async function verifyMobileViews(open, shot, platform) {
       await page.evaluate(() => Promise.all(document.getAnimations().filter(
         a => a.effect?.getTiming().iterations === 1).map(a => a.finished.catch(()=>{}))));
       if (width === 390) await shot(page, "review-" + tab);
+      const dock = await page.evaluate(() => {
+        const n = document.querySelector(".mobile-bottom-nav");
+        const water = getComputedStyle(n,"::after");
+        const b = [...n.querySelectorAll("button[data-mobile-tab]")].map(el=>el.getBoundingClientRect());
+        return {
+          style:document.documentElement.dataset.sharkyStyle,
+          pixel:n.querySelectorAll('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').length,
+          water:water.backgroundImage.includes("tidal-water.svg") && parseFloat(water.height)>0 &&
+            water.bottom === "0px" && water.pointerEvents === "none",
+          bottom:b.map(r=>Math.round(r.bottom)), height:b.map(r=>Math.round(r.height)),
+        };
+      });
+      assert.equal(dock.style,"tidal-album");
+      assert.equal(dock.pixel,3);
+      assert.equal(dock.water,true);
+      assert.deepEqual(dock.bottom,Array(3).fill(height-bottom));
+      assert.deepEqual(dock.height,Array(3).fill(platform === "android" ? 48 : width>height ? 44 : 46));
+      if (tab === "messages") {
+        assert.equal(await page.locator('.mobile-im-title img[src$="wordmark-b.svg"]').count(),1);
+      }
       const result = await page.evaluate(() => {
         const nav = document.querySelector(".mobile-bottom-nav");
         const scroll = document.querySelector(".mobile-im-scroll");

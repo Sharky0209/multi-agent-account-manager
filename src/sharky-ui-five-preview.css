@@ -1,4 +1,4 @@
-/* Sharky 0.9.3 isolated mobile visual review. No provider/WebView gesture rules. */
+/* Tidal Album B. Only the manager shell owns the dock and safe area. */
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] {
   --polish-canvas:#071321; --polish-crown:#10283b; --polish-glow:#3c929e33;
   --polish-card:#102235; --polish-card-low:#0d1c2c; --polish-raised:#18445a;
@@ -6,7 +6,6 @@
   --polish-line:#31566c; --polish-soft-line:#9bd8e324; --polish-aqua:#86e9dd;
   --polish-aqua-soft:#5bbdb832; --polish-shadow:#06131fc9;
   --polish-control:#17364a; --polish-search:#10293d; --polish-dock:#0d2132; --polish-dock-deep:#0a1726; --polish-sea-tail:#173d57; --polish-sea-shimmer:#226a80;
-  --polish-trim:16px;
   background:
     radial-gradient(ellipse 108% 285px at 22% -38px,var(--polish-glow),transparent 94%),
     linear-gradient(180deg,var(--polish-crown) 0,var(--polish-canvas) 258px,var(--polish-canvas) 100%);
@@ -31,9 +30,10 @@
   --polish-top-edge:var(--polish-line);
   padding-bottom:0;
   padding-top:var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px));
-  background:
-    radial-gradient(ellipse 108% 260px at 22% -38px,var(--polish-glow),transparent 94%),
-    linear-gradient(180deg,var(--polish-crown) 0,var(--polish-top-field) 134px,var(--polish-canvas) 258px);
+  /* The entire status inset and brand row share one continuous colour. */
+  background:linear-gradient(180deg,var(--polish-crown) 0,
+    var(--polish-crown) calc(var(--preview-safe-top,max(env(safe-area-inset-top,0px),32px)) + 59px),
+    var(--polish-canvas) 258px);
 }
 @supports (color:color-mix(in srgb,black,white)) {
   :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] {
@@ -162,32 +162,24 @@
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav {
   --polish-system-bottom:max(0px,env(safe-area-inset-bottom,0px),var(--nav-safe-bottom,0px));
-  /* After the original shoreline is inside the safe inset, use only the
-     spare bottom padding of the entire dock row (up to 5px). The visible
-     top edge, glyphs, labels and original shoreline move the same amount.
-     The lower touch edge and native inset stay unchanged. */
-  --polish-dock-shift:clamp(0px,calc(var(--polish-system-bottom) - var(--polish-trim)),var(--polish-shift-limit,5px));
-  /* The wave is artwork, not a second safe-area spacer. A zero-inset
-     viewport leaves zero padding below the controls; the wave still paints. */
-  --polish-dock-below-buttons:var(--polish-system-bottom);
-  --polish-dock-tail:max(0px,calc(var(--polish-system-bottom) - var(--polish-trim) - var(--polish-dock-shift)));
-  position:relative;isolation:isolate;padding-bottom:var(--polish-dock-below-buttons);
+  /* One safe area, owned by the nav. The only interactive row ends above it.
+     Water occupies the bottom pixels, never a second layout row. */
+  position:relative;isolation:isolate;flex:0 0 auto;margin-block:0;
+  padding-block:0 var(--polish-system-bottom);
+  --polish-trim:clamp(8px,var(--polish-system-bottom),20px);
   background:linear-gradient(180deg,var(--polish-dock),var(--polish-dock-deep));border-top:1px solid var(--polish-line);
   box-shadow:0 -4px 18px var(--polish-shadow);
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
-  /* One uninterrupted water illustration. The art is 4x as tall as the
-     old crest file, so scale it to 4x the old 16px without stretching the
-     crest; the safe inset only decides where the continuous fill crops. */
   content:"";position:absolute;inset:auto 0 0;
-  height:calc(var(--polish-trim) + var(--polish-dock-tail));
-  background:url("/sharky-ui-five/tidal-water.svg") center top/100% max(100%,calc(4 * var(--polish-trim))) no-repeat;
+  height:var(--polish-trim);
+  background:url("/sharky-ui-five/tidal-water.svg") center top / 100% 400% no-repeat;
   z-index:0;pointer-events:none;
 }
 @media (prefers-reduced-motion: no-preference) {
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app [data-skin="sharky-v92"] .mobile-bottom-nav::after {
     /* Only one scene moves: crest, surface and small ripples stay together. */
-    background-size:calc(100% + 20px) max(100%,calc(4 * var(--polish-trim)));
+    background-size:calc(100% + 20px) 400%;
     animation:sharky-tide-drift 6s steps(8,end) infinite;
   }
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell::before {
@@ -207,9 +199,8 @@
   }
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item {
-  z-index:1;min-height:calc(53px - var(--polish-dock-shift,0px));
-  padding-top:calc(6px + max(0px,calc(var(--polish-dock-shift,0px) - 4px)));
-  padding-bottom:max(0px,calc(4px - var(--polish-dock-shift,0px)));
+  z-index:1;min-height:var(--s-touch);height:max(46px,var(--s-touch));
+  box-sizing:border-box;padding:3px 4px 4px;gap:1px;line-height:13px;
   color:var(--polish-muted);font-family:var(--prose);
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item.active {
@@ -227,8 +218,7 @@
 }
 @media (orientation:landscape) and (max-height:500px) {
  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-header { height:49px;flex-basis:49px; }
- :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-bottom-nav { --polish-shift-limit:4px; }
- :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item { min-height:45px; }
+ :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .mobile-nav-item { height:var(--s-touch); }
 }
 
 /* Keep both touch targets independent on signed-out rows. */

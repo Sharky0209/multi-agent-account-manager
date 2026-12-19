@@ -27,6 +27,8 @@ pub struct OpenMobileAccountPayload {
   pub proxy_url: Option<String>,
   pub timezone: Option<String>,
   pub timezone_init_script: Option<String>,
+  #[cfg(target_os = "ios")]
+  pub muse_sidebar_script: Option<&'static str>,
   pub switch_seq: u64,
   pub view_instance_id: u64,
   pub is_cold_start: bool,
