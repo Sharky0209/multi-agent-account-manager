@@ -23,6 +23,7 @@ import "./ocean.css";
 import "./sharky-v92.css";
 import "./sharky-ui-five-preview.css";
 import "./sharky-tidal-chat.css";
+import "./sharky-tidal-board.css";
 import "./sharky-tidal-settings.css";
 
 // Keep the old review URL as a non-persistent preview, distinct from Settings.
@@ -3229,6 +3230,13 @@ function computeDesktopSplitLayout(): {
   return { effectiveListVisible, rightExtra, maxAllowed, minPaneW, splitWidth };
 }
 const groupMemberScroll = new Map<string, number>();
+let memberStripObserver: ResizeObserver | undefined;
+
+function updateMemberEdges(strip: HTMLElement): void {
+  const end = strip.scrollWidth - strip.clientWidth;
+  strip.toggleAttribute("data-more-left", end > 1 && strip.scrollLeft > 1);
+  strip.toggleAttribute("data-more-right", end > 1 && strip.scrollLeft < end - 1);
+}
 const groupTaskSummaryExpanded: Record<string, boolean> = {};
 let groupStoppingId = "";
 type DesktopChatSortMode = "manual" | "recent";
@@ -5516,8 +5524,8 @@ function renderDesktopMiddleColumn(state: ManagerSnapshot, provider: ProviderInf
 
 function renderBoardOverlay(state: ManagerSnapshot, provider: ProviderInfo): string {
   if (!desktopDrawerOpen || (!isMobilePlatform(state.platform) && canShowDesktopDrawer())) return "";
-  return `<div class="sharky-board-overlay" role="dialog" aria-label="任务进度" aria-modal="true">
-    <button class="sharky-board-dismiss" type="button" aria-label="关闭进度" data-board-dismiss></button>
+  return `<div class="sharky-board-overlay" role="dialog" aria-label="${tHtml("任务进度")}" aria-modal="true">
+    <button class="sharky-board-dismiss" type="button" aria-label="${tHtml("关闭进度")}" data-board-dismiss></button>
     ${renderDesktopDetailDrawer(state, provider, true)}
   </div>`;
 }
@@ -5529,8 +5537,8 @@ function renderDesktopDetailDrawer(
 ): string {
   const closeHeader = `
     <div class="wx-drawer-header">
-      <span>${isGroupsView ? "任务进度" : tHtml("详情信息")}</span>
-      <button id="desktop-drawer-close-btn" class="wx-drawer-close" title="${tHtml("收起详情")}" type="button">×</button>
+      <span>${isGroupsView ? tHtml("任务进度") : tHtml("详情信息")}</span>
+      <button id="desktop-drawer-close-btn" class="wx-drawer-close" title="${tHtml("收起详情")}" aria-label="${tHtml("收起详情")}" type="button">×</button>
     </div>
   `;
 
@@ -5588,8 +5596,8 @@ function renderDesktopDetailDrawer(
               </select>
             </div>
             <div class="wx-task-card-meta">
-              <select class="wx-task-owner-select" aria-label="分派成员" data-task-owner="${escapeHtml(card.id)}" data-current-status="${card.status}">
-                <option value="" disabled ${!card.currentOwner ? "selected" : ""}>分派成员</option>
+              <select class="wx-task-owner-select" aria-label="${tHtml("分派成员")}" data-task-owner="${escapeHtml(card.id)}" data-current-status="${card.status}">
+                <option value="" disabled ${!card.currentOwner ? "selected" : ""}>${tHtml("分派成员")}</option>
                 ${memberOwnerOpts(card.currentOwner ? `${card.currentOwner.providerId}::${card.currentOwner.uuid}` : "")}
               </select>
               ${card.stepLabel ? `<span>· ${escapeHtml(card.stepLabel)}</span>` : ""}
@@ -5639,16 +5647,16 @@ function renderDesktopDetailDrawer(
               : ""
           }
           <div class="sharky-board-actions">
-            <button class="mini-btn" data-board-tab="templates" type="button">接力模板</button>
-            <button class="mini-btn" data-board-tab="automation" type="button">提醒与日报</button>
+            <button class="mini-btn" data-board-tab="templates" type="button">${tHtml("接力模板")}</button>
+            <button class="mini-btn" data-board-tab="automation" type="button">${tHtml("提醒与日报")}</button>
           </div>
-          <progress class="sharky-board-progress" aria-label="完成进度" value="${cards.length-activeCardCount}" max="${cards.length || 1}"></progress>
+          <progress class="sharky-board-progress" aria-label="${tHtml("完成进度")}" value="${cards.length-activeCardCount}" max="${cards.length || 1}"></progress>
           <div class="wx-task-filter-row">
-            <button class="mini-btn ${groupTaskFilter === "all" ? "primary-text" : ""}" data-task-filter="all" type="button">${tHtml("全部")}</button>
-            <button class="mini-btn ${groupTaskFilter === "todo" ? "primary-text" : ""}" data-task-filter="todo" type="button">待办</button>
-            <button class="mini-btn ${groupTaskFilter === "in_progress" ? "primary-text" : ""}" data-task-filter="in_progress" type="button">${tHtml("进行中")}</button>
-            <button class="mini-btn ${groupTaskFilter === "blocked" ? "primary-text" : ""}" data-task-filter="blocked" type="button">${tHtml("卡住")}</button>
-            <button class="mini-btn ${groupTaskFilter === "done" ? "primary-text" : ""}" data-task-filter="done" type="button">${tHtml("已完成")}</button>
+            <button class="mini-btn ${groupTaskFilter === "all" ? "primary-text" : ""}" data-task-filter="all" aria-pressed="${groupTaskFilter === "all"}" type="button">${tHtml("全部")}</button>
+            <button class="mini-btn ${groupTaskFilter === "todo" ? "primary-text" : ""}" data-task-filter="todo" aria-pressed="${groupTaskFilter === "todo"}" type="button">${tHtml("待办")}</button>
+            <button class="mini-btn ${groupTaskFilter === "in_progress" ? "primary-text" : ""}" data-task-filter="in_progress" aria-pressed="${groupTaskFilter === "in_progress"}" type="button">${tHtml("进行中")}</button>
+            <button class="mini-btn ${groupTaskFilter === "blocked" ? "primary-text" : ""}" data-task-filter="blocked" aria-pressed="${groupTaskFilter === "blocked"}" type="button">${tHtml("卡住")}</button>
+            <button class="mini-btn ${groupTaskFilter === "done" ? "primary-text" : ""}" data-task-filter="done" aria-pressed="${groupTaskFilter === "done"}" type="button">${tHtml("已完成")}</button>
           </div>
           <div class="wx-task-cards-list">${taskCardsHtml || `<div class="modal-hint" style="margin:4px 0;">${tHtml("暂无任务卡（A2A 接力发送时自动建卡）")}</div>`}</div>
 
@@ -14726,10 +14734,10 @@ function renderGroupTaskSummaryBarHtml(_state: ManagerSnapshot, group: GroupChat
   return `
     <div class="group-task-summary-bar ${expanded ? "expanded" : ""}">
       <div class="group-task-summary-head">
-        <button id="group-task-summary-toggle" class="group-task-summary-toggle" type="button" title="${tHtml("展开或收起群任务汇总")}">
+        <button id="group-task-summary-toggle" class="group-task-summary-toggle" aria-expanded="${expanded}" type="button" title="${tHtml("展开或收起群任务汇总")}">
           <span class="group-task-summary-caret">${expanded ? "▼" : "▶"}</span>
           <span class="group-task-summary-label">${tHtml("群任务")}</span>
-          ${todoCount > 0 ? `<span class="group-summary-pill">待办 ${todoCount}</span>` : ""}
+          ${todoCount > 0 ? `<span class="group-summary-pill">${tHtml("待办")} ${todoCount}</span>` : ""}
           ${runningCount > 0 ? `<span class="group-summary-pill running">${tHtml("进行中")} ${runningCount}</span>` : ""}
           ${doneCount > 0 ? `<span class="group-summary-pill done">${tHtml("已完成")} ${doneCount}</span>` : ""}
           ${isolatedCount > 0 ? `<span class="group-summary-pill isolated">${tHtml("卡住")} ${isolatedCount}</span>` : ""}
@@ -15129,8 +15137,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const workflowMode: GroupWorkflowMode = activeGroup.workflowMode ?? "parallel";
   const maxRelayHops = workflowLimit(activeGroup);
   const hopButtons = (workflowMode === "commander" ? [1, 2, 3] : [1, 2, 3, 4, 5, 0]).map((h) => {
-    const label = h === 0 ? "无限跳" : `${h}${workflowMode === "commander" ? "轮" : "跳"}`;
-    return `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}" aria-label="${label}" title="${h === 0 ? "不设跳数上限，保留防空转和手动停止" : label}">${label}</button>`;
+    const label = h === 0 ? tHtml("无限跳") : tHtml(workflowMode === "commander" ? "{0}轮" : "{0}跳", h);
+    return `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}" aria-label="${label}" title="${h === 0 ? tHtml("不设跳数上限，保留防空转和手动停止") : label}">${label}</button>`;
   }).join("");
   const allowRelayReturn = activeGroup.allowRelayReturn !== false;
   const relayTemplates = activeGroup.relayTemplates ?? [];
@@ -15291,11 +15299,11 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       const isAutoActive = selectedAutoIds.includes(cat.id);
       const autoBtnHtml =
         cat.items.length >= 2
-          ? `<button class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}" data-group-target-auto="${escapeHtml(cat.id)}" title="${tHtml("{0} 按剩余额度自动轮换选号（与该类具体 @ 互斥）", escapeHtml(cat.label))}" type="button">${tHtml("自动")}</button>`
+          ? `<button class="group-target-chip target-auto-chip ${isAutoActive ? "active" : ""}" data-group-target-auto="${escapeHtml(cat.id)}" aria-pressed="${isAutoActive}" title="${tHtml("{0} 按剩余额度自动轮换选号（与该类具体 @ 互斥）", escapeHtml(cat.label))}" type="button">${tHtml("自动")}</button>`
           : "";
       return `
         <div class="target-category-group">
-          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" aria-label="${escapeHtml(cat.label)}" title="${tHtml(isRelay ? "{0} · 由本类首位成员起步" : "{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}" type="button">${renderCategoryIcon(state, cat)}</button>
+          <button class="target-category-badge ${allCatSelected || isAutoActive ? "active" : ""}" data-group-target-cat="${escapeHtml(cat.id)}" aria-pressed="${allCatSelected || isAutoActive}" aria-label="${escapeHtml(cat.label)}" title="${tHtml(isRelay ? "{0} · 由本类首位成员起步" : "{0} · 点击全选或取消该类全部成员", escapeHtml(cat.label))}" type="button">${renderCategoryIcon(state, cat)}</button>
           <div class="target-category-items">
             ${autoBtnHtml}
             ${cat.items
@@ -15324,7 +15332,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const progressControls = `
     <span class="wx-toolbar-stop-wrap">${renderGroupStopButtonHtml(activeGroup)}</span>
     <button id="group-open-tasks-drawer-btn" class="wx-hdr-btn sharky-task-open" type="button"
-      aria-expanded="${desktopDrawerOpen}" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount ? ` · ${activeTaskCardsCount}` : ""}</button>`;
+      aria-expanded="${desktopDrawerOpen}" title="${tHtml("查看任务卡、交付物与接力进度")}">${tHtml("任务卡")}${activeTaskCardsCount ? `<span class="tidal-task-count"><span> · </span>${activeTaskCardsCount}</span>` : ""}</button>`;
   const desktopHeaderHtml = `
     <div class="group-chat-header wx-group-header" data-wx-drag="1">
       <div class="group-header-main" data-wx-drag="1">
@@ -15389,8 +15397,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
     <div class="group-chat-header wx-mob-group-header">
       <div class="wx-mob-group-top-row">
         <div class="wx-mob-group-left">
-          <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" title="${tHtml("返回消息列表")}">←</button>
-          <h2 class="group-chat-title wx-mob-group-title">${escapeHtml(activeGroup.name)}</h2>
+          <button id="mobile-group-back-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回消息列表")}" title="${tHtml("返回消息列表")}">←</button>
+          <h2 class="group-chat-title wx-mob-group-title" title="${escapeHtml(activeGroup.name)}">${escapeHtml(activeGroup.name)}</h2>
           <span class="wx-group-count-txt">(${activeGroup.members.length})</span>
         </div>
         <div class="wx-mob-group-right">
@@ -15487,10 +15495,10 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             ).join("")}
           </div>
           <details class="sharky-flow-options">
-            <summary class="wx-toolbar-chip" title="模式设置与接力模板">${
-              workflowMode === "a2a_relay" ? (maxRelayHops === 0 ? "无限跳" : `${maxRelayHops} 跳`) :
-              workflowMode === "commander" ? `${maxRelayHops} 轮` : "选项"
-            }${activeTplId ? " · 模板" : ""} <span aria-hidden="true">▴</span></summary>
+            <summary class="wx-toolbar-chip" title="${tHtml("模式设置与接力模板")}">${
+              workflowMode === "a2a_relay" ? (maxRelayHops === 0 ? tHtml("无限跳") : tHtml("{0} 跳", maxRelayHops)) :
+              workflowMode === "commander" ? tHtml("{0} 轮", maxRelayHops) : tHtml("选项")
+            }${activeTplId ? tHtml(" · 模板") : ""} <span aria-hidden="true">▴</span></summary>
             <section class="sharky-flow-panel">
               ${commanderSelectHtml}
               ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
@@ -15524,7 +15532,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
           ` : ""}
         </div>
         <div class="group-target-chips grouped" role="group" aria-label="接收成员 · ${escapeHtml(selectedTargetLabel)}" data-members-for="${escapeHtml(activeGroup.id)}">
-          <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" type="button">${escapeHtml(defaultLabel)}</button>
+          <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" aria-pressed="${selectedTargets.length === 0 && selectedAutoIds.length === 0}" type="button">${escapeHtml(defaultLabel)}</button>
           ${targetChipsHtml}
         </div>
         <div class="group-input-wrap">
@@ -15547,12 +15555,13 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               ${renderComposerAttachTray(groupAttachedFiles[activeGroup.id] ?? [], "data-remove-group-attach-idx")}
               <textarea
                 id="group-chat-input"
+                aria-label="${tHtml("输入消息")}"
                 class="group-chat-input"
                 rows="1"
                 placeholder="${isMobilePlatform(state.platform) ? t("输入消息…") : t("输入消息，输入 @ 可点名成员，输入 / 可调出提示词模板（Enter 发送，Shift+Enter 换行）")}"
               >${escapeHtml(draftVal)}</textarea>
             </div>
-            <button id="group-send-btn" class="btn primary group-send-btn" type="button" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
+            <button id="group-send-btn" class="btn primary group-send-btn" type="button" aria-busy="${groupSending}" ${groupSending ? "disabled" : ""}>${groupSending ? t("发送中…") : t("发送")}</button>
           </div>
         </div>
       </div>
@@ -17790,11 +17799,29 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (ext) await openExternalAgentsModal(ext);
   });
 
+  memberStripObserver?.disconnect();
   const memberStrip = document.querySelector<HTMLElement>("[data-members-for]");
   if (memberStrip?.dataset.membersFor) {
     const key = memberStrip.dataset.membersFor;
     memberStrip.scrollLeft = groupMemberScroll.get(key) ?? 0;
-    memberStrip.addEventListener("scroll", () => groupMemberScroll.set(key, memberStrip.scrollLeft), { passive: true });
+    const mobile = memberStrip.closest(".sharky-group-screen") !== null;
+    memberStrip.addEventListener("scroll", () => {
+      groupMemberScroll.set(key, memberStrip.scrollLeft);
+      if (mobile) updateMemberEdges(memberStrip);
+    }, { passive: true });
+    if (mobile) {
+      updateMemberEdges(memberStrip);
+      if (typeof ResizeObserver !== "undefined") {
+        memberStripObserver ??= new ResizeObserver(entries => {
+          for (const {target} of entries) {
+            const strip = target.closest<HTMLElement>("[data-members-for]");
+            if (strip?.isConnected) updateMemberEdges(strip);
+          }
+        });
+        memberStripObserver.observe(memberStrip);
+        memberStrip.querySelectorAll(".target-category-group").forEach(el=>memberStripObserver?.observe(el));
+      }
+    }
   }
 
   document.querySelector("#settings-update-btn")?.addEventListener("click", async () => {

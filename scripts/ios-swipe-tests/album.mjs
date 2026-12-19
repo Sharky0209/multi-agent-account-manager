@@ -6,9 +6,9 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light"].includes(scene));
+assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay"].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
-const args = { version, group:scene==="group", platform:"ios", review:true };
+const args = { version, group:["group","tasks","relay"].includes(scene), platform:"ios", review:true };
 async function check(name) {
   const send = data => window.webkit.messageHandlers.frameStatus.postMessage(JSON.stringify({name,...data}));
   function fail(error) { send({error:String(error).slice(0,220)}); }
@@ -28,9 +28,21 @@ async function check(name) {
       const mock=window.__TAURI_INTERNALS__.invoke;
       window.__TAURI_INTERNALS__.invoke = (cmd,args) => cmd==="get_manager_state" ? new Promise(()=>{}) : mock(cmd,args);
       await waitFor(".sharky-startup");
-    } else if(name==="group"){
+    } else if(["group","tasks","relay"].includes(name)){
       await waitFor(".group-error-box");
       await waitFor("#group-chat-input");
+      if(name==="tasks"){
+        query("#group-open-tasks-drawer-btn").click();
+        await waitFor(".wx-task-card.status-blocked");
+      }
+      if(name==="relay"){
+        query('[data-workflow-mode="a2a_relay"]').click();
+        await waitFor('[data-workflow-mode="a2a_relay"][aria-pressed="true"]');
+        query(".sharky-flow-options summary").click();
+        (await waitFor('[data-relay-hops="0"]')).click();
+        await waitFor('[data-relay-hops="0"][aria-pressed="true"]');
+        if(!query(".sharky-flow-options").open) query(".sharky-flow-options summary").click();
+      }
     } else {
       await waitFor(".mobile-bottom-nav");
       if(name==="quota"){
@@ -91,7 +103,34 @@ async function check(name) {
       if(new Set(colors).size!==4 || metrics.quota.join()!=="18%,92%,100%,50%" ||
          query(".wx-mob-chat-row.is-limited .wx-chat-preview"))throw Error("Mismatched quota state");
     }
-    if(name==="group"){
+    if(name==="tasks"){
+      const bar=query("progress.sharky-board-progress");
+      const body=query(".wx-drawer-body");
+      const controls=[...body.querySelectorAll("[data-task-filter],.wx-task-card select,[data-board-tab]")];
+      metrics.tasks=[bar.value,bar.max,rect(bar).height,controls.length];
+      metrics.taskWidths=[body.scrollWidth,body.clientWidth];
+      const sizes=controls.map(el=>[el.tagName,rect(el).width,rect(el).height]);
+      metrics.taskMinimum=[1,2].map(i=>Math.min(...sizes.map(row=>row[i])));
+      if(bar.value!==1 || bar.max!==4 || rect(bar).height<3 || body.scrollWidth>body.clientWidth+1 ||
+         controls.length!==15 || metrics.taskMinimum.some(value=>value<43.5)){
+        metrics.undersized=sizes.filter(([,w,h])=>w<43.5 || h<43.5);
+        send({...metrics,error:"Task controls or progress unavailable"});return;
+      }
+    }
+    if(name==="relay"){
+      const hops=[...document.querySelectorAll("[data-relay-hops]")];
+      metrics.hops=hops.map(el=>el.dataset.relayHops);
+      if(metrics.hops.join()!=="1,2,3,4,5,0" || !query(".sharky-flow-options summary").textContent.includes("无限跳") ||
+         hops.some(el=>{ const r=rect(el); return r.left<0 || r.top<0 || r.right>innerWidth || r.height<43.5; })){
+        send({...metrics,error:"Relay options mismatch"});return;
+      }
+    }
+    if(["group","tasks","relay"].includes(name)){
+      const header=[...document.querySelectorAll(".wx-mob-group-top-row button")];
+      metrics.header=header.map(el=>rect(el).height);
+      if(!header.length || header.some(el=>rect(el).width<43.5 || rect(el).height<43.5)){
+        send({...metrics,error:"Mobile header buttons too small"});return;
+      }
       const rows=[...document.querySelectorAll(".group-composer > :is(.group-workflow-bar,.group-target-chips,.group-input-wrap)")];
       metrics.controls=rows.map(r=>Math.round(rect(r).height));
       metrics.margin=parseFloat(getComputedStyle(query(".group-composer")).marginBottom);

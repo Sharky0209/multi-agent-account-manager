@@ -12,7 +12,7 @@ xcrun simctl install "$id" "$project/build/Build/Products/Debug-iphonesimulator/
 dir=$(xcrun simctl get_app_container "$id" "$app" data)/Documents
 mkdir -p "$dir/site"
 cp -R dist/. "$dir/site/"
-scenes=(home group contacts me appearance empty loading quota light)
+scenes=(home group tasks relay contacts me appearance empty loading quota light)
 for scene in "${scenes[@]}"; do
   node scripts/ios-swipe-tests/album.mjs "$scene" "$dir/fixture-$scene.js"
   printf '{}' > "$dir/frame-$scene.json"
@@ -20,6 +20,7 @@ for scene in "${scenes[@]}"; do
 done
 printf home > "$dir/next-frame"
 xcrun simctl launch "$id" "$app" --album -AppleLanguages '(zh-Hans)' -AppleLocale zh_CN
+failed=0
 trap 'xcrun simctl terminate "$id" "$app" 2>/dev/null || true' EXIT
 for scene in "${scenes[@]}"; do
   printf '%s' "$scene" > "$dir/frame-request"
@@ -35,6 +36,7 @@ for scene in "${scenes[@]}"; do
   cp "$status" "$dest/album-$scene.json"
   if ! grep -q '"ready":true' "$status"; then
     echo "::error::$scene did not pass, host stage $(cat "$dir/stage-$scene")"
-    exit 1
+    failed=1
   fi
 done
+exit "$failed"

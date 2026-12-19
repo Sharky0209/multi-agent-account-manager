@@ -1,0 +1,166 @@
+/* The board stays out of the message layout. Preserve room for the keyboard
+   and the home indicator in the host, including after a device rotation. */
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-detail-drawer {
+  --line:var(--polish-rule);--button:var(--polish-control);
+  color:var(--polish-ink);background:var(--polish-canvas);border:0;
+  box-shadow:-1px 0 var(--polish-line),-16px 0 44px #020c1d45;border-radius:12px 0 0 0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-header {
+  padding-inline:16px 6px;flex-basis:calc(var(--s-touch) + 6px);
+  background:linear-gradient(115deg,var(--polish-raised),var(--polish-crown) 77%);
+  color:var(--polish-ink);font:16px/1.2 var(--pixel);border-bottom:1px solid var(--line);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-header > span::before {
+  content:"";display:inline-block;vertical-align:middle;margin:-3px 20px 0 0;width:3px;height:9px;
+  background:var(--polish-aqua);box-shadow:5px -3px var(--polish-mint),10px -6px var(--s-amber);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-close {
+  width:var(--s-touch);height:var(--s-touch);color:var(--polish-aqua);
+  border:0;box-shadow:none;background:none;position:relative;isolation:isolate;font:24px/1 var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-close::before {
+  content:"";position:absolute;inset:6px;background:var(--button);
+  border:1px solid var(--polish-line);border-radius:7px;z-index:-1;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-body { gap:8px;padding:10px 12px 12px;scroll-padding-block:10px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay #group-live-status-slot:empty { display:none; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-card {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));padding:11px 8px 9px;
+  background:linear-gradient(112deg,var(--polish-control),var(--polish-card));
+  border-radius:10px;border:0;box-shadow:inset 0 1px var(--polish-soft-line);gap:9px 0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-title-row { grid-column:1/-1;padding:0 4px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-name { font:600 15px/1.4 var(--prose);color:var(--polish-ink); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-brand-tag.group {
+  color:var(--polish-mint);background:#29bca61e;
+  padding:2px 7px;font:500 11px/16px var(--prose);border-radius:10px;max-width:62%;white-space:normal;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-kv {
+  flex-direction:column;justify-content:start;gap:3px;line-height:1.35;
+  font:12px var(--prose);text-align:center;color:var(--polish-muted);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-kv > span { white-space:normal; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-kv + .wx-drawer-kv { border-left:1px solid var(--line); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-kv strong {
+  flex:auto;text-align:center;color:var(--polish-ink);font:600 14px/1.3 var(--prose);
+  max-width:100%;font-variant-numeric:tabular-nums;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-section-title { font:14px/1.5 var(--pixel);color:var(--polish-ink); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-section-head { margin-top:0; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay :is(.mini-btn,.wx-drawer-btn,.wx-deliv-pill,.group-task-summary-manage,.group-task-summary-act) {
+  min-height:var(--s-touch);min-width:var(--s-touch);padding-inline:9px;
+  color:var(--polish-muted);font:500 13px/1.25 var(--prose);
+  border:0;box-shadow:none;border-radius:7px;background:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-section-head .mini-btn, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-create-box .mini-btn {
+  color:var(--polish-on-accent);background:var(--polish-accent);font:600 13px var(--prose);
+  padding-inline:14px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .sharky-board-actions { display:grid;grid-template-columns:repeat(2,minmax(0,1fr)); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay :is(.sharky-board-actions button,.wx-drawer-btn,.wx-deliv-pill) {
+  background:var(--button);color:var(--polish-aqua);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .sharky-board-progress {
+  appearance:none;border:0;background:var(--polish-track);overflow:hidden;height:4px;border-radius:2px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .sharky-board-progress::-webkit-progress-bar { background:transparent; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .sharky-board-progress::-webkit-progress-value {
+  background:linear-gradient(90deg,var(--polish-level),var(--polish-mint));border-radius:2px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-filter-row {
+  gap:2px;border-bottom:1px solid var(--line);align-items:stretch;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-filter-row .mini-btn {
+  flex:1 0 var(--s-touch);white-space:normal;overflow-wrap:anywhere;
+  padding-inline:2px;font-size:12px;background:transparent;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-filter-row .mini-btn[aria-pressed=true] {
+  color:var(--polish-aqua);border-radius:6px 6px 0 0;box-shadow:inset 0 -2px currentColor;
+  background:linear-gradient(transparent,var(--polish-aqua-soft));
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-cards-list { gap:9px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card {
+  --status:var(--polish-sky);
+  background:var(--polish-card);border:0;border-radius:9px;opacity:1;
+  gap:1px;padding:3px 9px 1px 12px;box-shadow:inset 0 1px var(--line),inset 2px 0 var(--status);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card.status-in_progress { --status:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card.status-blocked { --status:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card.status-done { --status:var(--polish-mint); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-title {
+  font:600 14px/21px var(--prose);color:var(--polish-ink);overflow-wrap:anywhere;
+  white-space:normal;overflow:visible;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-meta {
+  color:var(--polish-muted);font:12px/1.4 var(--prose);align-items:center;overflow-wrap:anywhere;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card :is(.wx-task-status-select,.wx-task-owner-select) {
+  /* WKWebView's native menu can ignore min-height. Keep the real select
+     and its system picker, but size the closed control in CSS. */
+  -webkit-appearance:none;appearance:none;display:block;box-sizing:border-box;
+  height:var(--s-touch);min-height:var(--s-touch);min-width:var(--s-touch);
+  padding:0 25px 0 8px;font:500 13px/1.3 var(--prose);border:0;
+  color:var(--polish-muted);border-radius:6px;
+  background:
+    linear-gradient(45deg,transparent 39%,currentColor 40% 64%,transparent 65%) right 13px center/5px 5px no-repeat,
+    linear-gradient(-45deg,transparent 39%,currentColor 40% 64%,transparent 65%) right 9px center/5px 5px no-repeat,
+    var(--polish-faint);
+  box-shadow:inset 0 0 0 1px var(--line);text-overflow:ellipsis;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card .wx-task-status-select { color:var(--status);max-width:48%; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card .wx-task-owner-select { max-width:100%; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-ops { margin-top:4px;border-top:1px solid var(--line); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-ops .mini-btn:first-child:not(.danger-text) { color:var(--polish-aqua);margin-right:auto; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-ops .mini-btn.danger-text, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-btn.danger,
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-card-err { color:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-create-box { padding:10px;background:var(--polish-card);border-radius:9px;border:0;gap:7px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-create-box .modal-input {
+  width:100%;border-radius:6px;box-shadow:none;color:var(--polish-ink);font:16px var(--prose);
+  min-height:var(--s-touch);border:1px solid var(--polish-line);background:var(--polish-canvas);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-create-box .modal-input::placeholder { color:var(--polish-secondary);font-size:13px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-body :is(button,select,input):focus-visible {
+  outline:2px solid var(--polish-aqua);outline-offset:-2px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-body button:not(:disabled):active { background:var(--polish-pressed);color:var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay #group-live-status-slot { display:flex;flex-direction:column;gap:2px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay #group-live-status-slot :is(.group-task-summary-bar,.group-task-summary-head,.group-task-summary-list,.group-task-summary-toggle) {
+  padding:0;margin:0;border:0;background:none;box-shadow:none;min-width:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-task-summary-head { gap:3px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-task-summary-label, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-label { color:var(--polish-muted);font:500 12px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay #group-live-status-slot .group-task-summary-toggle {
+  gap:3px;min-height:var(--s-touch);color:var(--polish-ink);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-task-summary-toggle .group-task-summary-caret { color:var(--polish-aqua);width:9px;font-size:9px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay #group-live-status-slot .group-task-summary-manage {
+  color:var(--polish-aqua);padding:0 6px;font:500 12px var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-summary-pill, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip {
+  border:0;background:var(--polish-card);font:500 11px/16px var(--prose);
+  max-width:100%;padding:2px 5px;border-radius:5px;color:var(--polish-muted);white-space:nowrap;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-status-bar { padding:0;gap:6px;min-height:var(--s-touch); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip .group-round-name { min-width:0;color:var(--polish-ink); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip .group-round-badge { color:inherit; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip.active, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-summary-pill.running { color:var(--polish-sky);background:#278fc326; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip.done, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-summary-pill.done { color:var(--polish-mint);background:#1bb39520; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip.warn { color:var(--s-amber);background:#f9a34022; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-chip.err, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-summary-pill.isolated { color:var(--s-negative);background:#ec706e24; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-round-ops button {
+  padding-inline:6px;min-width:var(--s-touch);height:var(--s-touch);background:none;
+  color:var(--s-negative);font:500 12px var(--prose);box-shadow:none;border:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .group-task-summary-row {
+  padding:3px 0;border-bottom:1px solid var(--line);font:12px var(--prose);color:var(--polish-ink);min-width:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-context-box {
+  background:var(--polish-card);border:1px solid var(--line);border-radius:7px;color:var(--polish-muted);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-grid-name { color:var(--polish-muted);font:12px/1.5 var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-grid-avatar { border-radius:8px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-drawer-grid-item.add .wx-drawer-grid-avatar { color:var(--polish-aqua);background:var(--button); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen > .sharky-board-overlay .wx-task-cards-list .modal-hint {
+  padding:18px 12px;background:var(--polish-card-low);color:var(--polish-muted);
+  text-align:center;font:13px/1.6 var(--prose);border:1px dashed var(--polish-line);border-radius:8px;
+}

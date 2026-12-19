@@ -9,6 +9,17 @@ async function verifyTaskDrawer(chat) {
   await toggle.click();
   const overlay = chat.locator(".sharky-board-overlay");
   await overlay.waitFor();
+  const sizes = await overlay.evaluate(panel => {
+    const touch=parseFloat(getComputedStyle(panel).getPropertyValue("--s-touch"));
+    const tooSmall=[...panel.querySelectorAll(".wx-drawer-close,[data-task-filter],.wx-task-card select,.wx-task-card-ops button,[data-board-tab]")].filter(el=>{
+      const rect = el.getBoundingClientRect();
+      return rect.width<touch-0.5 || rect.height<touch-0.5;
+    });
+    const meter=panel.querySelector("progress");
+    return { undersized:tooSmall.map(el=>el.className),
+      meter:[meter.value,meter.max,meter.offsetHeight>0 && meter.offsetWidth>0] };
+  });
+  assert.deepEqual(sizes,{undersized:[],meter:[1,4,true]});
   const dimensions = await overlay.evaluate(panel => {
     const shell = panel.parentElement.getBoundingClientRect();
     const rect = panel.getBoundingClientRect();
@@ -25,6 +36,13 @@ async function verifyTaskDrawer(chat) {
   });
   assert.deepEqual(dimensions, { fits: true, canScroll: true, lastVisible: true, noOverflow: true });
   assert.deepEqual(await stage.boundingBox(), before, "drawer must leave the chat layout intact");
+  await overlay.locator('[data-task-filter="blocked"]').click();
+  await overlay.locator('[data-task-filter="blocked"][aria-pressed="true"]').waitFor();
+  assert.equal(await overlay.locator(".wx-task-card").count(),1);
+  assert.equal(await overlay.locator(".wx-task-card.status-blocked").count(),1);
+  await overlay.locator('[data-task-filter="all"]').click();
+  await overlay.locator('[data-task-filter="all"][aria-pressed="true"]').waitFor();
+  assert.equal(await overlay.locator(".wx-task-card").count(),4);
   await overlay.locator("#desktop-drawer-close-btn").click();
   await overlay.waitFor({ state: "detached" });
   assert.deepEqual(await stage.boundingBox(), before);
@@ -171,6 +189,24 @@ export async function verifyMobileViews(open, shot, platform) {
   await chat.locator(".group-messages").evaluate(node => {node.scrollTop = node.scrollHeight;});
   await chat.locator(".group-auth-card").waitFor();
   await shot(chat, "review-group");
+  const strip = chat.locator("[data-members-for]");
+  const expectEdges = (left,right) => chat.waitForFunction(([left,right]) => {
+    const el=document.querySelector("[data-members-for]");
+    return el && el.hasAttribute("data-more-left")===left && el.hasAttribute("data-more-right")===right;
+  },[left,right], {timeout:2500});
+  await expectEdges(false,true);
+  await strip.evaluate(el=>{ el.scrollLeft=el.scrollWidth; });
+  await expectEdges(true,false);
+  const lastMember=strip.locator("[data-group-target-uuid]").last();
+  await lastMember.click();
+  assert.equal(await lastMember.getAttribute("aria-pressed"),"true");
+  await expectEdges(true,false);
+  await chat.evaluate(()=>window.__testSnapshot("done"));
+  await expectEdges(true,false);
+  await strip.evaluate(el=>{ el.scrollLeft=0; });
+  await expectEdges(false,true);
+  await strip.locator("[data-group-target=all]").click();
+  assert.equal(await strip.locator("[data-group-target=all]").getAttribute("aria-pressed"),"true");
   for (const width of [320,360,390,768]) {
     await chat.setViewportSize({width,height:844});
     const bad = await chat.locator(".group-auth-card,.group-error-box,.group-error-ops,.group-bubble,.group-input-row").evaluateAll(
@@ -179,6 +215,18 @@ export async function verifyMobileViews(open, shot, platform) {
     const aligned = await chat.locator(".group-input-row > :is(button,.composer-input-box)").evaluateAll(nodes =>
       nodes.map(el=>Math.round(el.getBoundingClientRect().height)));
     assert.deepEqual(aligned,Array(5).fill(platform==="android"?48:44));
+    const touch = platform==="android"?48:44;
+    const metrics=await chat.evaluate(touch=>{
+      const undersized=[...document.querySelectorAll(".wx-mob-group-top-row button,.target-category-badge,.group-target-chip,.group-input-row button")].filter(el=>{
+        const r=el.getBoundingClientRect();
+        return r.width>0 && (r.width<touch-.5 || r.height<touch-.5);
+      });
+      const input=document.querySelector("#group-chat-input");
+      const stage=document.querySelector(".group-messages");
+      return [undersized.map(el=>el.id||el.className),input.scrollHeight<=input.clientHeight+1,
+        parseFloat(getComputedStyle(input).fontSize)>=16,stage.clientHeight>0];
+    },touch);
+    assert.deepEqual(metrics,[[],true,true,true], "Group touch, placeholder or stage at "+width+" "+JSON.stringify(metrics));
     await verifyTaskDrawer(chat);
   }
   await chat.locator("#group-open-tasks-drawer-btn").click();

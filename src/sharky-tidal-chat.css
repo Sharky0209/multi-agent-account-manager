@@ -3,20 +3,66 @@
   background:var(--polish-canvas);color:var(--polish-ink);
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header {
-  background:linear-gradient(var(--polish-crown),var(--polish-card));
-  border-bottom:1px solid var(--polish-rule);
+  background:var(--polish-crown);border-bottom:1px solid var(--polish-rule);
+  padding:2px 4px;border-radius:0;
 }
-:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header :is(.mobile-chat-back-btn,.wx-hdr-btn,.wx-toolbar-chip) {
-  border-radius:6px;box-shadow:inset 0 1px var(--polish-soft-line);border-color:var(--polish-line);
-  background:var(--polish-card);color:var(--polish-ink);
+/* The hit targets tile the header. Only the inset artwork looks compact. */
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row { gap:2px;min-height:var(--s-touch); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-left { gap:3px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-title { font-size:15.5px;line-height:21px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-group-count-txt { flex:none;padding:2px 5px;color:var(--polish-aqua);font:500 11px/14px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-right, :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-right:has(#group-stop-relay-btn) { gap:0; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row :is(.mobile-chat-back-btn,.wx-hdr-btn,.wx-toolbar-chip) {
+  --tile:var(--polish-card);--outline:var(--polish-line);--lift:inset 0 1px var(--polish-soft-line);
+  display:inline-flex;position:relative;isolation:isolate;justify-content:center;align-items:center;
+  flex:none;box-sizing:border-box;min-width:var(--s-touch);height:var(--s-touch);min-height:var(--s-touch);
+  padding:0 6px;background:none;border:0;box-shadow:none;color:var(--polish-ink);
 }
-:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-toolbar-chip.danger {
-  color:var(--s-negative);border-color:#e8737244;background:#ed736e17;
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row :is(.mobile-chat-back-btn,.wx-hdr-btn,.wx-toolbar-chip)::before {
+  content:"";position:absolute;z-index:-1;inset:calc((var(--s-touch) - 32px) / 2) 3px;
+  background:var(--tile);border:1px solid var(--outline);box-shadow:var(--lift);
+  border-radius:7px;pointer-events:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row :is(.mobile-chat-back-btn,.wx-hdr-btn,.wx-toolbar-chip):active::before {
+  transform:translateY(1px);filter:brightness(1.14);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row .wx-hdr-btn.active {
+  --tile:var(--polish-raised);--outline:var(--polish-level);color:var(--polish-aqua);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row .mobile-chat-back-btn { font-size:0; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row .mobile-chat-back-btn::after {
+  content:"";width:18px;height:16px;pointer-events:none;background:currentColor;
+  clip-path:polygon(0 37.5%,12% 37.5%,12% 25%,23% 25%,23% 12.5%,34% 12.5%,34% 0,
+    45% 0,45% 25%,34% 25%,34% 37.5%,100% 37.5%,100% 62.5%,34% 62.5%,34% 75%,
+    45% 75%,45% 100%,34% 100%,34% 87.5%,23% 87.5%,23% 75%,12% 75%,12% 62.5%,0 62.5%);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row .wx-toolbar-chip.danger {
+  --tile:#ed736e17;--outline:#e8737244;color:var(--s-negative);font:500 12px/16px var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row .wx-toolbar-chip.danger:disabled {
+  --tile:var(--polish-faint);color:var(--polish-muted);max-width:var(--s-touch);
+  white-space:normal;overflow-wrap:anywhere;font-size:10px;line-height:12px;
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header #group-open-tasks-drawer-btn {
-  background:linear-gradient(135deg,#ffdb98,#ffb55e);color:#33200f;
-  border:1px solid #ffcc85;box-shadow:inset 0 1px #fff2cc88,0 2px #9d5325;
-  padding-inline:7px;
+  --tile:linear-gradient(135deg,#ffdb98,#ffb55e);--outline:#ffcc85;
+  --lift:inset 0 1px #fff2cc88,0 2px #9d5325;color:#33200f;
+  font:600 12px/16px var(--prose);padding-inline:8px;gap:3px;white-space:nowrap;
+  background:none;border:0;box-shadow:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header #group-open-tasks-drawer-btn .tidal-task-count {
+  color:#ffdb98;background:#613915;border-radius:4px;min-width:14px;height:15px;
+  font:650 10.5px/15px var(--prose);font-variant-numeric:tabular-nums;padding-inline:2px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header #group-open-tasks-drawer-btn .tidal-task-count span { display:none; }
+@media(max-width:389px) {
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-title { font-size:14.5px;line-height:20px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-top-row { gap:0; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header .wx-mob-group-left { gap:2px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .wx-mob-group-header #group-open-tasks-drawer-btn { gap:2px;padding-inline:7px; }
+}
+@media(min-width:360px) and (max-width:408px){
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"][data-platform="android"] .wx-mob-group-header .wx-mob-group-top-row .wx-mob-group-title { font-size:14px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"][data-platform="android"] .wx-mob-group-header .wx-mob-group-top-row .wx-group-count-txt { padding-inline:3px; }
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-messages .group-msg .group-bubble {
   color:var(--polish-ink);background:var(--polish-incoming);
@@ -127,3 +173,166 @@
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-bubble :is(.group-auth-card,.group-error-box) > span { flex-basis:175px; }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-bubble :is(.group-auth-card,.group-error-box) .group-error-ops { gap:6px; }
+
+/* Maintain three touch rows. Fade only the edge with more members. */
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group {
+  flex:1 1 0;min-width:0;gap:2px;scrollbar-width:none;padding-inline:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group .workflow-mode-btn {
+  flex:1 0 auto;padding-inline:5px;min-width:var(--s-touch);font-size:12px;letter-spacing:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group .workflow-mode-btn:not(.active):active::before {
+  background:var(--polish-control);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips.grouped {
+  border:0;box-shadow:inset 0 1px var(--polish-rule),inset 0 -1px var(--polish-rule);
+  gap:3px;scrollbar-width:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips[data-more-left] { --tidal-start:transparent; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips[data-more-right] { --tidal-end:transparent; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips:is([data-more-left],[data-more-right]) {
+  --edge-shade:linear-gradient(to right,var(--tidal-start,black),black 13px,black calc(100% - 13px),var(--tidal-end,black));
+  -webkit-mask-image:var(--edge-shade);mask-image:var(--edge-shade);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips :is(.group-target-chip,.target-category-badge) {
+  min-height:var(--s-touch);min-width:var(--s-touch);box-sizing:border-box;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips .target-category-group {
+  border:0;padding:0;gap:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips .target-category-badge {
+  position:relative;isolation:isolate;background:transparent;border:0;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .target-category-badge::before {
+  content:"";position:absolute;z-index:-1;inset:8px;border-radius:7px;
+  box-shadow:inset 0 0 0 1px var(--polish-line);background:var(--polish-control);pointer-events:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .target-category-badge.active::before {
+  box-shadow:inset 0 0 0 1px var(--polish-aqua);background:var(--polish-pressed);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips .group-target-chip .sharky-member-photo {
+  width:22px;height:22px;border-radius:6px;box-shadow:0 0 0 1px var(--polish-rule);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-target-chips .group-target-chip.active::before {
+  background:var(--polish-pressed);box-shadow:inset 0 0 0 1px var(--polish-level);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options > summary { padding-inline:8px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options > summary::before { background:#f7af4811;border:1px solid #e897455e; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options[open] > summary::before { background:#e897453d;border-color:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options[open] > summary span { transform:rotate(180deg); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel {
+  color:var(--polish-ink);background:var(--polish-card);gap:9px;padding:12px;
+  border:1px solid var(--polish-line);border-radius:12px;box-shadow:0 -6px 24px var(--polish-shadow);
+  overflow-x:hidden;overscroll-behavior:contain;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group {
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;min-width:0;
+  padding:0;border:0;background:transparent;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group:has([data-relay-hops="0"]) {
+  grid-template-columns:repeat(5,minmax(0,1fr)) minmax(49px,1.45fr);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group .workflow-hop-btn {
+  min-width:0;min-height:var(--s-touch);font:600 13px/1.2 var(--prose);border-radius:7px;
+  background:var(--polish-faint);border:1px solid var(--polish-line);color:var(--polish-muted);box-shadow:none;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel select {
+  color:var(--polish-ink);background:var(--polish-faint);border:1px solid var(--polish-line);border-radius:6px;
+  min-height:var(--s-touch);font-size:14px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-label { color:var(--polish-muted);font:500 13px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .group-composer-hint {
+  color:var(--polish-secondary);font:12px/1.6 var(--prose);border-top:1px solid var(--polish-rule);padding-top:8px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .direct-attach-btn { position:relative;isolation:isolate; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .direct-attach-btn::before {
+  position:absolute;z-index:-1;inset:4px;content:"";pointer-events:none;border-radius:7px;
+  background:var(--polish-control);box-shadow:inset 0 1px var(--polish-soft-line);opacity:.66;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .direct-attach-btn:active::before { background:var(--polish-raised);opacity:1; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .group-chat-input { font-size:16px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row #group-send-btn:active:not(:disabled) {
+  box-shadow:inset 0 2px 0 #0e688866;filter:brightness(.93);
+}
+@media(max-width:355px) {
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group .workflow-mode-btn { padding-inline:3px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options > summary { padding-inline:6px; }
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .group-chat-input::placeholder {
+  color:var(--polish-secondary);font:14px/22px var(--prose);white-space:nowrap;text-overflow:ellipsis;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row #group-send-btn {
+  min-width:var(--s-touch);width:max(56px,var(--s-touch));font:600 14px/18px var(--prose);padding-inline:3px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row #group-send-btn[aria-busy=true] {
+  color:transparent;font-size:0;position:relative;opacity:.78;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row #group-send-btn[aria-busy=true]::after {
+  content:"";position:absolute;top:calc(50% - 2px);left:calc(50% - 2px);width:4px;height:4px;
+  color:var(--polish-on-accent);box-shadow:-8px 0,8px 0;background:currentColor;
+}
+@media(max-width:355px) {
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .group-chat-input { padding-inline:6px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row .group-chat-input::placeholder { font-size:13px; }
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-input-row #group-send-btn {width:var(--s-touch);font-size:12px;}
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .sharky-flow-toggles > button { min-height:var(--s-touch);padding-inline:10px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .sharky-flow-toggles > button:not(.active)::before {
+  background:var(--polish-canvas);box-shadow:inset 0 0 0 1px var(--polish-line);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .sharky-flow-toggles > button.active::before {
+  background:var(--polish-pressed);box-shadow:inset 0 0 0 1px var(--polish-level);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel select { width:100%; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .sharky-flow-toggles { gap:4px; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hark-hint { color:var(--s-amber);font:12px/1.5 var(--prose); }
+@media(max-width:369px){
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group:has([data-relay-hops="0"]) {
+    grid-template-columns:repeat(3,minmax(0,1fr));
+  }
+}
+/* Same bubble metrics. More contrast for quoted text, group stage and retry controls. */
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-messages .group-msg :is(.group-provider-tag,.group-stage-pill,.group-status-pill) {
+  border-radius:6px;font:500 11px/14px var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-stage-pill { background:#9276df22;color:var(--polish-lilac); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-provider-tag { background:var(--polish-faint);color:var(--polish-muted); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-bubble .group-msg-quote-ref {
+  padding-inline:8px;background:var(--polish-soft-line);border:0;
+  border-inline-start:2px solid var(--polish-level);border-radius:3px 6px 6px 3px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-messages .group-msg .group-error-ops .mini-btn {
+  position:relative;min-width:var(--s-touch);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-error-ops .mini-btn::after {
+  content:"";position:absolute;inset:calc((100% - var(--s-touch)) / 2) -2px;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-error-ops .mini-btn:active { background:var(--polish-pressed); }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-status-pill:is(.queued,.sending,.streaming) {
+  color:var(--polish-aqua);background:var(--polish-aqua-soft);
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-msg .group-status-pill.done { color:var(--polish-mint);background:#25be9726; }
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group button.workflow-hop-btn {
+  padding-inline:2px;overflow-wrap:anywhere;
+}
+:root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-panel .workflow-hops-group button.workflow-hop-btn.active {
+  color:#382000;background:linear-gradient(145deg,#ffdc98,#ffb55e);
+  border-color:#ffcb79;box-shadow:inset 0 -2px #98491a4f;
+}
+@media(prefers-reduced-motion:no-preference) {
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer :is(.workflow-mode-btn,.group-target-chip,.direct-attach-btn)::before {
+    transition:background-color .13s ease-out,box-shadow .13s ease-out;
+  }
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options[open] .sharky-flow-panel {
+    transform-origin:bottom right;animation:sharky-options-in .15s ease-out both;
+  }
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer #group-send-btn[aria-busy=true]::after {
+    animation:sharky-send-pulse 1s steps(4,end) infinite;
+  }
+  @keyframes sharky-options-in { from { opacity:0;transform:translateY(4px) scale(.985); } }
+  @keyframes sharky-send-pulse {
+    0%,100% { box-shadow:-8px -3px,8px 0; }
+    35% { transform:translateY(-3px);box-shadow:-8px 3px,8px 3px; }
+    70% { transform:none;box-shadow:-8px 0,8px -3px; }
+  }
+}

@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.12 群聊与任务进度
+
+[模拟器截图与实测数据](v0912.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.12-sharky)
+
+群聊保留三行控制区和折叠的任务抽屉。成员条提示可滑方向，接力选项适配窄屏。任务抽屉的状态与成员仍可直接调用系统选择器。
+
 ## 0.9.11 像素底栏与额度状态
 
 [模拟器截图与实测数据](v0911.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.11-sharky)
