@@ -506,6 +506,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var staleResetDone = false
   private var hasConfirmedAuth = false
   private var museSidebarDeadline: TimeInterval?
+  private var museSidebarDocumentRevision: UInt64 = 0
+  private var museSidebarHandoffStarted: TimeInterval?
+  private var museSidebarHandoffEvidence: [String: Any] = [:]
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
@@ -730,18 +733,117 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     drawer?.layout()
   }
 
-  private func showMuseSidebarUnavailable() {
+  private func showMuseSidebarUnavailable(managerTimedOut: Bool = false) {
     guard viewIfLoaded?.window != nil, presentedViewController == nil,
           currentSpec.providerId == "muse" else { return }
     let alert = UIAlertController(
       title: AccountSessionLanguage.text("官方对话侧栏未打开", "Muse chat sidebar did not open"),
-      message: AccountSessionLanguage.text("请从 Muse 网页的菜单打开对话。未用备用列表替代。",
-                                           "Open chats from the Muse page's own menu. No substitute was opened."),
+      message: managerTimedOut
+        ? AccountSessionLanguage.text("跳转后未能确认登录页面和当前网页文档。未点网页菜单，也未打开备用列表。",
+                                      "The signed-in page or document was not ready; no web menu or substitute was opened.")
+        : AccountSessionLanguage.text("未能确认网页菜单和对话行。可复制诊断，或手点官方菜单做对照。",
+                                      "Could not verify the web menu and chat rows. Copy diagnostics or tap the official menu for comparison."),
       preferredStyle: .alert)
-    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("知道了", "OK"), style: .default))
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("复制侧栏失败诊断", "Copy sidebar failure diagnostics"), style: .default) { [weak self] _ in
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.readMuseSidebarDiagnostics() }
+    })
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("记录网页菜单（返回后请在 5 秒内手点）", "Record the web menu (tap it within 5 seconds)"), style: .default) { [weak self] _ in
+      self?.armMuseSidebarDiagnostics()
+    })
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("知道了", "OK"), style: .cancel))
     present(alert, animated: true)
   }
 
+  private func museDiagnosticPage() -> (WKWebView, URL)? {
+    guard currentSpec.providerId == "muse", popupWebView == nil, let web = mainWebView,
+          let url = web.url, url.scheme == "https",
+          ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? "") else { return nil }
+    return (web, url)
+  }
+
+  private func readMuseSidebarDiagnostics() {
+    guard let (web, url) = museDiagnosticPage() else { return }
+    let revision = museSidebarDocumentRevision
+    web.evaluateJavaScript("window.__sharkySidebarReport ? window.__sharkySidebarReport() : null") { [weak self, weak web] report, _ in
+      guard let self = self, let web = web, self.mainWebView === web, web.url == url,
+            self.museSidebarDocumentRevision == revision,
+            self.viewIfLoaded?.window != nil, self.presentedViewController == nil else { return }
+      let projected = self.projectMuseSidebarReport(report)
+      let result: [String: Any] = ["schema": 1,
+          "handoff": self.museSidebarHandoffEvidence,
+          "web": projected]
+      guard let data = try? JSONSerialization.data(withJSONObject: result, options: [.sortedKeys]),
+            data.count <= 22000, let raw = String(data: data, encoding: .utf8) else { return }
+      let a = UIAlertController(title: AccountSessionLanguage.text("Muse 侧栏诊断", "Muse sidebar diagnostics"),
+        message: AccountSessionLanguage.text("只含菜单结构与可见性，不含聊天、链接或账户。", "Only control structure and visibility, no chats, URLs or account data."), preferredStyle: .alert)
+      a.addAction(UIAlertAction(title: AccountSessionLanguage.text("复制诊断", "Copy diagnostics"), style: .default) { _ in
+        UIPasteboard.general.string = raw
+      })
+      a.addAction(UIAlertAction(title: AccountSessionLanguage.text("关闭", "Close"), style: .cancel))
+      self.present(a, animated: true)
+    }
+  }
+
+
+  // A web document may define its own globals. Never copy its arbitrary strings
+  // or extra fields; keep only the structural protocol emitted by our bridge.
+  private func projectMuseSidebarReport(_ value: Any?) -> [String: Any] {
+    let allowedKeys: Set<String> = ["schema","page","phase","armed","samples","event","ms","blocked",
+      "menuCandidates","openingCandidates","taggedPanels","confirmedVisible","manualOrClickedControl",
+      "tag","role","labelClass","testId","expanded","dataState","clickable","dims","hasAriaControls",
+      "target","visible","conversationRows"]
+    let literals: Set<String> = ["authentication-route","conversation-route","other-muse-route",
+      "scope-or-deadline","visible-confirmed","awaiting-unique-control","single-click-issued",
+      "blocked-authentication","awaiting-visible-rows","requested","gesture","report-now","manual-before",
+      "manual-click","manual-after-120","manual-after-480","manual-after-1400","manual-after-2800",
+      "button","a","div","span","other","sidebar-structural","navigation","complementary","dialog",
+      "listbox","menu","searchbox","sidebar-name","sidebar-close-name","other-or-absent","true",
+      "false","open","closed"]
+    let testIDParts: Set<String> = ["muse","web","app","mobile","desktop","left","right","nav",
+      "menu","hamburger","history","chat","chats","thread","threads","conversation","conversations",
+      "session","sessions","drawer","sidebar","open","close","toggle","button","trigger",
+      "content","root","sheet","layout","container","icon","view","list","account","profile",
+      "workspace","settings","top"]
+    func sanitize(_ item: Any, key: String? = nil, depth: Int = 0) -> Any? {
+      guard depth <= 10 else { return nil }
+      if let map = item as? [String: Any] {
+        var clean: [String: Any] = [:]
+        for (k, v) in map where allowedKeys.contains(k) { clean[k] = sanitize(v, key: k, depth: depth + 1) }
+        return clean
+      }
+      if let list = item as? [Any] { return list.prefix(16).compactMap { sanitize($0, key: key, depth: depth + 1) } }
+      if let n = item as? NSNumber, n.doubleValue.isFinite, abs(n.doubleValue) <= 600_000 { return n }
+      if let str = item as? String {
+        if key == "testId", str.utf8.count <= 45, !str.isEmpty {
+          let parts = str.lowercased().split(whereSeparator: { $0 == "-" || $0 == "_" })
+          return !parts.isEmpty && parts.allSatisfy { testIDParts.contains(String($0)) } ? str : nil
+        }
+        return literals.contains(str) ? str : nil
+      }
+      return nil
+    }
+    guard let raw = value as? String, raw.utf8.count <= 20000,
+          let obj = try? JSONSerialization.jsonObject(with: Data(raw.utf8)),
+          let clean = sanitize(obj) as? [String: Any] else { return ["bridge":"unavailable"] }
+    return clean
+  }
+
+  private func armMuseSidebarDiagnostics() {
+    guard let (web, url) = museDiagnosticPage() else { return }
+    let revision = museSidebarDocumentRevision
+    web.evaluateJavaScript("window.__sharkySidebarArmDiagnostic ? window.__sharkySidebarArmDiagnostic() : false") { [weak self, weak web] result, _ in
+      guard let self = self, let web = web, self.mainWebView === web, web.url == url,
+            self.museSidebarDocumentRevision == revision else { return }
+      guard (result as? Bool) == true else { self.readMuseSidebarDiagnostics(); return }
+      // User opted in and performs the only click. Language-neutral summary is
+      // then offered back on the same account and URL; nothing is uploaded.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 9.0) { [weak self, weak web] in
+        guard let self = self, let web = web, self.mainWebView === web, web.url == url,
+            self.museSidebarDocumentRevision == revision else { return }
+        self.readMuseSidebarDiagnostics()
+      }
+    }
+  }
   @objc private func switchTapped() {
     museSidebarDeadline = nil
     closePopupWebView()
@@ -815,12 +917,33 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func bindSessionSpec(_ spec: MobileAccountSessionSpec) {
+    museSidebarDocumentRevision &+= 1
     SharkyPortrait.cancel(spec.uuid)
     drawer?.reset(muse: spec.providerId == "muse")
     parkCurrentPage()
     currentSpec = spec
     museSidebarDeadline = spec.revealMuseSidebar && spec.providerId == "muse" && !spec.prewarmOnly
       ? ProcessInfo.processInfo.systemUptime + 12.0 : nil
+    museSidebarHandoffStarted = museSidebarDeadline.map { $0 - 12.0 }
+    museSidebarHandoffEvidence = [:]
+    if let deadline = museSidebarDeadline {
+      let started = museSidebarHandoffStarted ?? deadline
+      let wait = max(0, deadline - ProcessInfo.processInfo.systemUptime)
+      DispatchQueue.main.asyncAfter(deadline: .now() + wait) { [weak self] in
+        guard let self = self, self.museSidebarDeadline == deadline,
+              self.currentSpec.switchSeq == spec.switchSeq,
+              self.currentSpec.viewInstanceId == spec.viewInstanceId,
+              AccountSessionCoordinator.shared.isCurrent(spec.switchSeq, spec.viewInstanceId) else { return }
+        self.museSidebarDeadline = nil
+        let elapsed = Int(max(0, ProcessInfo.processInfo.systemUptime - started) * 1000)
+        let authed = self.museSidebarHandoffEvidence["authenticated"] as? Bool == true
+        self.museSidebarHandoffEvidence["stage"] = authed && self.committedSent
+          ? "manager-document-binding-timeout" : "manager-auth-or-commit-timeout"
+        self.museSidebarHandoffEvidence["elapsedMs"] = elapsed
+        self.museSidebarHandoffEvidence["pageCommitted"] = self.committedSent
+        self.showMuseSidebarUnavailable(managerTimedOut: true)
+      }
+    }
     committedSent = false
     consecutiveLoggedOutCount = 0
     capturedTypedIdentity = ""
@@ -843,6 +966,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       } else if let url = cached.url,
                 AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: spec.allowedHosts) {
         committedSent = true
+        drawer?.prepareOfficialDocument(cached)
         AccountSessionCoordinator.shared.emitPageCommitVisible(spec: spec, url: url.absoluteString)
         runProbeTick()
       } else {
@@ -1289,6 +1413,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
+  func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+    if webView === mainWebView {
+      museSidebarDocumentRevision &+= 1
+      drawer?.invalidateOfficialNavigation()
+    }
+  }
+
   func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     if webView === popupWebView {
       popupCommitted = true
@@ -1297,6 +1428,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     guard webView === mainWebView else { return }
     guard let url = webView.url, url.absoluteString != "about:blank" else { return }
+    drawer?.prepareOfficialDocument(webView)
     if !committedSent && AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
       committedSent = true
       AccountSessionCoordinator.shared.emitPageCommitVisible(spec: currentSpec, url: url.absoluteString)
@@ -1306,6 +1438,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     if webView === mainWebView {
       SharkyKeyboard.install(webView)
+      drawer?.prepareOfficialDocument(webView)
       spinner.stopAnimating()
       persistLegacyCookiesIfNeeded()
       runProbeTick()
@@ -1506,14 +1639,21 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       let stale = (dict["staleSession"] as? Bool) ?? false
 
       if let deadline = self.museSidebarDeadline {
-        if ProcessInfo.processInfo.systemUptime >= deadline {
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = Int(max(0, now - (self.museSidebarHandoffStarted ?? now)) * 1000)
+        let stage = now >= deadline ? (isAuth && self.committedSent ? "manager-document-binding-timeout" : "manager-auth-or-commit-timeout") :
+          (loggedOut || self.popupWebView != nil) ? "manager-aborted-auth-or-popup" :
+          (isAuth && self.committedSent) ? "manager-awaiting-document-binding" : "manager-awaiting-ready"
+        self.museSidebarHandoffEvidence = ["stage": stage, "elapsedMs": elapsed,
+          "authenticated": isAuth, "pageCommitted": self.committedSent]
+        if now >= deadline {
           self.museSidebarDeadline = nil
-          self.showMuseSidebarUnavailable()
+          self.showMuseSidebarUnavailable(managerTimedOut: true)
         } else if loggedOut || self.popupWebView != nil {
           self.museSidebarDeadline = nil
-        } else if isAuth && self.committedSent {
+        } else if isAuth && self.committedSent && self.drawer?.openOfficialFromMessages() == true {
           self.museSidebarDeadline = nil
-          self.drawer?.openOfficialFromMessages()
+          self.museSidebarHandoffEvidence["stage"] = "manager-webview-started"
         }
       }
 

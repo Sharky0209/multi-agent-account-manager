@@ -33,10 +33,10 @@ async function fixture(delay=0, {mounted=true,origin="https://muse.ai",afterClic
   },{delay,mounted,afterClick});
   return p;
 }
-const run=(p,a,f=0)=>p.evaluate(([a,f])=>window.__sharkySidebar?.(a,f)??null,[a,f]);
+const run=(p,a,f=0)=>p.evaluate(([a,f])=>window.__sharkySidebar?.(a,f,window.__sharkySidebarDocumentNonce)??null,[a,f]);
 const clicks=p=>p.evaluate(()=>window.clicks);
 const style=p=>p.locator("#official").evaluate(el=>[el.hidden,el.style.transform,el.style.transition,el.style.pointerEvents]);
-const waitVisible = p => p.waitForFunction(() => window.__sharkySidebar("visible",0) === 1);
+const waitVisible = p => p.waitForFunction(() => window.__sharkySidebar("visible",0,window.__sharkySidebarDocumentNonce) === 1);
 const pause=(p,ms)=>p.waitForTimeout(ms);
 
 try {
@@ -123,6 +123,8 @@ try {
   assert.equal(await run(p,"open"),2);
   assert.equal(await clicks(p),1);
   await pause(p,2420);
+  assert.deepEqual([await run(p,"visible"),await run(p,"open"),await clicks(p)],[0,2,1]);
+  await pause(p,2500); // > 4700ms from the original click, not from a retry
   assert.deepEqual([await run(p,"visible"),await run(p,"open"),await clicks(p)],[-1,-1,1]);
   assert.equal(await run(p,"request"),2);
   assert.equal(await clicks(p),2);

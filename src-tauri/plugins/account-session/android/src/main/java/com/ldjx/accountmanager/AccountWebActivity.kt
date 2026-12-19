@@ -1621,6 +1621,7 @@ class AccountWebActivity : AppCompatActivity() {
             created.webViewClient = object : WebViewClient() {
                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                     if (view !== mainWebView || currentSpec !== spec) return
+                    if (::drawer.isInitialized) drawer.invalidateOfficialNavigation()
                     mainLoadFailed = false
                     committedAuthority = null
                     spec.timezoneInitScript?.takeIf { it.isNotBlank() }?.let { tzScript ->
@@ -1700,6 +1701,7 @@ class AccountWebActivity : AppCompatActivity() {
                     }
 
                     committedAuthority = if (mainLoadFailed) null else uri.encodedAuthority
+                    drawer.prepareOfficialDocument(view)
                     AccountSessionCoordinator.emitPageCommitVisible(spec, url)
                 }
 
@@ -1708,6 +1710,7 @@ class AccountWebActivity : AppCompatActivity() {
                     spec.desktopBridgeScript?.takeIf { it.isNotBlank() }?.let { bridgeJs ->
                         view.evaluateJavascript(bridgeJs, null)
                     }
+                    drawer.prepareOfficialDocument(view)
                     val runnable = identityProbeRunnable
                     if (runnable != null && mainInputEnabled &&
                         lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) &&
@@ -1844,6 +1847,7 @@ class AccountWebActivity : AppCompatActivity() {
                         created.evaluateJavascript(bridgeJs, null)
                     }
                     committedAuthority = Uri.parse(restoredUrl).encodedAuthority
+                    drawer.prepareOfficialDocument(created)
                     AccountSessionCoordinator.emitPageCommitVisible(spec, restoredUrl)
                 }
             }
@@ -2144,9 +2148,8 @@ class AccountWebActivity : AppCompatActivity() {
                             drawer.showOfficialUnavailable()
                         } else if (parsed?.loggedOut == true || popupWebView != null) {
                             museSidebarDeadline = 0L
-                        } else if (parsed?.auth == true && mainInputEnabled) {
+                        } else if (parsed?.auth == true && mainInputEnabled && drawer.openOfficialFromMessages()) {
                             museSidebarDeadline = 0L
-                            drawer.openOfficialFromMessages()
                         }
                     }
                     if (parsed != null) {

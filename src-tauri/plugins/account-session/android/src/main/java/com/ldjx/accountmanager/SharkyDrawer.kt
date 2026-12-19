@@ -194,7 +194,7 @@ private val museSidebarProbe =
     }
 
     fun reset() {
-        if (probing) drive("cancel")
+        invalidateOfficialNavigation()
         probing = false
         request++
         mode = ""
@@ -318,19 +318,44 @@ private val museSidebarProbe =
 
     private var officialPage: java.lang.ref.WeakReference<android.webkit.WebView>? = null
     private var officialUrl: String? = null
+    private var officialDocumentNonce: String? = null
+    private var preparedOfficialPage: java.lang.ref.WeakReference<android.webkit.WebView>? = null
+    private var preparedOfficialNonce: String? = null
+    private var officialDocumentRevision = 0L
+
+    fun prepareOfficialDocument(web: android.webkit.WebView) {
+        if (disposed || account()?.providerId != "muse" || page() !== web) return
+        val uri = android.net.Uri.parse(web.url ?: return)
+        if (uri.scheme != "https" || (uri.host != "muse.ai" && uri.host != "www.muse.ai")) return
+        val revision = officialDocumentRevision
+        web.evaluateJavascript("window.__sharkySidebarDocumentNonce || null") { raw ->
+            if (!disposed && officialDocumentRevision == revision && page() === web) {
+                // evaluateJavascript JSON-quotes a JavaScript string. Accept
+                // only the fixed hex document identifier, never arbitrary JS.
+                val nonce = raw?.takeIf { it.length == 34 && it.first() == '"' && it.last() == '"' }
+                    ?.substring(1, 33)?.takeIf { v -> v.all { it in '0'..'9' || it in 'a'..'f' } }
+                if (nonce != null) {
+                    preparedOfficialPage = java.lang.ref.WeakReference(web)
+                    preparedOfficialNonce = nonce
+                }
+            }
+        }
+    }
 
     private fun drive(action: String, done: ((Int) -> Unit)? = null) {
         val web = officialPage?.get()
         val url = officialUrl
-        if (web == null || url == null || page() !== web || web.url != url) {
+        val nonce = officialDocumentNonce
+        if (web == null || url == null || nonce == null || page() !== web || web.url != url) {
             done?.invoke(-1)
             return
         }
-        // -3 means the official document bridge has not loaded yet, not rejection.
-        val script = "window.__sharkySidebar ? window.__sharkySidebar('$action',$progress) : -3"
+        // An already queued evaluateJavascript can hit a refreshed document.
+        // The receiver rejects the captured old nonce before dispatching.
+        val script = "window.__sharkySidebar ? window.__sharkySidebar('$action',$progress,'$nonce') : -4"
         web.evaluateJavascript(script) { result ->
             if (!disposed && page() === web && officialPage?.get() === web &&
-                officialUrl == url && web.url == url) done?.invoke(result?.toIntOrNull() ?: -1)
+                officialUrl == url && officialDocumentNonce == nonce && web.url == url) done?.invoke(result?.toIntOrNull() ?: -1)
             else done?.invoke(-1)
         }
     }
@@ -347,6 +372,7 @@ private val museSidebarProbe =
         if (!opened) drive("cancel")
         officialPage = null
         officialUrl = null
+        officialDocumentNonce = null
         probing = false
         mode = ""
         progress = 0f
@@ -372,10 +398,9 @@ private val museSidebarProbe =
         drive(action) { status ->
             if (probing && request == id) {
                 when {
-                    status == 1 || status == 2 -> verifyOfficial(id, 18)
-                    (status == 0 || status == -3) && remaining > 0 -> {
-                        val next = if (status == -3) action else "open"
-                        host.postDelayed({ openOfficial(id, next, remaining - 1) }, 100L)
+                    status == 1 || status == 2 -> verifyOfficial(id, 42)
+                    status == 0 && remaining > 0 -> {
+                        host.postDelayed({ openOfficial(id, "open", remaining - 1) }, 100L)
                     }
                     else -> finishOfficial(id, false)
                 }
@@ -390,8 +415,11 @@ private val museSidebarProbe =
         val url = web.url ?: return null
         val uri = android.net.Uri.parse(url)
         if (uri.scheme != "https" || (uri.host != "muse.ai" && uri.host != "www.muse.ai")) return null
+        val nonce = preparedOfficialNonce ?: return null
+        if (preparedOfficialPage?.get() !== web) return null
         officialPage = java.lang.ref.WeakReference(web)
         officialUrl = url
+        officialDocumentNonce = nonce
         request++
         probing = true
         mode = "officialMuse"
@@ -399,10 +427,19 @@ private val museSidebarProbe =
         return request
     }
 
-    fun openOfficialFromMessages() {
-        val id = startOfficial() ?: return
-        openOfficial(id, "request", 8)
-        host.postDelayed({ finishOfficial(id, false) }, 3000L)
+    fun invalidateOfficialNavigation() {
+        officialDocumentRevision++
+        preparedOfficialPage = null
+        preparedOfficialNonce = null
+        if (!probing || mode != "officialMuse") return
+        finishOfficial(request, false, report = false)
+    }
+
+    fun openOfficialFromMessages(): Boolean {
+        val id = startOfficial() ?: return false
+        openOfficial(id, "request", 20)
+        host.postDelayed({ finishOfficial(id, false) }, 7000L)
+        return true
     }
 
     private fun update(value: Float) {
@@ -419,8 +456,8 @@ private val museSidebarProbe =
         if (probing) {
             val id = request
             if (open) {
-                openOfficial(id, "finish", 8)
-                host.postDelayed({ finishOfficial(id, false) }, 3000L)
+                openOfficial(id, "finish", 20)
+                host.postDelayed({ finishOfficial(id, false) }, 7000L)
             } else finishOfficial(id, false, report = false)
             return
         }

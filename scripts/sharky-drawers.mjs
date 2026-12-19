@@ -23,7 +23,7 @@ export async function verifySidebar(p, openSession) {
     window.tapped=[];
   });
   await p.addScriptTag({ content: js });
-  const drag = (a,x=0) => p.evaluate(([a,x]) => window.__sharkySidebar(a,x),[a,x]);
+  const drag = (a,x=0) => p.evaluate(([a,x]) => window.__sharkySidebar(a,x,window.__sharkySidebarDocumentNonce),[a,x]);
   assert.equal(await drag("start"),1);
   const offsets=[];
   for (const ratio of [.25,.5,.75]) {

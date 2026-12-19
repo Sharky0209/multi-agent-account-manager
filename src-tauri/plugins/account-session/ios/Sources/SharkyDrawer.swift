@@ -136,7 +136,7 @@ private let museSidebarProbe = #"""
   }
 
   func reset(muse: Bool) {
-    if probing { script("cancel") }
+    invalidateOfficialNavigation()
     probing = false
     watchdog?.cancel()
     requestId += 1
@@ -190,15 +190,38 @@ private let museSidebarProbe = #"""
 
   private weak var officialPage: WKWebView?
   private var officialURL: URL?
+  private var officialDocumentNonce: String?
+  private weak var preparedOfficialPage: WKWebView?
+  private var preparedOfficialNonce: String?
+  private var officialDocumentRevision: UInt64 = 0
+
+  // Called by the owning controller when a page commits/finishes or an
+  // existing same-session page is restored. This read never opens a panel.
+  func prepareOfficialDocument(_ web: WKWebView) {
+    guard left.isEnabled, page?() === web, let url = web.url,
+          url.scheme == "https", let host = url.host?.lowercased(),
+          host == "muse.ai" || host == "www.muse.ai" else { return }
+    let revision = officialDocumentRevision
+    web.evaluateJavaScript("window.__sharkySidebarDocumentNonce || null") { [weak self, weak web] result, _ in
+      guard let self = self, let web = web, self.page?() === web,
+            self.officialDocumentRevision == revision,
+            let nonce = result as? String, nonce.utf8.count == 32,
+            nonce.utf8.allSatisfy({ (48...57).contains($0) || (97...102).contains($0) }) else { return }
+      self.preparedOfficialPage = web
+      self.preparedOfficialNonce = nonce
+    }
+  }
 
   private func script(_ action: String, _ done: ((Int) -> Void)? = nil) {
-    guard let web = officialPage, let url = officialURL, page?() === web,
-          web.url == url else { done?(-1); return }
-    // -3 means the official document bridge has not loaded yet, not rejection.
-    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress))) : -3"
+    guard let web = officialPage, let url = officialURL, let nonce = officialDocumentNonce,
+          page?() === web, web.url == url else { done?(-1); return }
+    // A queued WK evaluation cannot be recalled by didStart. The receiver
+    // checks the captured token in its own document before taking any action.
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)') : -4"
     web.evaluateJavaScript(js) { [weak self, weak web] result, _ in
       guard let self = self, let web = web, self.page?() === web,
-            self.officialPage === web, self.officialURL == url, web.url == url else { done?(-1); return }
+            self.officialPage === web, self.officialURL == url, self.officialDocumentNonce == nonce,
+            web.url == url else { done?(-1); return }
       done?((result as? NSNumber)?.intValue ?? -1)
     }
   }
@@ -208,6 +231,7 @@ private let museSidebarProbe = #"""
     if !opened { script("cancel") }
     officialPage = nil
     officialURL = nil
+    officialDocumentNonce = nil
     probing = false
     mode = ""
     progress = 0
@@ -230,11 +254,10 @@ private let museSidebarProbe = #"""
     guard probing && requestId == id else { return }
     script(action) { [weak self] status in
       guard let self = self, self.probing, self.requestId == id else { return }
-      if status == 1 || status == 2 { self.verifyOfficial(id, 18) }
-      else if (status == 0 || status == -3) && remaining > 0 {
-        let next = status == -3 ? action : "open"
+      if status == 1 || status == 2 { self.verifyOfficial(id, 42) }
+      else if status == 0 && remaining > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
-          self?.openOfficial(id, action: next, remaining: remaining - 1)
+          self?.openOfficial(id, action: "open", remaining: remaining - 1)
         }
       } else { self.finishOfficial(id, opened: false) }
     }
@@ -243,9 +266,11 @@ private let museSidebarProbe = #"""
   private func startOfficial() -> UInt64? {
     guard !probing, overlay.isHidden, let web = page?(), let url = web.url,
           url.scheme == "https", let host = url.host?.lowercased(),
-          host == "muse.ai" || host == "www.muse.ai" else { return nil }
+          host == "muse.ai" || host == "www.muse.ai",
+          preparedOfficialPage === web, let nonce = preparedOfficialNonce else { return nil }
     officialPage = web
     officialURL = url
+    officialDocumentNonce = nonce
     requestId &+= 1
     mode = "officialMuse"
     progress = 0
@@ -254,15 +279,24 @@ private let museSidebarProbe = #"""
   }
 
   private func watchOfficial(_ id: UInt64) {
-    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+    DispatchQueue.main.asyncAfter(deadline: .now() + 7.0) { [weak self] in
       self?.finishOfficial(id, opened: false)
     }
   }
 
-  func openOfficialFromMessages() {
-    guard left.isEnabled, let id = startOfficial() else { return }
-    openOfficial(id, action: "request", remaining: 8)
+  func invalidateOfficialNavigation() {
+    officialDocumentRevision &+= 1
+    preparedOfficialPage = nil
+    preparedOfficialNonce = nil
+    guard probing && mode == "officialMuse" else { return }
+    finishOfficial(requestId, opened: false, report: false)
+  }
+
+  func openOfficialFromMessages() -> Bool {
+    guard left.isEnabled, let id = startOfficial() else { return false }
+    openOfficial(id, action: "request", remaining: 20)
     watchOfficial(id)
+    return true
   }
 
   private func begin(_ panel: String) {
@@ -390,7 +424,7 @@ private let museSidebarProbe = #"""
         let id = requestId
         let threshold = max(36, min(68, width * 0.21))
         if pan.state == .ended && x >= threshold {
-          openOfficial(id, action: "finish", remaining: 8)
+          openOfficial(id, action: "finish", remaining: 20)
           watchOfficial(id)
         } else { finishOfficial(id, opened: false, report: false) }
       default: break
