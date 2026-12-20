@@ -64,6 +64,13 @@ async function verifySavedSkin(open, platform) {
   assert.equal(await reload(), "tidal-album");
   const select = async style => {
     await page.locator('[data-mobile-tab="me"]').click();
+    const cta = page.locator(".me-login-cta");
+    if (style === "classic") {
+      assert.deepEqual(await cta.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).color]),
+        ["rgb(36, 104, 171)","rgb(255, 255, 255)"]);
+    } else {
+      assert.equal(await cta.evaluate(el=>getComputedStyle(el).color),"rgb(4, 20, 33)");
+    }
     await page.locator("#settings-btn").click();
     await page.locator('[data-settings-tab="appearance"]').click();
     await page.locator('[data-appearance-style="' + style + '"]').click();
@@ -122,8 +129,75 @@ async function verifyInsets(open) {
 
 // Use a real viewport, not an extra overlay that can conceal the last row.
 // Only the two insets are simulated. The tested layout and controls ship.
+async function verifyContactsAndProfile(open, platform) {
+  const page=await open(platform,false,390,844,true);
+  const widths=[320,360,375,390,430,768];
+  const touch=platform==="android"?48:44;
+  for(const language of ["zh-CN","en"]){
+    if(language==="en"){
+      await page.evaluate(()=>{
+        localStorage.setItem("maam_language","en");
+        localStorage.setItem("sharky_theme_mode","light");
+      });
+      await page.reload();
+    }
+    await page.locator('[data-mobile-tab="contacts"]').click();
+    await page.locator('.qq-section .account-row').first().waitFor();
+    const first=page.locator('button.qq-section-title').first();
+    await first.press("Enter");
+    assert.equal(await first.getAttribute("aria-expanded"),"false");
+    assert.equal(await page.locator('.qq-group-item').count(),0);
+    assert.ok(await first.evaluate(el=>document.activeElement===el));
+    await first.press("Space");
+    assert.equal(await first.getAttribute("aria-expanded"),"true");
+    await page.evaluate(()=>window.__testSnapshot("quotaTones"));
+    await page.locator(".account-row.alert-extra").first().waitFor();
+    for(const width of widths){
+      await page.setViewportSize({width,height:812});
+      const problems=await page.evaluate(min=>{
+        const all=s=>[...document.querySelectorAll(s)],box=el=>el.getBoundingClientRect();
+        const issues=[];
+        const fails=(s,check)=>all(s).filter(check).forEach(el=>issues.push(el.className));
+        fails(".qq-section-head,.account-header,.account-row,.account-alias-row,.row-ops,.sharky-account-refresh,.group-row-top,.tz-pill",
+          el=>el.scrollWidth>el.clientWidth+1);
+        // A flex child can collapse to zero without causing any parent overflow.
+        fails(".qq-section .account-alias",el=>box(el).width<60 || box(el).height<14 || el.scrollHeight>el.clientHeight+1);
+        fails(".qq-section .reorder-btn",el=>box(el).height<24 || box(el).width<24);
+        fails(".qq-head-add-btn,.sharky-account-refresh button,button.qq-section-title",
+          el=>box(el).height<min-.5 || box(el).width<min-.5);
+        const fills=all(".account-row .quota-bar-fill").slice(0,4);
+        if(new Set(fills.map(el=>getComputedStyle(el).backgroundColor)).size!==4)issues.push("quota palette");
+        return issues;
+      },touch);
+      assert.deepEqual(problems,[],language+" contacts at "+width+"px");
+    }
+    const search=page.locator("#mobile-contact-search");
+    await search.fill("Everest");
+    await page.locator('.tz-pill[title*="Denver"]').waitFor();
+    assert.equal(await page.locator(".qq-section .account-row").count(),1);
+    assert.ok(await page.locator(".account-row .sharky-account-refresh button").first().isVisible());
+    await page.locator("#mobile-contact-search-clear").click();
+    await page.locator(".qq-group-item").first().waitFor();
+    await page.locator('[data-mobile-tab="me"]').click();
+    await page.locator(".me-counts").waitFor();
+    const ink=await page.locator(".me-login-cta").evaluate(el=>getComputedStyle(el).color);
+    assert.equal(ink,language==="en"?"rgb(248, 255, 255)":"rgb(4, 20, 33)");
+    for(const width of widths){
+      await page.setViewportSize({width,height:812});
+      const clipped=await page.locator(".me-cell,.me-profile-card,.me-profile-sub,.me-cell-label").evaluateAll(
+        (all,min)=>all.filter(el=>el.scrollWidth>el.clientWidth+1 ||
+          (el.matches("button") && el.getBoundingClientRect().height<min-.5)).map(el=>el.className),touch);
+      assert.deepEqual(clipped,[],language+" profile at "+width+"px");
+    }
+    await page.locator('[data-mobile-tab="messages"]').click();
+  }
+  await page.close();
+  console.log(JSON.stringify({suite:"contacts and profile",platform,widths,languages:2,touch}));
+}
+
 export async function verifyMobileViews(open, shot, platform) {
   await verifySavedSkin(open,platform);
+  await verifyContactsAndProfile(open,platform);
   if (platform==="ios") await verifyInsets(open);
   await verifyTidalUI(open,shot,platform);
   for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {

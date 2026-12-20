@@ -12142,6 +12142,10 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
   const query = mobileContactQuery.trim().toLowerCase();
   const forceExpand = query.length > 0;
   const enabledProviders = state.providers.filter((p) => p.enabled);
+  const sectionTitle = (label: string, collapsed: boolean) =>
+    forceExpand || effectiveSharkyStyle() !== "tidal-album"
+      ? `<span class="qq-section-title">${escapeHtml(label)}</span>`
+      : `<button class="qq-section-title" type="button" aria-expanded="${!collapsed}">${escapeHtml(label)}</button>`;
 
   const filteredGroups = query
     ? state.groupChats.filter((g) => g.name.toLowerCase().includes(query))
@@ -12152,7 +12156,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
       <div class="qq-section-head" data-toggle-qq-group="groups">
         <span class="qq-chevron ${groupsCollapsed ? "collapsed" : ""}">▾</span>
         <span class="qq-section-icon">${ICON_GROUP}</span>
-        <span class="qq-section-title">${tHtml("我的群聊")}</span>
+        ${sectionTitle(t("我的群聊"), groupsCollapsed)}
         <span class="qq-section-count">${filteredGroups.length}</span>
         <button id="create-group-btn" class="qq-head-add-btn" type="button" title="${tHtml("创建群聊")}" aria-label="${tHtml("创建群聊")}">${ICON_PLUS}</button>
       </div>
@@ -12236,7 +12240,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
           <div class="qq-section-head" data-toggle-qq-group="${escapeHtml(groupKey)}">
             <span class="qq-chevron ${collapsed ? "collapsed" : ""}">▾</span>
             <span class="qq-section-logo">${renderProviderLogo(p, "qq-logo-img")}</span>
-            <span class="qq-section-title">${escapeHtml(localizeProviderName(p))}</span>
+            ${sectionTitle(localizeProviderName(p), collapsed)}
             <span class="qq-section-count">${countText}</span>
             ${canReorderMobProv ? `
               <div class="reorder-stack section-reorder-stack">
@@ -12293,7 +12297,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
           <div class="qq-section-head" data-toggle-qq-group="external">
             <span class="qq-chevron ${extCollapsed ? "collapsed" : ""}">▾</span>
             <span class="qq-section-icon">${ICON_USER_PLUS}</span>
-            <span class="qq-section-title">${tHtml("API / CLI 成员")}</span>
+            ${sectionTitle(t("API / CLI 成员"), extCollapsed)}
             <span class="qq-section-count">${filteredExts.length}</span>
             <button id="manage-external-agents-btn" class="qq-head-manage-btn" type="button">${tHtml("管理")}</button>
           </div>
@@ -12378,7 +12382,9 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
                 ${renderAppLogo("me-profile-logo")}
                 <div class="me-profile-meta">
                   <div class="me-profile-name">${mobileSharkyWordmark()}</div>
-                  <div class="me-profile-sub">${tHtml(showProUi ? "{0} 个账号 · {1} 个群聊 · 多端同步与会员权益" : "{0} 个账号 · {1} 个群聊 · 多端云同步与设备管理", state.accounts.length, state.groupChats.length)}</div>
+                  <div class="me-profile-sub">
+                    <span class="me-counts">${tHtml("{0} 个账号 · {1} 个群聊", state.accounts.length, state.groupChats.length)}</span><span class="me-profile-separator"> · </span><span>${tHtml(showProUi ? "多端同步与会员权益" : "多端云同步与设备管理")}</span>
+                  </div>
                 </div>
                 <span class="me-login-cta">${tHtml("登录")}</span>
               </button>
@@ -16741,6 +16747,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       saveCollapsedMobileGroups();
       rerenderPreservingScroll();
+      if (ev.detail === 0 && (ev.target as Element)?.closest("button.qq-section-title")) {
+        document.querySelector<HTMLButtonElement>(
+          `[data-toggle-qq-group="${CSS.escape(groupKey)}"] button.qq-section-title`
+        )?.focus({ preventScroll: true });
+      }
     });
   });
 

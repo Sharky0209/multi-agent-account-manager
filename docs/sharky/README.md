@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.15 联系人与个人页
+
+[模拟器截图与测量](v0915.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.15-sharky)
+
+群名与授权提示分行，额度和路线状态更容易辨识。个人页保留原操作分组。iOS 左滑根据手指实际移动距离跟随。
+
 ## 0.9.14 全屏切号
 
 [切号动效帧和回归范围](v0914.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.14-sharky)

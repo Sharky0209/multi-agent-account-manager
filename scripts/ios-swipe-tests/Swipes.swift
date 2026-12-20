@@ -102,6 +102,20 @@ final class Swipes: XCTestCase {
     expect("screen-accounts-1")
     selectWarmAccount()
   }
+  func testNativeEdgeReleaseOnEitherSideOfHalf() {
+    start()
+    drag(0.995,0.54)
+    expect("edge-accounts-1")
+    let label = app.staticTexts["state"]
+    let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value CONTAINS %@", "hidden=true"), object:label)
+    XCTAssertEqual(XCTWaiter.wait(for:[closed],timeout:5), .completed, "Short pan must retract: \(label.value ?? "-")")
+    XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Muse B · 海盐")).firstMatch.exists)
+    // Only just over half the travel available from the actual touch-down.
+    // The edge recognizer starts reporting translation after a dead zone.
+    drag(0.995,0.48)
+    expect("edge-accounts-2")
+    selectWarmAccount()
+  }
   func testFullScreenAndProtectedTargets() {
     start()
     for y in [0.16,0.27,0.38,0.49] {

@@ -9,6 +9,8 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   private let full = UIPanGestureRecognizer()
   private weak var host: UIView?
   private var origin = CGPoint.zero
+  private var downX: CGFloat = 0
+  private weak var trackingPage: WKWebView?
   private weak var owner: UIPanGestureRecognizer?
   private var serial: UInt64 = 0
   private var distance: CGFloat = 0
@@ -41,6 +43,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   func invalidate() {
     serial &+= 1
     owner = nil
+    trackingPage = nil
     if opened { end?(false) }
     opened = false
     released = false
@@ -59,6 +62,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     let point = touch.location(in: web)
     guard web.bounds.contains(point), host.bounds.width > 0,
           web.bounds.width > 0, web.bounds.height > 0 else { return false }
+    downX = touch.location(in: host).x
     origin = CGPoint(x: (point.x - web.bounds.minX) / web.bounds.width,
                      y: (point.y - web.bounds.minY) / web.bounds.height)
     return true
@@ -75,7 +79,9 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
                          shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
     // Avoid waiting for a vertical web scroll or cancelling a horizontal
     // carousel before the isolated point check returns.
-    guard let web = currentPage?(), let view = other.view else { return false }
+    // currentPage stops offering a new gesture as soon as the overlay
+    // appears. Keep an already accepted touch paired to its original page.
+    guard let web = trackingPage ?? currentPage?(), let view = other.view else { return false }
     return view === web || view.isDescendant(of: web)
   }
 
@@ -95,6 +101,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     if pan.state == .began {
       guard owner == nil, let page = currentPage?() else { return }
       owner = pan
+      trackingPage = page
       serial &+= 1
       let id = serial, url = page.url, size = page.bounds.size
       let start = origin
@@ -123,10 +130,12 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     }
     guard owner === pan else { return }
     if pan.state == .cancelled || pan.state == .failed { invalidate(); return }
-    let dx = max(0, -pan.translation(in: host).x)
+    // Edge pans can discard the distance travelled before UIKit recognises
+    // the drag. Measure both ends in the same stationary host instead.
+    let dx = max(0, downX - pan.location(in: host).x)
     // A gesture starting in the left third cannot travel half a screen.
     // Use the distance available to that finger; keep a small intent floor.
-    let travel = max(40, origin.x * host.bounds.width)
+    let travel = max(40, downX)
     distance = min(1, dx / travel)
     released = pan.state == .ended
     flick = released && dx >= min(48, travel * 0.45) && -pan.velocity(in: host).x >= 480

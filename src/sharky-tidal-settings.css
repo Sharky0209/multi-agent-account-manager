@@ -5,49 +5,203 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.qq-section,.me-section) {
   border:0;border-radius:11px;background:var(--polish-card-low);box-shadow:none;
 }
+/* The header, name and quota share a baseline. Keep the grip and the
+   explicit up/down controls independent of the row's account selection. */
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section {
+  --op:clamp(32px,calc(16vw - 19px),44px);
+  --step:clamp(24px,calc(8vw - 1px),32px);
+  --grip:clamp(25px,8vw,36px);
+  --pad:clamp(9px,3.1vw,15px);
+}
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-section-head {
-  background:var(--polish-card);padding:10px 14px;color:var(--polish-ink);border-color:var(--polish-rule);
+  background:linear-gradient(109deg,var(--polish-card),var(--polish-faint));
+  padding:0 5px 0 var(--pad);color:var(--polish-ink);border-color:var(--polish-rule);
+  min-height:48px;gap:6px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-section-title {
+  min-width:0;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;
+  font:14px/20px var(--pixel);color:var(--polish-ink);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-section-count {
+  color:var(--polish-muted);font:500 12px/18px var(--prose);font-variant-numeric:tabular-nums;
+  background:var(--polish-control);border-radius:6px;min-width:24px;text-align:center;
+  padding:1px 6px;flex:none;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-chevron {
+  color:var(--polish-aqua);font:0/0 var(--prose);width:12px;height:14px;margin-right:1px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-chevron::after {
+  content:"";display:block;width:10px;height:6px;margin:4px auto;
+  background:currentColor;clip-path:polygon(0 0,20% 0,20% 33%,40% 33%,40% 66%,60% 66%,60% 33%,80% 33%,80% 0,100% 0,100% 33%,80% 33%,80% 66%,60% 66%,60% 100%,40% 100%,40% 66%,20% 66%,20% 33%,0 33%);
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section :is(.qq-head-add-btn,.qq-head-manage-btn) {
-  background:var(--polish-control);border:0;border-radius:6px;color:var(--polish-aqua);box-shadow:none;
+  position:relative;isolation:isolate;background:none;border:0;min-width:var(--s-touch);height:var(--s-touch);
+  margin:0;color:var(--polish-aqua);box-shadow:none;
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section :is(.qq-head-add-btn,.qq-head-manage-btn)::before {
+  content:"";position:absolute;inset:8px;z-index:-1;background:var(--polish-control);
+  border-radius:7px;box-shadow:inset 0 1px var(--polish-soft-line);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-head-manage-btn { padding-inline:15px;font:500 13px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-head-manage-btn::before { inset-inline:4px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section :is(.account-row,.qq-group-item,.qq-section-body) {
   background:transparent;box-shadow:none;border-color:var(--polish-rule);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .tz-pill {
-  color:var(--polish-sky);background:#42b9ee12;border:0;border-radius:4px;font:11px/15px var(--prose);
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row { min-height:53px;padding:3px 5px 3px var(--pad);gap:7px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .account-alias { color:var(--polish-ink);font:600 14.5px/20px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .row-ops { gap:0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .row-ops .action-icon-btn {
+  height:var(--s-touch);width:var(--op);border-radius:7px;
+  background:transparent;border:0;box-shadow:none;color:var(--polish-muted);
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .row-ops .action-icon-btn svg { width:16px;height:16px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .row-ops .lightweight-toggle-btn.active { color:var(--polish-aqua);background:var(--polish-aqua-soft); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section :is(.row-ops .action-icon-btn,.qq-head-add-btn).danger { color:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .reorder-stack { gap:0;margin:0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .reorder-stack .reorder-btn {
+  width:var(--step);height:24px;font-size:9px;line-height:1;border:0;
+  color:var(--polish-muted);background:none;box-shadow:none;border-radius:6px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .reorder-stack .reorder-btn:disabled { opacity:.38; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .mob-drag-handle { width:var(--grip);height:var(--s-touch);color:var(--polish-secondary); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section :is(.reorder-btn,.action-icon-btn,.mob-drag-handle,.qq-head-add-btn):active:not(:disabled) {
+  background:var(--polish-pressed);color:var(--polish-ink);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section button:focus-visible { outline:2px solid var(--polish-aqua);outline-offset:-2px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row {
+  --meter:var(--polish-aqua);
+  padding:6px var(--pad) 1px;gap:2px;color:var(--polish-ink);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row.alert-extra { --meter:var(--polish-lilac); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row.alert-low { --meter:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row.alert-critical { --meter:var(--s-negative); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row.active { background:var(--polish-faint);box-shadow:inset 2px 0 var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-header { gap:7px;min-height:46px;margin-right:-5px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .avatar-wrap { width:36px;height:36px;flex:0 0 36px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .avatar-wrap .avatar {
+  width:100%;height:100%;border-radius:9px;font:600 15px var(--prose);
+  box-shadow:0 0 0 1px var(--polish-rule),0 2px 5px var(--polish-shadow);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-alias-row { gap:2px 4px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-alias-row .account-alias {
+  flex:1 1 100%;color:var(--polish-ink);font:600 14.5px/20px var(--prose);
+  white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-alias-row .tz-pill {
+  font:500 11.5px/17px var(--prose);color:var(--polish-sky);background:#42b9ee15;
+  border:0;border-radius:4px;padding:0 5px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .tz-pill[title*="America/Denver"] { color:var(--polish-lilac);background:#968aff24; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-compact-main { margin:3px 0 1px;gap:8px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-compact-meta { margin:0;gap:5px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row :is(.quota-plan-label,.quota-val,.quota-extra-pill,.quota-sub-text,.cookie-expiry-line) {
-  font:11.5px/16px var(--prose);font-variant-numeric:tabular-nums;
+  font:12px/17px var(--prose);font-variant-numeric:tabular-nums;
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row :is(.quota-plan-label,.quota-val,.quota-extra-pill).normal { color:var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row :is(.quota-plan-label,.quota-val,.quota-extra-pill) { color:var(--meter); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-val { font-weight:600; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-sub-text { color:var(--polish-secondary); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-extra-pill { background:var(--polish-faint);border:1px solid var(--polish-rule);border-radius:5px;padding:0 6px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-detail-actions { margin:0;gap:2px 6px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-detail-actions .sharky-account-refresh { gap:6px;min-width:0;flex-wrap:wrap; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh > span { flex:1 1 96px;min-width:0;overflow-wrap:anywhere; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh button {
-  border-radius:5px;background:var(--polish-faint);border-color:var(--polish-rule);box-shadow:none;
+  position:relative;isolation:isolate;min-height:var(--s-touch);min-width:var(--s-touch);max-width:100%;
+  margin:0;border:0;padding:2px 11px;white-space:normal;
+  color:var(--polish-aqua);background:none;box-shadow:none;font:500 13px/18px var(--prose);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh.failed button {
-  color:var(--s-amber);border-color:#f6b34d4a;background:#ee9d4210;
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh button::before {
+  content:"";position:absolute;inset:8px 0;z-index:-1;
+  background:var(--polish-control);border-radius:6px;
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh.failed { color:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh.failed button { color:var(--s-amber); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh.failed button::before { background:#ee9d421b;box-shadow:inset 0 0 0 1px #ee9d4245; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh button:active::before { background:var(--polish-pressed); }
+@media (max-width:359px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-header { gap:5px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .avatar-wrap { width:31px;height:31px;flex-basis:31px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-alias-row .account-alias { font-size:13.5px;line-height:18px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-section-head { gap:4px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .account-alias { white-space:normal;overflow-wrap:anywhere; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-compact-main { gap:5px; }
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section button.qq-section-title {
+  text-align:left;flex:1;min-height:var(--s-touch);margin:0;padding:0;
+  background:none;border:0;border-radius:4px;box-shadow:none;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .qq-section-head:has(button.qq-section-title:active) { background:var(--polish-pressed); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .group-row-top { flex-wrap:wrap;gap:3px 6px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row-top .account-alias {
+  overflow-wrap:anywhere;white-space:normal;min-width:0;flex:1 1 90px;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row-top :is(.group-count-pill,.quota-warning-badge), :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .quota-warning-badge {
+  min-width:0;max-width:100%;white-space:normal;overflow-wrap:anywhere;
+  border:0;padding:1px 5px;border-radius:5px;font:500 11.5px/16px var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row-top .group-count-pill { background:var(--polish-control);color:var(--polish-muted); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .quota-warning-badge.low { color:var(--s-amber);background:#ee9d421b; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .quota-warning-badge.extra { color:var(--polish-lilac);background:#968aff24; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .quota-warning-badge.critical { color:var(--s-negative);background:#eb71641f; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .group-mini-avatar { border-color:var(--polish-card-low); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .account-alias-row :is(.proxy-badge,.tz-pill) {
+  min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row .sharky-account-refresh > span { font:12.5px/18px var(--prose); }
+@media (max-width:459px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row { min-height:56px;padding-block:6px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .group-row-top .account-alias { flex-basis:100%; }
+}
+@media (max-width:359px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .group-mini-avatar { width:22px;height:22px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row .group-row-top { gap:3px 4px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .group-row-top :is(.group-count-pill,.quota-warning-badge) { padding-inline:4px;font-size:11px; }
+}
+
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-scroll-content { gap:11px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card {
-  position:relative;overflow:hidden;border-radius:12px;padding:13px 14px;box-shadow:none;
-  background:radial-gradient(ellipse 80% 140% at 100% 0%,var(--polish-aqua-soft),transparent),
-             linear-gradient(140deg,var(--polish-card),var(--polish-faint));
+  position:relative;isolation:isolate;overflow:hidden;border:0;border-radius:12px;box-shadow:inset 0 1px var(--polish-soft-line);
+  padding:12px 14px;gap:12px;transition:none;transform:none;
+  background:radial-gradient(ellipse 65% 116% at 92% 100%,var(--polish-aqua-soft),transparent),
+             linear-gradient(126deg,var(--polish-faint) 5%,var(--polish-card) 55%,var(--polish-faint));
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card::after {
-  content:"";position:absolute;inset:auto 0 0 45%;height:14px;
+  content:"";pointer-events:none;position:absolute;inset:auto 0 0 50%;height:16px;z-index:-1;
   background:url("/sharky-ui-five/tidal-water.svg") center top / 100% 400% no-repeat;
-  opacity:.42;mask-image:linear-gradient(90deg,transparent,black 80%);pointer-events:none;
+  opacity:.7;mask-image:linear-gradient(90deg,transparent,black 60%);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card .me-profile-logo { width:49px;height:49px;border-radius:11px;box-shadow:0 2px 6px var(--polish-shadow); }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-name .sharky-preview-wordmark img { width:101px; }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card .me-login-cta { font:600 12px/19px var(--prose);border-radius:7px; }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section-title { color:var(--polish-muted);font-size:13px;letter-spacing:.05em; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card :is(.me-profile-logo,.me-profile-avatar) {
+  width:48px;height:48px;flex:none;border-radius:12px;
+  box-shadow:0 0 0 1px var(--polish-rule),0 2px 6px var(--polish-shadow);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-avatar { color:var(--polish-on-accent);background:var(--polish-accent); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-meta { gap:3px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-name { color:var(--polish-ink);overflow-wrap:anywhere;font:650 17px/22px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-title-row { flex-wrap:wrap;gap:3px 6px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-name .sharky-preview-wordmark img { width:min(108px,100%);height:auto; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.me-profile-sub,.me-cell-sub) { font:12px/17px var(--prose);color:var(--polish-muted);overflow-wrap:anywhere; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-separator { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-counts { display:block;color:var(--polish-ink);font:500 13px/19px var(--prose);font-variant-numeric:tabular-nums; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card .me-login-cta {
+  min-width:56px;text-align:center;font:600 13px/20px var(--prose);padding:6px 12px;
+  border-radius:7px;background:var(--polish-accent);color:var(--polish-on-accent);
+  box-shadow:inset 0 1px #ffffff47,0 2px var(--polish-shadow);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section-title { color:var(--polish-muted);font:13px/18px var(--pixel);letter-spacing:.04em; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell {
-  padding:12px 13px;background:transparent;color:var(--polish-ink);border-color:var(--polish-rule);box-shadow:none;
+  min-height:var(--s-touch);padding:11px 12px;gap:9px;position:relative;border:0;
+  background:transparent;color:var(--polish-ink);box-shadow:none;
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell::after { background:var(--polish-rule);height:1px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell::after { content:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell:not(:last-child)::after {
+  content:"";position:absolute;bottom:0;left:51px;right:12px;background:var(--polish-rule);height:1px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell-label { font:600 14.5px/20px var(--prose);overflow-wrap:anywhere;color:var(--polish-ink); }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell-icon {
-  border-radius:8px;background:#4bcbdf12;color:var(--polish-aqua);border:0;box-shadow:none;
+  width:30px;height:30px;border-radius:8px;background:var(--polish-aqua-soft);color:var(--polish-aqua);
+  border:0;box-shadow:none;
 }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell-icon svg { width:17px;height:17px; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell:is(#open-notes-mobile-btn,#open-prompt-templates-btn,#open-brain-mobile-btn) .me-cell-icon {
   color:var(--polish-lilac);background:#a991f517;
 }
@@ -55,8 +209,35 @@
   color:var(--polish-mint);background:#59dbab13;
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell:is(#theme-toggle-btn,#open-dashboard-btn) .me-cell-icon { color:var(--s-amber);background:#ffb15a12; }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.me-profile-sub,.me-cell-sub) { font:12px/17px var(--prose);color:var(--polish-muted); }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell:active { background:var(--polish-pressed); }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell-val { font:500 12.5px/18px var(--prose);color:var(--polish-secondary);font-variant-numeric:tabular-nums; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-update-badge {
+  background:#eb71641f;color:var(--s-negative);padding:2px 7px;border-radius:6px;
+  font:600 11.5px/17px var(--prose);text-align:center;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell-arrow { font-size:0;width:6px;height:10px;background:var(--polish-secondary);
+  clip-path:polygon(0 0,33% 0,33% 20%,66% 20%,66% 40%,100% 40%,100% 60%,66% 60%,66% 80%,33% 80%,33% 100%,0 100%,0 80%,33% 80%,33% 60%,66% 60%,66% 40%,33% 40%,33% 20%,0 20%);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.me-profile-card,.me-cell):focus-visible { outline:2px solid var(--polish-aqua);outline-offset:-2px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] :is(.me-profile-card,.me-cell):active { background:var(--polish-pressed);transform:none; }
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell :is(.me-cell-icon,.me-cell-arrow), :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card::after { transition:transform .17s ease-out; }
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell:active .me-cell-icon { transform:scale(.92); }
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-cell:active .me-cell-arrow { transform:translateX(2px); }
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card:active::after { transform:translate(-4px,-2px); }
+}
+@media (max-width:359px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card { padding-inline:10px;gap:8px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card :is(.me-profile-logo,.me-profile-avatar) { width:41px;height:41px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card .me-login-cta { min-width:49px;padding-inline:9px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell { gap:6px;padding-inline:10px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell:not(:last-child)::after { left:46px;right:10px; }
+}
+
+/* Retain the deep-ink label on the default cyan. Light and custom themes
+   supply their own high-contrast foreground. */
+:root[data-sharky-style="tidal-album"]:not([data-theme="light"],[data-tidal-accent]) #app .mobile-im-shell[data-skin="sharky-v92"] .me-profile-card {
+  --polish-on-accent:var(--dark-ink);
+}
 
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .settings-modal-card {
   --settings-inset:clamp(13px,4vw,20px);
@@ -112,7 +293,7 @@
   --setting-active:var(--tidal-day-text);--setting-soft:var(--tidal-day-bubble);
   --polish-outgoing:var(--tidal-day-bubble);--polish-quote:var(--tidal-day-text);
 }
-:root[data-sharky-style="tidal-album"][data-tidal-accent] #app [data-skin="sharky-v92"] :is(.settings-modal-card,.group-composer,.sharky-board-overlay,.im-empty-actions,.mobile-im-header-actions) {
+:root[data-sharky-style="tidal-album"][data-tidal-accent] #app [data-skin="sharky-v92"] :is(.settings-modal-card,.group-composer,.sharky-board-overlay,.im-empty-actions,.me-profile-card,.mobile-im-header-actions) {
   --polish-accent:var(--primary);--polish-on-accent:var(--tidal-ink);
 }
 :root[data-sharky-style="tidal-album"] #app [data-skin="sharky-v92"] .settings-modal-card :is(.appearance-seg-btn,.notify-preset-btn).active {

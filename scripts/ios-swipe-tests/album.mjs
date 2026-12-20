@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay","controls","system"].includes(scene));
+assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay","controls","system","routes","limits"].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:["group","tasks","relay"].includes(scene), platform:"ios", review:true };
 async function check(name) {
@@ -52,13 +52,19 @@ async function check(name) {
       }
     } else {
       await waitFor(".mobile-bottom-nav");
-      if(name==="quota"){
+      if(name==="quota" || name==="limits"){
         window.__testSnapshot("quotaTones");
         await waitFor(".wx-quota-strip.extra");
       }
-      if(["contacts","me","appearance","controls"].includes(name)){
-        query('[data-mobile-tab="'+(name==="contacts"?"contacts":"me")+'"]').click();
-        await waitFor(name==="contacts"?".qq-section":".me-section");
+      const contacts=["contacts","limits","routes"].includes(name);
+      if(contacts || ["me","appearance","controls"].includes(name)){
+        query('[data-mobile-tab="'+(contacts?"contacts":"me")+'"]').click();
+        await waitFor(contacts?".qq-section":".me-section");
+        if(name==="routes" || name==="limits"){
+          await document.fonts.ready;
+          const center = name==="routes" ? '.tz-pill[title*="Denver"]' : '.account-row.alert-critical';
+          (await waitFor(center)).scrollIntoView({block:"center",behavior:"instant"});
+        }
       }
       if(name==="appearance" || name==="controls"){
         query("#settings-btn").click();
@@ -93,7 +99,7 @@ async function check(name) {
     const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:root.dataset.sharkyStyle,theme:root.dataset.theme};
     const bar=query(".mobile-bottom-nav");
     if(metrics.style!=="tidal-album")throw Error("Wrong default appearance");
-    if(["light","controls"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
+    if(["light","controls","routes"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
     if(name==="system" && metrics.theme!==(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"))
       throw Error("System appearance mismatch");
     if(bar){
@@ -116,6 +122,30 @@ async function check(name) {
         send({...metrics,error:"Dock mismatch"});return;
       }
       if(name==="home" && !query('.sharky-preview-wordmark img')?.naturalWidth)throw Error("Missing B");
+    }
+    if(["contacts","limits","routes"].includes(name)){
+      const rows=[...document.querySelectorAll(".qq-section .account-row")];
+      const group=query(".qq-section .group-row .account-alias");
+      const zone=query('.tz-pill[title*="Denver"]');
+      const refresh=rows.map(el=>el.querySelector(".sharky-account-refresh button")).filter(Boolean);
+      const over=[...document.querySelectorAll(".qq-section-head,.account-header,.account-row,.sharky-account-refresh")].filter(e=>e.scrollWidth>e.clientWidth+1);
+      metrics.contacts=[rows.length,Math.round(rect(group).width),Math.min(...refresh.map(b=>Math.round(rect(b).height))),over.length];
+      if(rows.length!==10 || rect(group).width<60 || zone.scrollWidth>zone.clientWidth+1 ||
+         refresh.length<5 || metrics.contacts[2]<44 || over.length)throw Error("Missing group name or clipped contact controls");
+      if(name==="limits"){
+        const colors=rows.slice(0,4).map(e=>getComputedStyle(e.querySelector(".quota-val")).color);
+        metrics.levels=new Set(colors).size;
+        if(metrics.levels!==4)throw Error("Quota levels not distinct");
+      }
+      if(name==="routes" && (rect(zone).top<0 || rect(zone).bottom>=rect(bar).top ||
+         !zone.closest(".account-row").textContent.includes("Set up route")))throw Error("Route not visible");
+    }
+    if(name==="me"){
+      const card=query("#open-account-btn");
+      const actions=[card,...document.querySelectorAll(".me-cell")];
+      metrics.profile=[actions.length,Math.min(...actions.map(el=>Math.round(rect(el).height)))];
+      if(metrics.profile[1]<44 || !card.querySelector(".me-counts") ||
+         actions.some(el=>el.scrollWidth>el.clientWidth+1))throw Error("Clipped profile controls");
     }
     if(name==="quota"){
       const fills=[...document.querySelectorAll(".wx-quota-bar i")].slice(0,4);
@@ -180,8 +210,8 @@ async function check(name) {
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
-const mode=scene==="light"?"light":scene==="system"?"system":"dark";
-const preferences='try{localStorage.setItem("maam_language","zh-CN");'+
+const mode=["light","routes"].includes(scene)?"light":scene==="system"?"system":"dark";
+const preferences='try{localStorage.setItem("maam_language","'+(scene==="routes"?"en":"zh-CN")+'");'+
   'localStorage.removeItem("sharky_appearance_v1");'+
   'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
 writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');

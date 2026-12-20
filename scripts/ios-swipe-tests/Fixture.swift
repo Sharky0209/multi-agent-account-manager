@@ -78,6 +78,13 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
   func resource(_ name: String, _ ext: String) -> String {
     try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: ext)!, encoding: .utf8)
   }
+  private var lastPan = "pending"
+  @objc private func capturePan(_ pan: UIPanGestureRecognizer) {
+    guard pan.state == .ended || pan.state == .cancelled || pan.state == .failed else { return }
+    let end = Int(pan.location(in: host).x.rounded())
+    let dx = Int(pan.translation(in: host).x.rounded())
+    lastPan = "pan=\(pan.state.rawValue), end=\(end), translation=\(dx)"
+  }
   override func viewDidLoad() {
     super.viewDidLoad()
     view.backgroundColor = .white
@@ -94,6 +101,9 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     drawer = SharkyDrawer(host: host, html: resource("drawer","html"))
     drawer.page = { [weak self] in self?.web }
     drawer.accountPage = drawer.page
+    host.gestureRecognizers?.compactMap { $0 as? UIPanGestureRecognizer }.forEach {
+      $0.addTarget(self, action: #selector(capturePan(_:)))
+    }
     drawer.accountPanBegan = { [weak self] edge in self?.route = edge ? "edge" : "screen" }
     drawer.officialGestureBegan = { [weak self] in self?.status.text = "started" }
     drawer.request = { [weak self] mode, id in
@@ -120,7 +130,8 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
             return [rows.length, !!box && rows[1].contains(hit)].join(',')
           })()
           """) { [weak self] value, _ in
-            self?.status.accessibilityValue = "sheet=\(left), hidden=\(hidden), rows/hit=\(value as? String ?? "unknown")"
+            guard let self = self, self.opened == number else { return }
+            self.status.accessibilityValue = "sheet=\(left), hidden=\(hidden), rows/hit=\(value as? String ?? "unknown"), \(self.lastPan)"
           }
       }
     }
