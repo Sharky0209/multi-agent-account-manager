@@ -119,12 +119,61 @@ export async function verifyDrawers(open, shot, platform) {
   assert.equal(await sheet.locator(".avatar img").count(),rows.length);
   assert.equal(await sheet.locator(".active").count(),1);
   assert.equal(await sheet.locator(".warm,.tag:not(.current)").count(),2);
+  const labels=await sheet.locator(".row").evaluateAll(items=>items.map(item=>item.getAttribute("aria-label")));
+  for(const [i,row] of rows.entries()){
+    assert.ok(labels[i].includes(row.title) && labels[i].includes(row.label || "待核验"));
+    assert.equal(labels[i].includes("已预热"),Boolean(row.warm && !row.current));
+  }
   await shot(page,"review-accounts");
   const onscreen=await page.locator('iframe').boundingBox();
   assert.ok(onscreen.x===0 && Math.abs(onscreen.width-390)<1);
   await sheet.getByPlaceholder("搜索账号").fill("北极星");
   assert.equal(await sheet.locator(".row").count(),1);
   assert.match(await sheet.locator(".row").innerText(),/需重新登录/);
+  assert.equal(await sheet.locator(".count").textContent(),"1 / "+rows.length);
+  // Capture the receiver in place of navigating to a native URL. Filtering
+  // must keep the index of the original account, even for a single result.
+  await page.locator("iframe").evaluate(el=>{
+    el.contentWindow.emit=value=>{ el.dataset.selected=value; };
+  });
+  await sheet.locator(".row").click();
+  assert.equal(await page.locator("iframe").getAttribute("data-selected"),
+    String(rows.findIndex(r=>r.title.includes("北极星"))));
+  await sheet.getByPlaceholder("搜索账号").fill("不存在的名字");
+  await sheet.getByRole("button",{name:"清除搜索"}).click();
+  assert.equal(await sheet.locator(".row").count(),rows.length);
+  await sheet.locator("[aria-current=true]").click();
+  assert.equal(await page.locator("iframe").getAttribute("data-selected"),"close");
+  const long=[...rows, {...rows[7],title:"潮汐观测记录与海洋预报 · 2026 长名称",pinned:true,
+    detail:"Provider with a very long name",warm:true,avatar:"data:image/png;base64,AA==",initial:"潮"}];
+  await render("accounts",{items:long});
+  await sheet.locator(".row:last-child img").waitFor({state:"detached"});
+  assert.equal(await sheet.locator(".row:last-child .avatar").textContent(),"潮");
+  assert.ok((await sheet.locator(".row:last-child").getAttribute("aria-label")).includes(long.at(-1).title));
+  for(const [width,height] of [[320,512],[390,740],[844,300]]){
+    await page.setViewportSize({width,height});
+    const layout=await sheet.locator("main").evaluate(main=>{
+      main.scrollTop=main.scrollHeight;
+      const box=el=>el.getBoundingClientRect();
+      const row=main.querySelector(".row:last-child");
+      const status=row.querySelector(".meta b");
+      const search=document.querySelector("#account-search");
+      return [
+        main.scrollWidth<=main.clientWidth+1,
+        box(search).bottom<=box(main).top+1 && box(search).top>0,
+        box(row).bottom<=box(document.querySelector(".shoal")).top+1,
+        box(status).right<=box(row.querySelector(".name")).right+1 && status.scrollWidth<=status.clientWidth+1,
+        row.contains(document.elementFromPoint(box(row).left+19,box(row).top+23)),
+        [...document.querySelectorAll(".tools")].every(b=>box(b).width>=48 && box(b).height>=48)
+      ];
+    });
+    assert.ok(layout.every(Boolean),width+" drawer "+JSON.stringify(layout));
+  }
+  await sheet.getByPlaceholder("搜索账号").fill("海盐");
+  assert.equal(await sheet.locator("main").evaluate(main=>main.scrollTop),0);
+  await render("sessions",{items:sessions});
+  assert.equal(await sheet.locator("#account-search input").count(),0);
+  assert.equal(await sheet.locator(".main").count(),1);
   await render("accounts",{items:[{title:'<img src="remote">',avatar:"https://example.invalid/no-fetch",state:"unknown"}]});
   assert.equal(await sheet.locator("img").count(),0);
   assert.match(await sheet.locator(".name").innerText(),/<img/);

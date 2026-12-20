@@ -93,5 +93,32 @@ internal class SharkyTide(context: Context) : View(context) {
                 }
             }
         }
+
+        // Same two progress-driven fish as iOS. No extra views or timers.
+        if (height < cell * 36) return
+        val unit = cell / 5f
+        fun fry(x: Float, y: Float, size: Float, beat: Int, opacity: Int) {
+            fun tile(u: Int, v: Int, index: Int) {
+                pixel(x + u * size, y + v * size, size, index, opacity)
+            }
+            for (u in 1..5) {
+                tile(u, 1, if (u < 4) 3 else 2)
+                tile(u, 2, if (u == 2) 0 else 2)
+                tile(u, 3, 1)
+            }
+            tile(0, 2, 3)
+            tile(3, 0, 2)
+            tile(4, 0, 2)
+            tile(6, 2, 2)
+            val flick = (phase / 4 + beat) % 2
+            tile(7, 1 + flick, 2)
+            if (flick == 0) tile(7, 3, 2)
+            tile(8, flick, 3)
+            tile(8, 4 - flick, 1)
+        }
+        val depth = floor(height * .68f)
+        val bob = kotlin.math.round(sin(phase * .18f) * 3f) * unit
+        fry(18 * unit, depth + bob, 3 * unit, 0, 224)
+        fry(52 * unit, depth - 12 * unit - bob, 2 * unit, 1, 173)
     }
 }

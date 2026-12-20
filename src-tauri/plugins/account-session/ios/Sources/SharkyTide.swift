@@ -111,5 +111,32 @@ final class SharkyTide: UIView {
         }
       }
     }
+
+    // One small shoal leads the foam. Work in whole logical pixels and
+    // use swipe distance for the tail, so reversal never leaves a trail.
+    guard bounds.height >= 180 else { return }
+    func fry(_ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ beat: Int, _ opacity: CGFloat) {
+      func tile(_ u: Int, _ v: Int, _ index: Int) {
+        pixel(x+CGFloat(u)*size, y+CGFloat(v)*size, size, index, opacity)
+      }
+      for u in 1...5 {
+        tile(u, 1, u < 4 ? 3 : 2)
+        tile(u, 2, u == 2 ? 0 : 2)
+        tile(u, 3, 1)
+      }
+      tile(0,2,3)
+      tile(3,0,2)
+      tile(4,0,2)
+      tile(6,2,2)
+      let flick = (phase / 4 + beat) % 2
+      tile(7,1+flick,2)
+      if flick == 0 { tile(7,3,2) }
+      tile(8,flick,3)
+      tile(8,4-flick,1)
+    }
+    let depth = floor(bounds.height * 0.68)
+    let bob = round(sin(CGFloat(phase)*0.18)*3)
+    fry(18, depth+bob, 3, 0, 0.88)
+    fry(52, depth-12-bob, 2, 1, 0.68)
   }
 }

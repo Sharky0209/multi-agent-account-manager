@@ -37,6 +37,44 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
   var web: WKWebView!
   var route = "button"
   var opened = 0
+  // Artificial, offline portraits exercise the image path without using
+  // private profile photos. Match the native order (current, pinned, others).
+  private lazy var accounts: [[String:Any]] = {
+    let sky: [UIColor] = [.systemOrange,.systemTeal,.systemIndigo,.systemPurple,.systemPink,.systemGreen]
+    let format = UIGraphicsImageRendererFormat()
+    format.scale = 1
+    let stamp = UIGraphicsImageRenderer(size: CGSize(width:44,height:44),format:format)
+    let names = ["Muse A · 珊瑚", "Muse B · 海盐", "Muse C · 灯塔", "Muse D · 岸线",
+                 "Muse E · 涟漪", "Muse F · 山巅", "Hark · 群岛", "GPT · 北极星",
+                 "GPT · 鲸歌", "GPT · 帆影", "Muse · 潮汐观测与航线记录 · 长名称示例"]
+    return names.enumerated().map { i, name -> [String:Any] in
+      let image = stamp.pngData { drawing in
+        let g = drawing.cgContext
+        g.setShouldAntialias(false)
+        g.setFillColor(sky[i % sky.count].cgColor)
+        g.fill(CGRect(x:0,y:0,width:44,height:44))
+        g.setFillColor(UIColor(red:1,green:0.88,blue:0.58,alpha:1).cgColor)
+        g.fillEllipse(in:CGRect(x:CGFloat(3 + i % 3 * 11),y:5,width:14,height:14))
+        g.setFillColor(UIColor(red:0.09,green:0.25,blue:0.43,alpha:1).cgColor)
+        for x in stride(from:0,to:44,by:2) {
+          let height = max(0,16 - abs(x - 12 - i % 4 * 6))
+          g.fill(CGRect(x:CGFloat(x),y:CGFloat(30-height),width:2,height:CGFloat(height)))
+        }
+        g.setFillColor(UIColor(red:0.06,green:0.54,blue:0.65,alpha:1).cgColor)
+        g.fill(CGRect(x:0,y:30,width:44,height:14))
+        g.setFillColor(UIColor.white.cgColor)
+        g.fill(CGRect(x:CGFloat(5 + i % 3 * 11),y:33,width:10,height:2))
+      }
+      let provider = i == 6 ? "Hark" : (7...9).contains(i) ? "Dot" : "Muse"
+      return [
+        "title":name, "providerId":provider.lowercased(), "detail":provider,
+        "state":i == 7 ? "auth" : i == 5 ? "error" : i == 6 ? "unknown" : "online",
+        "label":i == 7 ? "需重新登录" : i == 5 ? "需绑定节点" : i == 6 ? "待核验" : "在线",
+        "current":i == 0, "warm":i < 3, "pinned":i < 3,
+        "avatar":"data:image/png;base64," + image.base64EncodedString()
+      ]
+    }
+  }()
   func resource(_ name: String, _ ext: String) -> String {
     try! String(contentsOf: Bundle.main.url(forResource: name, withExtension: ext)!, encoding: .utf8)
   }
@@ -64,12 +102,27 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
       guard sheet?.bounds.width == self.host.bounds.width else { self.status.text = "wrong-width"; return }
       self.opened += 1
       self.status.text = "\(self.route)-\(mode)-\(self.opened)"
-      self.drawer.receive(mode, ["requestId":id,"items":[
-        ["title":"Test row","state":"online","detail":"Muse"],
-        ["title":"Muse · 珊瑚","state":"online","detail":"Muse"],
-        ["title":"Dot · 海盐","state":"online","detail":"Dot"],
-        ["title":"Hark · 灯塔","state":"unknown","detail":"Hark"]
-      ]])
+      self.drawer.receive(mode, ["requestId":id, "items":self.accounts])
+      // Collect geometry only in the offline simulator host. A request is
+      // not proof of an opened drawer. Distinguish a cancelled pan, an
+      // empty document and an AX problem if the real row tap ever fails.
+      guard let sheet = sheet else { return }
+      let number = self.opened
+      DispatchQueue.main.asyncAfter(deadline: .now()+1.8) { [weak self, weak sheet] in
+        guard let self = self, let sheet = sheet, self.opened == number else { return }
+        let left = Int(sheet.frame.minX.rounded())
+        let hidden = sheet.superview?.isHidden ?? true
+        sheet.evaluateJavaScript("""
+          (() => {
+            const rows = document.querySelectorAll('button.row')
+            const box = rows[1]?.getBoundingClientRect()
+            const hit = box && document.elementFromPoint(box.x+box.width/2,box.y+box.height/2)
+            return [rows.length, !!box && rows[1].contains(hit)].join(',')
+          })()
+          """) { [weak self] value, _ in
+            self?.status.accessibilityValue = "sheet=\(left), hidden=\(hidden), rows/hit=\(value as? String ?? "unknown")"
+          }
+      }
     }
     drawer.choose = { [weak self] _, row, _ in self?.status.text = row["title"] as? String }
     drawer.officialUnavailable = { [weak self] in

@@ -11,32 +11,6 @@
 html,body{height:100%;margin:0;overflow:hidden}
 body{color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:radial-gradient(ellipse at 5% -6%,#0a4353 0%,transparent 37%),linear-gradient(155deg,#082436 0%,#061727 60%,#071c2d 100%);display:flex;flex-direction:column;isolation:isolate;position:relative}
 body::after{content:'';position:absolute;top:0;bottom:0;right:0;width:1px;background:linear-gradient(#54cbdf,#19475e 58%,#2e97b0);pointer-events:none}
-body.accounts::after{left:0;right:auto}
-body.accounts{background:radial-gradient(ellipse at 97% -9%,#154453 0%,transparent 32%),linear-gradient(#0a2133,#061523 48%,#071a29)}
-body.accounts::before{content:"";position:absolute;inset:0 0 auto 0;height:100%;z-index:-1;pointer-events:none;opacity:.65;
-  background:linear-gradient(#62e6ec,#62e6ec) 71% 3% / 2px 2px,linear-gradient(#46a5c1,#46a5c1) 67% 6% / 4px 1px,
-    linear-gradient(#ffbd66,#ffbd66) 26% 96% / 2px 2px,linear-gradient(#71c4de,#71c4de) 28% 97% / 4px 1px;
-  background-repeat:no-repeat}
-.accounts .count{color:#96cadd;font:500 13px -apple-system,system-ui,sans-serif;font-variant-numeric:tabular-nums}
-.accounts .row{min-height:60px;gap:13px;border-color:#6cb8cc25}
-.accounts .row.active{border-color:#51d0db59;box-shadow:inset 2px 0 #78e7ed;background:linear-gradient(115deg,#103749,#0c2c41);margin-top:8px}
-.accounts .row .name{font-weight:600;letter-spacing:.01em}
-.accounts .row .meta{gap:8px;font-size:12px;color:#a9c4d5}
-.accounts .row .meta b{font-size:11.5px}
-.accounts .row .meta b::before{content:"";display:inline-block;vertical-align:middle;width:2px;height:2px;margin:0 8px 2px 0;background:#7294a8}
-.accounts .row .tag{font:500 11.5px -apple-system,system-ui,sans-serif;color:#a7dff5;background:#3595ce1c}
-.accounts .row .current{color:#8cf4dc;background:#24988a3b}
-.accounts .row .pin{color:#f9bd79;stroke-width:2}
-.accounts .filter{min-height:42px;border-radius:9px;background:#071929;margin-top:11px}
-.accounts .avatar{width:39px;height:39px;box-shadow:0 0 0 1px #8ce4ff24,0 2px 5px #030e17aa}
-.accounts .shoal{bottom:0;opacity:.54}
-.accounts .row:active{background:#12455a}
-@media (min-width:660px){.accounts header,.accounts main{width:min(90%,720px);margin-inline:auto}}
-@media (prefers-reduced-motion:no-preference){
-  .accounts .tools,.accounts .row{transition:background-color .12s ease,filter .12s ease}
-  .accounts.list .shoal{animation:undertow .65s steps(8,end) 1}
-  @keyframes undertow{0%,100%{transform:translateY(0)}55%{transform:translateY(4px)}}
-}
 button{appearance:none;cursor:pointer;font:inherit;line-height:1.25;color:inherit;border:0;background:none;padding:0}
 button:focus-visible{outline:2px solid var(--ice);outline-offset:-2px}
 button:active{filter:brightness(1.25);background:#11354a}
@@ -92,16 +66,128 @@ main{overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-bo
 @keyframes glint{0%,100%{transform:scale(.65);opacity:.58}55%{transform:scale(1.12);opacity:1}}
 @keyframes foam{0%,100%{transform:translate(0,0)}50%{transform:translate(-4px,2px)}}
 @keyframes glide{to{transform:translateX(185%)}}
+/* Full-width, offline account sheet. The host owns safe areas and pans.
+   Restrict all account styling to this mode, including the image header. */
+body.accounts{
+  --line:#77b3cd2b;--control:#112d41;--cloud:#afc9d9;--touch:48px;
+  background:radial-gradient(ellipse 100% 240px at 4% -42px,#14506483,transparent),
+    linear-gradient(#0a2133,#061523 270px,#071927);
+}
+body.accounts::after{left:0;right:auto;background:#2b596b}
+.accounts header,.accounts main,.accounts #account-search{
+  width:min(calc(100% - 28px),720px);margin-inline:auto;
+}
+.accounts header{gap:5px;min-height:56px;border-color:var(--line)}
+.accounts h1{color:#e7f9fc;font-size:18px;letter-spacing:.06em}
+.accounts .surf{display:none}
+#account-mark{display:none}
+.accounts #account-mark{display:block;margin-right:2px;flex:none;width:36px;height:28px}
+.accounts .count{
+  margin-left:4px;color:#a4c6d7;font:500 13px system-ui,sans-serif;font-variant-numeric:tabular-nums;
+  letter-spacing:.04em;
+}
+.accounts .tools{
+  border:0;background:none;box-shadow:none;isolation:isolate;color:var(--ice);border-radius:8px;
+  width:var(--touch);height:var(--touch);margin-left:-2px;
+}
+.accounts .tools:last-child{margin-right:-6px}
+.accounts .tools::before{
+  content:"";position:absolute;z-index:-1;inset:6px;border-radius:8px;
+  background:linear-gradient(#16384d,#102c41);box-shadow:inset 0 0 0 1px #4b82965c,0 2px 0 #020d1b66;
+}
+.accounts .tools::after{content:none}
+.accounts .tools:active::before{background:#1e5365;box-shadow:inset 0 2px #081b2f66}
+.accounts .tools svg{stroke-width:1.9}
+.accounts #account-search{padding:10px 0 5px;flex:none}
+.accounts .filter{
+  min-height:44px;margin:0;gap:9px;background:#061827d6;border-color:#31576b;
+  border-radius:9px;box-shadow:inset 0 1px #020a1744;
+}
+.accounts .filter:focus-within{border-color:var(--ice);box-shadow:0 0 0 2px #60d0e41c}
+.accounts .filter input{height:42px;color:var(--ink);font:16px/1.3 -apple-system,system-ui,sans-serif}
+.accounts .filter .search{width:17px;flex:none}
+.accounts main{min-height:0;scroll-padding-block:4px;overflow-x:hidden}
+.accounts.list main{margin-bottom:max(22px,env(safe-area-inset-bottom));padding:1px 0 4px}
+.accounts .row{
+  --provider:#99dce6;position:relative;border:0;border-radius:8px;min-height:61px;
+  padding:8px 8px;gap:11px;font-variant-numeric:tabular-nums;
+}
+.accounts .row[data-provider="dot"]{--provider:#8bead3}
+.accounts .row[data-provider="hark"]{--provider:#cfbcff}
+.accounts .row:not(.active)::after{
+  content:"";position:absolute;left:58px;right:5px;bottom:0;height:1px;background:var(--line);
+}
+.accounts .row.active{
+  margin:2px 0 3px;box-shadow:inset 2px 0 #65e1e3,inset 0 0 0 1px #57c9cd2e;
+  background:linear-gradient(102deg,#134459,#0e3044 63%,#102f41);
+}
+.accounts .row:active{background:#16445a}
+.accounts .avatar{width:40px;height:40px;border-radius:10px;box-shadow:0 0 0 1px #8ce4ff26,0 2px 5px #030e177a}
+.accounts .avatar::after{box-shadow:0 0 0 2px #081c2d}
+.accounts .row .name{font:600 15.5px/1.34 -apple-system,system-ui,sans-serif}
+.accounts .row .name-label{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.accounts .row .meta{
+  display:flex;align-items:center;gap:8px;min-width:0;margin-top:4px;
+  color:var(--cloud);font:12px/16px -apple-system,system-ui,sans-serif;
+}
+.accounts .row .provider{
+  color:var(--provider);font:500 11px/16px -apple-system,system-ui,sans-serif;
+  display:block;min-width:0;max-width:55%;padding:0 5px;border-radius:4px;
+  background:#6dabc71a;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;
+}
+.accounts .row .meta b{font-size:11.5px;flex:none}
+.accounts .row .pin{width:14px;height:14px;color:#ffc374;stroke-width:2;flex:none}
+.accounts .row .tag{
+  flex:none;border-radius:6px;padding:3px 7px;font:500 11.5px/16px -apple-system,system-ui,sans-serif;
+  color:#b1e3f9;background:#3595ce1c;
+}
+.accounts .row .current{color:#8cf4dc;background:#24988a38}
+.accounts .row .tag.current::before{
+  content:"";display:inline-block;vertical-align:middle;margin:-3px 5px 0 0;width:9px;height:6px;
+  background:currentColor;clip-path:polygon(0 33%,22% 33%,22% 65%,44% 65%,44% 33%,66% 33%,66% 0,100% 0,100% 33%,78% 33%,78% 65%,55% 65%,55% 100%,22% 100%,22% 80%,0 80%);
+}
+.accounts .shoal{bottom:0;opacity:.72;width:100%;height:22px}
+.accounts .hint{color:var(--cloud);padding:40px 8px;overflow-wrap:anywhere}
+.accounts .hint button{min-height:var(--touch);padding:0 20px}
+.accounts .splash .status{color:#ffc479;font:500 15px/21px -apple-system,system-ui,sans-serif}
+.accounts .placeholder{gap:11px;padding:8px;min-height:61px}
+.accounts .placeholder::before{width:40px;height:40px;border-radius:10px}
+@media (max-width:349px){
+  .accounts header,.accounts main,.accounts #account-search{width:calc(100% - 20px)}
+  .accounts .row{gap:8px}
+  .accounts .row .name{font-size:15px}
+  .accounts .row:not(.active)::after{left:56px}
+}
+@media (max-height:390px){
+  .accounts header{min-height:48px}
+  .accounts #account-search{padding:4px 0}
+  .accounts .splash{padding-top:9px}
+}
+@media (prefers-reduced-motion:no-preference){
+  .accounts .tools::before,.accounts .row{transition:background-color .12s ease,filter .12s ease}
+  .accounts.list .shoal{animation:undertow .65s steps(8,end) 1}
+  @keyframes undertow{0%,100%{transform:translateY(0)}55%{transform:translateY(4px)}}
+}
+#account-search:empty{display:none}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important}}
 </style>
 </head>
 <body>
 <header>
-<h1>对话</h1><span class="count"></span>
+<svg id="account-mark" viewBox="0 0 36 26" fill="none" aria-hidden="true" shape-rendering="crispEdges">
+  <path fill="#45729d" d="M10 3h4v2h4v2h3v3h3v4h2v6H9v-4h2V8h-1z"/>
+  <path fill="#a3d7fa" d="M10 3h5v2h4v2h3v3h2v4h2v3h-3v-4h-2v-3h-2V8h-4V6h-5z"/>
+  <path fill="#16486a" d="M11 8h3v5h3v3h3v4H9v-4h2z"/>
+  <path fill="#70eee7" d="M2 18h4v-2h5v2h5v2h5v-2h5v-2h4v2h4v2h-5v-2h-2v2h-5v2h-7v-2h-5v-2H7v2H2z"/>
+  <path fill="#1e8db0" d="M5 22h4v-1h4v2h10v-2h5v1h4v2h-6v1H13v-1H5z"/>
+  <path fill="#ffbd66" d="M28 2h2v2h2v2h-2v2h-2V6h-2V4h2z"/>
+</svg>
+<h1>对话</h1><span class="count" aria-live="polite"></span>
 <svg class="surf" viewBox="0 0 41 5" shape-rendering="crispEdges"><path d="M0 3h3V1h5v2h4V1h5v2h4V1h5v2h6v2h-8V3h-2v2h-7V3h-2v2H6V3H5v2H0zM36 3h2v2h-2z"/></svg>
 <button class="tools" id="refresh" aria-label="刷新"><svg viewBox="0 0 24 24"><path d="M21 9a9.4 9.4 0 0 0-16-3L3 9m0 6a9.4 9.4 0 0 0 16 3l2-3M3 3v6h6m12 12v-6h-6"/></svg></button>
 <button class="tools" id="close" aria-label="关闭"><svg viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></svg></button>
 </header>
+<div id="account-search"></div>
 <main aria-live="polite"></main>
 <template id="loading">
 <div class="splash" role="status">
@@ -176,16 +262,33 @@ function entry(row,index,accounts) {
   const state={online:'#63e6bc',auth:'#ffc077',error:'#ff948d',unknown:'#b9ade3'};
   if(accounts) {
     b.style.setProperty('--state',state[row.state]||state.unknown);
-    a.textContent=Array.from(row.initial||row.title||'?')[0];
+    if(['muse','dot','hark'].includes(row.providerId)) b.dataset.provider=row.providerId;
+    const initial=node('span','',Array.from(row.initial||row.title||'?')[0]);
+    initial.setAttribute('aria-hidden','true');
+    a.append(initial);
     if(/^data:image\/(?:png|jpg|jpeg|webp|gif);base64,/i.test(row.avatar)) {
       const img=node('img','');
-      img.alt='';img.onerror=()=>img.remove();img.src=row.avatar;
+      img.alt='';
+      img.onload=()=>initial.remove();
+      img.onerror=()=>img.remove();
+      img.src=row.avatar;
       a.append(img);
     }
   } else {a.append(icon(row.main?'star':'chat'));}
-  const name=node('span','name',row.title);
-  const meta=node('span','meta',accounts?row.detail:(row.when||''));
-  if (accounts) meta.append(node('b','',row.label||'待核验'));
+  const name=node('span','name');
+  const meta=node('span','meta');
+  if(accounts) {
+    name.append(node('span','name-label',row.title));
+    if(row.detail) meta.append(node('span','provider',row.detail));
+    meta.append(node('b','',row.label||'待核验'));
+    // Preserve the full name even if WebKit exposes the nested status
+    // or pin as a separate accessibility node, or the name is ellipsized.
+    b.setAttribute('aria-label',[row.title,row.detail,row.label||'待核验',
+      row.pinned?'置顶':'',row.current?'当前':row.warm?'已预热':''].filter(Boolean).join('，'));
+  } else {
+    name.textContent=row.title;
+    meta.textContent=row.when||'';
+  }
   if (accounts || row.when) name.append(meta);
   b.append(a,name);
   if(row.pinned){
@@ -208,7 +311,7 @@ function list(items,accounts) {
   search.autocomplete='off';
   search.setAttribute('aria-label',search.placeholder);
   filter.append(icon('search'),search);
-  host.append(filter);
+  (accounts?$('#account-search'):host).append(filter);
   const results=node('div','');
   host.append(results);
   function render() {
@@ -222,7 +325,19 @@ function list(items,accounts) {
       }
       results.append(entry(row,i,accounts));
     });
-    if(!results.childElementCount) results.append(node('div','hint','没有匹配项'));
+    if(accounts) {
+      $('.count').textContent=q?results.childElementCount+' / '+items.length:String(items.length);
+      host.scrollTop=0;
+    }
+    if(!results.childElementCount) {
+      const empty=node('div','hint','没有匹配项');
+      if(accounts) {
+        const reset=node('button','','清除搜索');
+        reset.onclick=()=>{search.value='';render();search.focus();};
+        empty.append(reset);
+      }
+      results.append(empty);
+    }
   }
   search.oninput=render;
   render();
@@ -230,9 +345,11 @@ function list(items,accounts) {
 window.drawSharkyPanel=(mode,requestId,data)=>{
   epoch=requestId;
   const accounts=mode==='accounts';
+  if(accounts) $(".shoal").setAttribute("preserveAspectRatio","none");else $(".shoal").removeAttribute("preserveAspectRatio");
   document.body.className=mode;
   $('h1').textContent=accounts?'切号':'对话';
   $('.count').textContent='';
+  $('#account-search').replaceChildren();
   host.replaceChildren();
   host.scrollTop=0;
   if(!mode) return;

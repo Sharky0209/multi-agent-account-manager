@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.14 全屏切号
+
+[切号动效帧和回归范围](v0914.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.14-sharky)
+
+像素鱼只在手指拖动时跟随水花出现。切号列表搜索框保持可见，当前账号、在线状态和预热标签分层显示。
+
 ## 0.9.13 设置与系统外观
 
 [模拟器截图与实测数据](v0913.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.13-sharky)

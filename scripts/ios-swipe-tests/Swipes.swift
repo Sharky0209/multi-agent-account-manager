@@ -60,10 +60,10 @@ final class Swipes: XCTestCase {
     expect("manual-verified")
     verifyLeft()
   }
-  private func selectFirstAccount() {
+  private func selectWarmAccount() {
     // The request callback fires at the beginning of the drag. Only a
     // mounted, onscreen cell in the actual drawer can verify selection.
-    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Test row")).firstMatch
+    let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "Muse B · 海盐")).firstMatch
     let width = app.frame.width
     let onScreen = NSPredicate { _, _ in
       guard row.exists, row.isHittable else { return false }
@@ -72,11 +72,12 @@ final class Swipes: XCTestCase {
     }
     let visible = XCTNSPredicateExpectation(predicate: onScreen, object: row)
     guard XCTWaiter.wait(for: [visible], timeout: 5) == .completed else {
-      XCTFail("Full-width account row never settled or became tappable")
+      let sheet = app.staticTexts["state"].value as? String ?? "no fixture data"
+      XCTFail("Account not tappable. \(sheet). Found=\(row.exists). \(app.debugDescription.prefix(3600))")
       return
     }
     row.tap()
-    expect("Test row")
+    expect("Muse B · 海盐")
     let hidden = XCTNSPredicateExpectation(predicate: NSPredicate(format:"exists == NO"), object: row)
     XCTAssertEqual(XCTWaiter.wait(for: [hidden], timeout: 5), .completed, "Selection must dismiss the drawer")
   }
@@ -84,16 +85,22 @@ final class Swipes: XCTestCase {
     start()
     drag(0.23,0.02)
     expect("screen-accounts-1")
-    selectFirstAccount()
+    selectWarmAccount()
   }
   func testNativeEdgeAndButton() {
     start(args:["--portal"])
     drag(0.995,0.17)
     expect("edge-accounts-1")
-    selectFirstAccount()
+    selectWarmAccount()
     app.buttons["Switch"].tap()
     expect("button-accounts-2")
-    selectFirstAccount()
+    selectWarmAccount()
+  }
+  func testRightHalfWithoutPriorControls() {
+    start()
+    drag(0.75,0.15)
+    expect("screen-accounts-1")
+    selectWarmAccount()
   }
   func testFullScreenAndProtectedTargets() {
     start()
@@ -103,6 +110,6 @@ final class Swipes: XCTestCase {
     }
     drag(0.75,0.15)
     expect("screen-accounts-1")
-    selectFirstAccount()
+    selectWarmAccount()
   }
 }
