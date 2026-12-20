@@ -27,6 +27,7 @@ import "./sharky-tidal-chat.css";
 import "./sharky-tidal-conversations.css";
 import "./sharky-tidal-board.css";
 import "./sharky-tidal-settings.css";
+import "./sharky-tidal-dashboard.css";
 
 // Keep the old review URL as a non-persistent preview, distinct from Settings.
 const sharkyUiPreviewParam = new URLSearchParams(location.search).get("sharky-ui-preview");
@@ -720,6 +721,8 @@ type ModalMode =
       providerFilter: string;
       statusFilter: "all" | "alerts" | "available";
       refreshingAll?: boolean;
+      refreshError?: string;
+      alertsOpen?: boolean;
     }
   | {
       kind: "media-preview";
@@ -2136,6 +2139,7 @@ function collectDashboardAlertItems(state: ManagerSnapshot): Array<{
     replacement: AccountRecord | null;
   }> = [];
 
+  const tidal = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album";
   for (const acc of state.accounts) {
     const prov = enabledProviders.get(acc.providerId);
     if (!prov) continue;
@@ -2187,6 +2191,13 @@ function collectDashboardAlertItems(state: ManagerSnapshot): Array<{
         issueType: cookieInfo.tone === "expired" ? "cookie_expired" : "cookie_expiring",
         issueText: cookieInfo.shortText,
         replacement: findBestAvailableAccount(state, acc.providerId, acc.uuid),
+      });
+    } else if (tidal) {
+      const issue = dedicatedRouteProblem(state, acc)
+        || (acc.authState === "unknown" ? t("待验证登录") : state.quotaErrors?.find(e => isSameKey(e, acc))?.message);
+      if (issue) items.push({
+        acc, providerName: localizeProviderShortName(prov), issueType: "error",
+        issueText: tBackend(issue), replacement: null,
       });
     }
   }
@@ -10976,18 +10987,24 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "dashboard") {
     const dModal = modal;
+    const tide = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album";
     const enabledProvs = state.providers.filter((p) => p.enabled);
     const enabledSet = new Set(enabledProvs.map((p) => p.id));
     const provMap = new Map(enabledProvs.map((p) => [p.id, p]));
     const allAccs = state.accounts.filter((a) => enabledSet.has(a.providerId));
     const alerts = collectDashboardAlertItems(state);
+    // Expiry, authentication and quota refresh errors can overlap.
+    // Filter by the exact accounts in the expanded alert list.
+    const alertAccounts = new Set(alerts.map(a => a.acc));
+    const pageIssue = (a: AccountRecord) =>
+      (tide && dedicatedRouteProblem(state, a)) || findAccountPageError(state, a);
     let availableCount = 0;
     let alertAccCount = 0;
     let expiringCookieCount = 0;
 
     for (const a of allAccs) {
       const pres = resolveAccountPresence(state, a);
-      const err = findAccountPageError(state, a);
+      const err = pageIssue(a);
       const ck = formatCookieExpiry(a);
       const isCustom = Boolean(provMap.get(a.providerId)?.isCustom || isCustomProviderId(a.providerId));
       if ((isCustom || a.authState === "authenticated") && !err && pres.state !== "limited") {
@@ -11005,7 +11022,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         return false;
       }
       const pres = resolveAccountPresence(state, a);
-      const err = findAccountPageError(state, a);
+      const err = pageIssue(a);
       const ck = formatCookieExpiry(a);
       const isCustom = Boolean(provMap.get(a.providerId)?.isCustom || isCustomProviderId(a.providerId));
       const hasIssue =
@@ -11013,7 +11030,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
         Boolean(err) ||
         pres.state === "limited" ||
         (!isCustom && Boolean(ck && (ck.tone === "critical" || ck.tone === "expired")));
-      if (dModal.statusFilter === "alerts") return Boolean(hasIssue);
+      if (dModal.statusFilter === "alerts") return tide ? alertAccounts.has(a) : Boolean(hasIssue);
       if (dModal.statusFilter === "available") {
         return (isCustom || a.authState === "authenticated") && !err && pres.state !== "limited";
       }
@@ -11021,15 +11038,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     });
 
     return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
+      <div class="${modalOverlayClass()}${tide ? " tidal-dashboard" : ""}" role="dialog" aria-modal="true" aria-labelledby="dash-title" aria-describedby="dash-desc">
         <div class="modal-card dashboard-modal-card">
           <div class="dash-head-row">
             <div>
-              <div class="modal-title">${tHtml("额度与登录态总览看板")}</div>
-              <div class="modal-desc">${tHtml("集中监控全平台账号额度、重置时间与 Cookie 有效期，异常状态支持一键切到最佳可用号。")}</div>
+              <div class="modal-title" id="dash-title">${tide ? ICON_DASHBOARD + tHtml("额度与登录态") : tHtml("额度与登录态总览看板")}</div>
+              <div class="modal-desc" id="dash-desc">${tHtml("集中监控全平台账号额度、重置时间与 Cookie 有效期，异常状态支持一键切到最佳可用号。")}</div>
             </div>
-            <button id="dash-refresh-all-btn" class="btn primary" type="button" ${dModal.refreshingAll ? "disabled" : ""}>${dModal.refreshingAll ? t("刷新中...") : t("刷新全部额度")}</button>
+            <button id="dash-refresh-all-btn" class="btn primary" type="button" aria-label="${tHtml("刷新全部额度")}" aria-busy="${!!dModal.refreshingAll}" ${dModal.refreshingAll ? "disabled" : ""}>
+              ${tide ? ICON_REFRESH : ""}<span>${dModal.refreshingAll ? t("刷新中...") : tide ? t("刷新全部") : t("刷新全部额度")}</span>
+            </button>
           </div>
+          ${dModal.refreshError ? `<div class="dash-error" role="alert">${escapeHtml(tBackend(dModal.refreshError))}</div>` : ""}
+          ${tide ? '<div class="dashboard-body">' : ""}
           <div class="dash-kpi-grid">
             <div class="dash-kpi-card">
               <div class="dash-kpi-label">${tHtml("总账号")}</div>
@@ -11040,7 +11061,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <div class="dash-kpi-val">${availableCount}</div>
             </div>
             <div class="dash-kpi-card ${alertAccCount > 0 ? "warn" : ""}">
-              <div class="dash-kpi-label">${tHtml("限额 / 异常")}</div>
+              <div class="dash-kpi-label">${tide ? tHtml("不可用") : tHtml("限额 / 异常")}</div>
               <div class="dash-kpi-val">${alertAccCount}</div>
             </div>
             <div class="dash-kpi-card ${expiringCookieCount > 0 ? "danger" : ""}">
@@ -11052,12 +11073,18 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             alerts.length > 0
               ? `
                 <div class="dash-alerts-box">
-                  <div class="dash-alerts-title">${tHtml("需要关注的账号 ({0})", alerts.length)}</div>
+                  ${tide ? `<details id="dash-alerts" ${dModal.alertsOpen ? "open" : ""}>
+                    <summary class="dash-alerts-title">
+                      <span>${tHtml("需要关注的账号 ({0})", alerts.length)}</span>
+                      <span class="dash-faces" aria-hidden="true">${alerts.slice(0, 3).map(({ acc }) =>
+                        renderMemberAvatarNode(state, acc, acc.alias, "mini")).join("")}</span>
+                      ${ICON_CHEVRON_DOWN}
+                    </summary>` : `<div class="dash-alerts-title">${tHtml("需要关注的账号 ({0})", alerts.length)}</div>` }
                   <div class="dash-alerts-list">
                     ${alerts
                       .map(
                         (al) => `
-                      <div class="dash-alert-item">
+                      <div class="dash-alert-item" data-issue="${al.issueType}">
                         <div class="dash-alert-info">
                           <span class="wx-brand-tag">${escapeHtml(al.providerName)}</span>
                           <span class="dash-alert-alias">${escapeHtml(localizeAccountAlias(al.acc.alias))}</span>
@@ -11065,10 +11092,13 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         </div>
                         <div class="dash-alert-ops">
                           ${
-                            al.replacement
-                              ? `<button class="btn mini-test-btn primary" data-dash-switch-provider="${escapeHtml(al.replacement.providerId)}" data-dash-switch-uuid="${escapeHtml(al.replacement.uuid)}" type="button">${tHtml("一键切至「{0}」", escapeHtml(localizeAccountAlias(al.replacement.alias)))}</button>`
+                            tide && al.issueType === "error" && !pageIssue(al.acc) && al.acc.authState === "authenticated"
+                              ? `<button class="mini-btn" data-refresh-status="${escapeHtml(al.acc.uuid)}" data-provider-id="${escapeHtml(al.acc.providerId)}" type="button"
+                                  ${state.refreshingAccounts?.some(key => isSameKey(key, al.acc)) ? "disabled" : ""}>${tHtml("重试")}</button>`
+                              : al.replacement ? `<button class="btn mini-test-btn primary" data-dash-switch-provider="${escapeHtml(al.replacement.providerId)}" data-dash-switch-uuid="${escapeHtml(al.replacement.uuid)}" type="button">${tHtml("一键切至「{0}」", escapeHtml(localizeAccountAlias(al.replacement.alias)))}</button>`
                               : `<button class="btn mini-test-btn" data-dash-switch-provider="${escapeHtml(al.acc.providerId)}" data-dash-switch-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("去处理")}</button>`
                           }
+                          ${tide && dedicatedRouteProblem(state, al.acc) ? routeButton(al.acc, t("配置节点")) : ""}
                           <button class="btn mini-test-btn danger-outline" data-provider-id="${escapeHtml(al.acc.providerId)}" data-remove-uuid="${escapeHtml(al.acc.uuid)}" type="button">${tHtml("移除")}</button>
                         </div>
                       </div>
@@ -11076,22 +11106,23 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                       )
                       .join("")}
                   </div>
+                  ${tide ? "</details>" : ""}
                 </div>
               `
               : ""
           }
           <div class="dash-filters-row">
             <div class="dash-filter-group">
-              <button class="wx-tool-chip ${dModal.statusFilter === "all" ? "active" : ""}" data-dash-status="all" type="button">${tHtml("全部状态")}</button>
-              <button class="wx-tool-chip ${dModal.statusFilter === "available" ? "active" : ""}" data-dash-status="available" type="button">${tHtml("仅可用")}</button>
-              <button class="wx-tool-chip ${dModal.statusFilter === "alerts" ? "active" : ""}" data-dash-status="alerts" type="button">${tHtml("仅告警 ({0})", alerts.length)}</button>
+              <button class="wx-tool-chip ${dModal.statusFilter === "all" ? "active" : ""}" data-dash-status="all" aria-pressed="${dModal.statusFilter === "all"}" type="button">${tide ? tHtml("全部") : tHtml("全部状态")}</button>
+              <button class="wx-tool-chip ${dModal.statusFilter === "available" ? "active" : ""}" data-dash-status="available" aria-pressed="${dModal.statusFilter === "available"}" type="button">${tide ? tHtml("可用") : tHtml("仅可用")}</button>
+              <button class="wx-tool-chip ${dModal.statusFilter === "alerts" ? "active" : ""}" data-dash-status="alerts" aria-pressed="${dModal.statusFilter === "alerts"}" type="button">${tide ? tHtml("告警 ({0})", alerts.length) : tHtml("仅告警 ({0})", alerts.length)}</button>
             </div>
             <div class="dash-filter-group">
-              <button class="wx-tool-chip ${dModal.providerFilter === "all" ? "active" : ""}" data-dash-provider="all" type="button">${tHtml("全平台")}</button>
+              <button class="wx-tool-chip ${dModal.providerFilter === "all" ? "active" : ""}" data-dash-provider="all" aria-pressed="${dModal.providerFilter === "all"}" type="button">${tHtml("全平台")}</button>
               ${enabledProvs
                 .map(
                   (p) =>
-                    `<button class="wx-tool-chip ${dModal.providerFilter === p.id ? "active" : ""}" data-dash-provider="${escapeHtml(p.id)}" type="button">${escapeHtml(localizeProviderShortName(p))}</button>`
+                    `<button class="wx-tool-chip ${dModal.providerFilter === p.id ? "active" : ""}" data-dash-provider="${escapeHtml(p.id)}" aria-pressed="${dModal.providerFilter === p.id}" type="button">${escapeHtml(localizeProviderShortName(p))}</button>`
                 )
                 .join("")}
             </div>
@@ -11115,9 +11146,16 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                         .map((acc) => {
                           const prov = provMap.get(acc.providerId);
                           const pres = resolveAccountPresence(state, acc);
-                          const err = findAccountPageError(state, acc);
+                          const err = pageIssue(acc);
                           const ck = formatCookieExpiry(acc);
                           const isCustom = Boolean(prov?.isCustom || isCustomProviderId(acc.providerId));
+                          const waiting = tide && !isCustom && acc.authState === "unknown";
+                          const quota = tide && !isCustom && !waiting && !err && acc.authState !== "logged_out"
+                            ? buildSidebarQuotaSummary(acc, pres, resolveQuotaState(acc))
+                            : null;
+                          const quotaError = tide && !isCustom && !err && acc.authState !== "logged_out"
+                            ? state.quotaErrors?.find(e => isSameKey(e, acc))?.message
+                            : null;
                           const statusTxt =
                             !isCustom && acc.authState === "logged_out"
                               ? t("已失效")
@@ -11125,33 +11163,37 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                 ? t("状态异常")
                                 : pres.state === "limited"
                                   ? t("已限额")
-                                  : isCustom
-                                    ? t("免校验")
-                                    : t("正常");
+                                  : waiting
+                                    ? t("待验证")
+                                    : isCustom ? t("免校验") : t("正常");
                           const statusCls =
                             (!isCustom && acc.authState === "logged_out") || err
                               ? "err"
-                              : pres.state === "limited"
+                              : pres.state === "limited" || waiting
                                 ? "warn"
                                 : "ok";
                           return `
                             <tr>
                               <td>
                                 <div class="dash-acc-cell">
+                                  ${tide ? renderMemberAvatarNode(state, acc, acc.alias, "dash-portrait") : ""}
                                   <span class="wx-brand-tag">${escapeHtml(prov ? localizeProviderShortName(prov) : acc.providerId)}</span>
                                   <span>${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                 </div>
                               </td>
                               <td><span class="dash-status-pill ${statusCls}">${escapeHtml(statusTxt)}</span></td>
                               <td>
-                                <div>${escapeHtml(acc.quotaText ? tBackend(acc.quotaText) : pres.state === "limited" ? t("已耗尽") : "—")}</div>
-                                ${pres.resetText ? `<div class="dash-sub-note">${tHtml("重置: {0}", escapeHtml(pres.resetText))}</div>` : ""}
+                                ${quota ? renderSidebarQuotaStrip(acc, quota) : tide && (err || waiting || acc.authState === "logged_out")
+                                  ? (err ? `<div class="dash-fault">${escapeHtml(tBackend(err))}</div>` : "")
+                                  : `<div>${escapeHtml(acc.quotaText ? tBackend(acc.quotaText) : pres.state === "limited" ? t("已耗尽") : "—")}</div>`}
+                                ${pres.resetText && !quota?.resetText && (!tide || (!waiting && !err && acc.authState !== "logged_out")) ? `<div class="dash-sub-note">${tHtml("重置: {0}", escapeHtml(pres.resetText))}</div>` : ""}
+                                ${quotaError ? `<div class="dash-stale">${escapeHtml(tBackend(quotaError))}${quota ? tHtml("（显示上次结果）") : ""}</div>` : ""}
                               </td>
                               <td><span class="dash-cookie-pill ${ck?.tone ?? "normal"}">${escapeHtml(isCustom ? t("不校验") : ck?.shortText ?? (acc.authState === "logged_out" ? t("未登录") : t("有效/未知")))}</span></td>
                               <td>
                                 <div class="dash-ops-cell">
-                                  <button class="mini-btn" data-dash-switch-provider="${escapeHtml(acc.providerId)}" data-dash-switch-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("切换")}</button>
-                                  <button class="mini-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("移除")}</button>
+                                  <button class="mini-btn" data-dash-switch-provider="${escapeHtml(acc.providerId)}" data-dash-switch-uuid="${escapeHtml(acc.uuid)}" type="button" aria-label="${tHtml("切换")} ${escapeHtml(localizeAccountAlias(acc.alias))}">${tHtml("切换")}</button>
+                                  <button class="mini-btn danger" data-provider-id="${escapeHtml(acc.providerId)}" data-remove-uuid="${escapeHtml(acc.uuid)}" type="button" aria-label="${tHtml("移除")} ${escapeHtml(localizeAccountAlias(acc.alias))}">${tide ? ICON_TRASH : tHtml("移除")}</button>
                                 </div>
                               </td>
                             </tr>
@@ -11162,8 +11204,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   </table>`
             }
           </div>
+          ${tide ? "</div>" : ""}
           <div class="modal-footer">
-            <button id="modal-cancel-btn" class="btn primary" type="button">${tHtml("关闭")}</button>
+            <button id="modal-cancel-btn" class="btn primary" aria-label="${tHtml("关闭")}" type="button">${tide ? ICON_WIN_CLOSE : tHtml("关闭")}</button>
           </div>
         </div>
       </div>
@@ -16504,11 +16547,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       event.stopPropagation();
       const { providerId, refreshStatus: uuid } = btn.dataset;
       if (!providerId || !uuid || btn.disabled) return;
+      const dashboard = modal.kind === "dashboard" ? modal : null;
+      if (dashboard) dashboard.refreshError = undefined;
       btn.disabled = true;
       try {
         snapshot = await invoke<ManagerSnapshot>("trigger_quota_sync", { account: { providerId, uuid } });
       } catch (e) {
-        if (snapshot) snapshot = { ...snapshot, notice: String(e) };
+        if (dashboard && dashboard === modal) dashboard.refreshError = String(e);
+        else if (snapshot) snapshot = { ...snapshot, notice: String(e) };
       } finally {
         render();
       }
@@ -26368,6 +26414,19 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   });
 
+  const dashAlerts = document.querySelector<HTMLDetailsElement>("#dash-alerts");
+  dashAlerts?.addEventListener("toggle", () => {
+    if (modal.kind === "dashboard" && dashAlerts.isConnected) modal.alertsOpen = dashAlerts.open;
+  });
+  document.querySelectorAll<HTMLElement>(".tidal-dashboard .dash-filter-group").forEach((rail) => {
+    const selected = rail.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!selected || rail.scrollWidth <= rail.clientWidth) return;
+    const box = selected.getBoundingClientRect();
+    const bounds = rail.getBoundingClientRect();
+    if (box.right > bounds.right || box.left < bounds.left) {
+      rail.scrollLeft += box.left - bounds.left - (bounds.width - box.width) / 2;
+    }
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-dash-status]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "dashboard") return;
@@ -26392,10 +26451,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (cur.kind !== "dashboard" || cur.refreshingAll) return;
     dashboardRefreshingAll = true;
     cur.refreshingAll = true;
+    cur.refreshError = undefined;
     render();
     try {
       snapshot = await invoke<ManagerSnapshot>("trigger_quota_sync");
-    } catch {
+    } catch (err) {
+      cur.refreshError = String(err);
     } finally {
       dashboardRefreshingAll = false;
       if (modal === cur) {

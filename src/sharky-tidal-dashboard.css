@@ -1,0 +1,231 @@
+/* The production renderer adds this class only to the mobile Tidal dashboard.
+   Keep the header and closing target independent of every scroll position. */
+#app .mobile-shell .inline-modal.tidal-dashboard {
+  --gutter:clamp(12px,4vw,21px);
+  --dash-safe:max(10px,var(--nav-safe-bottom,env(safe-area-inset-bottom,0px)));
+  position:fixed;inset:0;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
+  display:flex;align-items:stretch;justify-content:center;background:var(--polish-crown);
+  min-width:0;overflow:hidden;color:var(--polish-ink);
+}
+#app .tidal-dashboard .modal-card.dashboard-modal-card {
+  position:relative;max-width:790px;width:100%;min-width:0;height:100%;max-height:none;padding:0;
+  margin:0;border:0;box-shadow:none;border-radius:0;background:var(--polish-canvas);gap:0;
+  display:grid;grid-template-columns:minmax(0,1fr) calc(var(--s-touch) + 6px);
+  grid-template-rows:auto auto minmax(0,1fr);overflow:hidden;
+}
+#app .tidal-dashboard .modal-card::before,
+#app .tidal-dashboard .modal-title::before { display:none; }
+#app .tidal-dashboard :is(button,summary) {
+  min-height:var(--s-touch);min-width:var(--s-touch);border:0;background:none;
+  border-radius:8px;box-shadow:none;outline-offset:-2px;
+  color:var(--polish-aqua);font:500 13px/18px var(--prose);
+}
+#app .tidal-dashboard :is(button,summary):focus-visible { outline:2px solid var(--polish-aqua); }
+#app .tidal-dashboard :is(.dash-head-row,.modal-footer) {
+  background:var(--polish-crown);padding:2px 0;margin:0;display:flex;align-items:center;
+  border:0;border-bottom:1px solid var(--polish-rule);gap:4px;flex-wrap:nowrap;min-width:0;
+}
+#app .tidal-dashboard .modal-footer { grid-row:1;grid-column:2;justify-content:center; }
+#app .tidal-dashboard .modal-footer #modal-cancel-btn { width:var(--s-touch);padding:0; }
+#app .tidal-dashboard #modal-cancel-btn svg { width:15px;height:15px; }
+#app .tidal-dashboard .dash-head-row { padding-left:var(--gutter); }
+#app .tidal-dashboard .dash-head-row .modal-title {
+  display:flex;gap:7px;align-items:center;font:16px/21px var(--pixel);color:var(--polish-ink);margin:0;
+}
+#app .tidal-dashboard .modal-title svg { flex:none;color:var(--polish-aqua); }
+#app .tidal-dashboard :is(.modal-desc,.dash-table thead) {
+  position:absolute;clip-path:inset(50%);width:1px;height:1px;white-space:nowrap;overflow:hidden;
+}
+#app .tidal-dashboard #dash-refresh-all-btn {
+  display:flex;align-items:center;justify-content:center;gap:5px;flex:none;
+  padding:0 8px;font:13px/18px var(--pixel);
+}
+#app .tidal-dashboard #dash-refresh-all-btn svg { width:17px;height:17px; }
+#app .tidal-dashboard #dash-refresh-all-btn, #app .tidal-dashboard .modal-footer #modal-cancel-btn {
+  position:relative;isolation:isolate;background:none;box-shadow:none;border:0;color:var(--polish-aqua);
+}
+#app .tidal-dashboard .modal-footer #modal-cancel-btn { color:var(--polish-muted); }
+#app .tidal-dashboard #dash-refresh-all-btn::before, #app .tidal-dashboard #modal-cancel-btn::before {
+  content:"";position:absolute;inset:5px 1px;border-radius:8px;z-index:-1;background:var(--polish-control);
+  box-shadow:inset 0 0 0 1px var(--polish-line);
+}
+#app .tidal-dashboard .modal-footer #modal-cancel-btn::before { inset:5px;background:var(--polish-canvas); }
+#app .tidal-dashboard #dash-refresh-all-btn:active::before, #app .tidal-dashboard #modal-cancel-btn:active::before {
+  background:var(--polish-pressed);
+}
+#app .tidal-dashboard .dashboard-body {
+  grid-row:3;grid-column:1/-1;position:relative;min-height:0;min-width:0;
+  overflow:auto;overscroll-behavior:contain;scroll-padding-top:calc(2 * var(--s-touch) + 10px);
+  padding:0 var(--gutter) var(--dash-safe);background:linear-gradient(var(--polish-crown),transparent 172px);
+}
+#app .tidal-dashboard .dash-kpi-grid {
+  position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:0;
+  margin:6px 0 8px;padding:7px 0 11px;background:linear-gradient(112deg,var(--polish-raised),var(--polish-faint) 68%);
+  border:1px solid var(--polish-soft-line);border-radius:11px;overflow:hidden;
+}
+#app .tidal-dashboard .dash-kpi-grid::after {
+  content:"";position:absolute;bottom:-2px;inset-inline:0;height:12px;pointer-events:none;opacity:.46;
+  background:url("/sharky-ui-five/tidal-water.svg") bottom/100% 100% no-repeat;image-rendering:pixelated;
+}
+#app .tidal-dashboard .dash-kpi-card {
+  padding:0 4px 3px;position:relative;display:flex;align-items:center;flex-direction:column-reverse;
+  justify-content:flex-end;color:var(--polish-aqua);gap:3px;border:0;border-radius:0;text-align:center;
+  background:none;box-shadow:none;
+}
+#app .tidal-dashboard .dash-kpi-card + .dash-kpi-card::before {
+  content:"";position:absolute;left:0;top:9%;width:1px;height:78%;background:var(--polish-rule);
+}
+#app .tidal-dashboard .dash-kpi-label { font:12px/16px var(--prose);color:var(--polish-muted);text-wrap:balance;overflow-wrap:anywhere; }
+#app .tidal-dashboard .dash-kpi-card .dash-kpi-val {
+  color:inherit;margin:0;font:600 22px/27px var(--prose);font-variant-numeric:tabular-nums;
+}
+#app .tidal-dashboard .dash-kpi-card.ok { color:var(--polish-mint); }
+#app .tidal-dashboard .dash-kpi-card.warn { color:var(--s-amber); }
+#app .tidal-dashboard .dash-kpi-card.danger { color:var(--s-negative); }
+
+/* A single vertically scrolling list. Details keep every recovery action;
+   no alert, including a long route error, is trapped inside a second pane. */
+#app .tidal-dashboard .dash-alerts-box {
+  background:color-mix(in srgb,var(--s-amber) 7%,var(--polish-card-low));
+  border:1px solid color-mix(in srgb,var(--s-amber) 26%,transparent);
+  padding:0;margin:0 0 4px;border-radius:9px;
+}
+#app .tidal-dashboard summary.dash-alerts-title {
+  list-style:none;display:flex;align-items:center;gap:8px;padding:0 12px;color:var(--s-amber);margin:0;
+}
+#app .tidal-dashboard .dash-alerts-title::-webkit-details-marker { display:none; }
+#app .tidal-dashboard .dash-alerts-title > svg { width:15px;height:15px;flex:none; }
+#app .tidal-dashboard details[open] .dash-alerts-title > svg { transform:rotate(180deg); }
+#app .tidal-dashboard .dash-faces { display:flex;align-items:center;margin-left:auto; }
+#app .tidal-dashboard .avatar {
+  display:grid;place-items:center;border:0;box-shadow:0 0 0 2px var(--polish-card);
+  border-radius:9px;width:36px;height:36px;flex:none;color:var(--polish-ink);background:var(--polish-control);
+  overflow:hidden;font:600 13px/1 var(--prose);
+}
+#app .tidal-dashboard .avatar img { width:100%;height:100%;object-fit:cover;border-radius:inherit; }
+#app .tidal-dashboard .dash-faces .avatar { width:24px;height:24px;border-radius:7px; }
+#app .tidal-dashboard .dash-faces .avatar + .avatar { margin-left:-4px; }
+#app .tidal-dashboard .dash-alerts-list { gap:0;padding:0 12px;max-height:none;overflow:visible; }
+#app .tidal-dashboard .dash-alert-item {
+  display:flex;flex-direction:column;align-items:stretch;padding:9px 0 3px;gap:2px;
+  background:none;border:0;border-top:1px solid var(--polish-rule);
+}
+#app .tidal-dashboard .dash-alert-info { display:flex;align-items:center;flex-wrap:wrap;gap:5px;min-width:0; }
+#app .tidal-dashboard .dash-alert-alias { font:600 14px/19px var(--prose);color:var(--polish-ink);overflow-wrap:anywhere; }
+#app .tidal-dashboard .dash-alert-msg {
+  flex-basis:100%;font:13px/18px var(--prose);color:var(--s-amber);overflow-wrap:anywhere;white-space:normal;
+}
+#app .tidal-dashboard .dash-alert-ops { display:flex;gap:7px;flex-wrap:nowrap;justify-content:space-between; }
+#app .tidal-dashboard .dash-alert-ops .btn {
+  padding-inline:0;overflow-wrap:anywhere;white-space:normal;text-align:left;color:var(--polish-aqua);
+}
+#app .tidal-dashboard .dash-alert-ops .danger-outline { flex:none;color:var(--s-negative); }
+
+#app .tidal-dashboard .dash-alert-ops .btn.primary {
+  color:var(--polish-aqua);background:none;box-shadow:none;
+}
+#app .tidal-dashboard .dash-alerts-list .dash-alert-ops .btn:active { background:var(--polish-pressed); }
+#app .tidal-dashboard .dash-acc-cell .wx-brand-tag { order:1; }
+#app .tidal-dashboard .dash-alert-ops .mini-btn { padding-inline:6px;flex-shrink:0; }
+#app .tidal-dashboard .dash-alert-ops .mini-btn:first-child { padding-inline:0;text-align:left; }
+#app .tidal-dashboard .dash-alert-item:is([data-issue="logged_out"],[data-issue="cookie_expired"]) .dash-alert-msg { color:var(--s-negative); }
+#app .tidal-dashboard .dash-alerts-list .dash-alert-ops .btn:first-child {
+  display:block;flex:1 1 var(--s-touch);white-space:normal;overflow-wrap:anywhere;
+  line-height:18px;text-align:left;height:auto;padding-block:4px;
+}
+
+#app .tidal-dashboard .dash-filters-row {
+  position:sticky;top:0;z-index:3;margin:0 calc(-1 * var(--gutter));display:grid;gap:0;grid-template-columns:minmax(0,1fr);justify-content:stretch;
+  padding:0 var(--gutter);background:var(--polish-canvas);border-bottom:1px solid var(--polish-line);
+}
+#app .tidal-dashboard .dash-filter-group {
+  display:flex;gap:4px;flex-wrap:nowrap;min-width:0;max-width:100%;overflow-x:auto;scrollbar-width:none;
+  overscroll-behavior-inline:contain;scroll-padding-inline:6px;
+}
+#app .tidal-dashboard .dash-filter-group::-webkit-scrollbar { display:none; }
+#app .tidal-dashboard .dash-filter-group .wx-tool-chip {
+  display:flex;align-items:center;justify-content:center;position:relative;
+  isolation:isolate;border:0;padding:0 10px;white-space:nowrap;color:var(--polish-muted);
+}
+#app .tidal-dashboard .dash-filter-group:first-child .wx-tool-chip { flex:1 0 auto;font-size:14px; }
+#app .tidal-dashboard .dash-filter-group .wx-tool-chip.active { color:var(--polish-aqua);font-weight:600; }
+#app .tidal-dashboard .dash-filter-group .wx-tool-chip.active::after {
+  content:"";position:absolute;bottom:1px;left:16%;width:68%;height:2px;background:currentColor;
+}
+#app .tidal-dashboard .dash-filter-group + .dash-filter-group .wx-tool-chip::after {
+  content:"";position:absolute;inset:7px 0;width:auto;height:auto;
+  border-radius:8px;background:var(--polish-faint);z-index:-1;
+}
+#app .tidal-dashboard .dash-filter-group + .dash-filter-group .wx-tool-chip.active::after {
+  background:var(--polish-aqua-soft);box-shadow:inset 0 0 0 1px var(--polish-line);
+}
+#app .tidal-dashboard .dash-table-wrap { min-height:0;max-height:none;overflow:visible;border:0;border-radius:0; }
+#app .tidal-dashboard .dash-table, #app .tidal-dashboard .dash-table tbody { display:block; }
+#app .tidal-dashboard .dash-table tbody tr {
+  min-width:0;display:grid;align-items:center;column-gap:6px;row-gap:2px;
+  grid-template-columns:minmax(0,1fr) auto auto;grid-template-rows:auto auto auto;
+  padding:10px 0 8px;background:none;border-bottom:1px solid var(--polish-rule);
+}
+#app .tidal-dashboard .dash-table td {
+  display:block;padding:0;border:0;min-width:0;background:none;overflow-wrap:anywhere;font:12px/17px var(--prose);
+}
+#app .tidal-dashboard .dash-table td:nth-child(1) { grid-area:1 / 1 / 2 / 3; }
+#app .tidal-dashboard .dash-table td:nth-child(2) { grid-area:2 / 2;max-width:clamp(76px,27vw,150px); }
+#app .tidal-dashboard .dash-table td:nth-child(3) { grid-area:3 / 1 / 4 / -1; }
+#app .tidal-dashboard .dash-table td:nth-child(4) { grid-area:2 / 1; }
+#app .tidal-dashboard .dash-table td:nth-child(5) { grid-area:1 / 3 / 3 / 4; }
+#app .tidal-dashboard .dash-acc-cell { flex-wrap:nowrap;gap:6px;position:relative;padding-left:44px;min-height:21px; }
+#app .tidal-dashboard .dash-acc-cell .avatar { position:absolute;left:1px;top:3px; }
+#app .tidal-dashboard .dash-acc-cell span:last-child {
+  min-width:0;overflow-wrap:anywhere;white-space:normal;color:var(--polish-ink);font:600 15px/20px var(--prose);
+}
+#app .tidal-dashboard .wx-brand-tag {
+  flex:none;color:var(--polish-sky);font:11px/16px var(--prose);padding:0 5px;
+  background:var(--polish-control);border:0;border-radius:5px;
+}
+#app .tidal-dashboard .dash-table .dash-status-pill,
+#app .tidal-dashboard .dash-table .dash-cookie-pill {
+  background:none;border:0;color:var(--polish-muted);font:12px/17px var(--prose);
+  white-space:normal;overflow-wrap:anywhere;padding:0;
+}
+#app .tidal-dashboard .dash-table .dash-status-pill.ok { color:var(--polish-mint); }
+#app .tidal-dashboard .dash-table .dash-cookie-pill { display:block;padding-left:44px; }
+#app .tidal-dashboard .dash-table .dash-status-pill.err,
+#app .tidal-dashboard .dash-table .dash-cookie-pill.expired { color:var(--s-negative); }
+#app .tidal-dashboard .dash-table .dash-status-pill.warn,
+#app .tidal-dashboard .dash-table .dash-cookie-pill.critical { color:var(--s-amber); }
+#app .tidal-dashboard .wx-quota-strip { min-height:19px;gap:7px;flex-wrap:wrap; }
+#app .tidal-dashboard .wx-quota-strip .wx-quota-bar { width:auto;flex:1 1 44px;min-width:32px; }
+#app .tidal-dashboard .wx-quota-strip .wx-quota-text-wide { display:block;color:var(--polish-aqua);font:12px/17px var(--prose); }
+#app .tidal-dashboard .wx-quota-strip .wx-quota-text-narrow { display:none; }
+#app .tidal-dashboard .wx-quota-strip .wx-quota-reset { color:var(--polish-secondary);font:12px/17px var(--prose);max-width:100%; }
+#app .tidal-dashboard .dash-ops-cell { gap:2px;display:flex;align-items:center;flex-wrap:nowrap; }
+#app .tidal-dashboard .dash-ops-cell .mini-btn { padding:0 3px; }
+#app .tidal-dashboard .dash-ops-cell .danger { display:grid;place-items:center;color:var(--s-negative); }
+#app .tidal-dashboard .dash-ops-cell .danger svg { width:16px;height:16px; }
+#app .tidal-dashboard :is(.dash-stale,.dash-error,.dash-fault) { font:12px/18px var(--prose);overflow-wrap:anywhere;padding-top:4px;color:var(--s-amber); }
+#app .tidal-dashboard .dash-error {
+  grid-row:2;grid-column:1/-1;color:var(--s-negative);padding:8px var(--gutter);
+  background:var(--polish-card);max-height:18vh;overflow:auto;
+}
+#app .tidal-dashboard .dash-table-wrap .modal-hint {
+  padding:32px 12px;border:0;text-align:center;font:14px/20px var(--prose);color:var(--polish-muted);background:none;
+}
+#app .tidal-dashboard .dash-table-wrap .modal-hint::before {
+  content:"";display:block;margin:0 auto 12px;width:54px;height:43px;
+  background:url("/sharky-ui-five/tidal-fin.svg") center/contain no-repeat;
+}
+#app .tidal-dashboard :is(button,summary):active { color:var(--polish-aqua);background:var(--polish-pressed); }
+@media (max-width:370px) {
+  #app .tidal-dashboard #dash-refresh-all-btn span { display:none; }
+  #app .tidal-dashboard .dash-kpi-label { font-size:11px; }
+}
+@media (max-height:480px) {
+  #app .tidal-dashboard .dash-filters-row { grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root:not([data-perf-mode="true"],[data-reduce-motion="true"]) #app .tidal-dashboard #dash-refresh-all-btn[aria-busy="true"] svg {
+    animation:sharky-dash-turn 1s linear infinite;
+  }
+  @keyframes sharky-dash-turn { to { transform:rotate(1turn); } }
+}

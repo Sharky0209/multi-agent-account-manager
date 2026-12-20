@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
 const groupScenes=["group","tasks","relay","mention","commands","search"];
-assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct",...groupScenes].includes(scene));
+assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered",...groupScenes].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:groupScenes.includes(scene), platform:"ios", review:scene!=="direct" };
 async function check(name, isGroup) {
@@ -69,18 +69,30 @@ async function check(name, isGroup) {
         await waitFor("#cue-direct-input");
         await waitFor(".tidal-direct-portrait img");
       }
-      if(name==="quota" || name==="limits"){
+      const dashboard=["dashboard","warnings","filtered"].includes(name);
+      if(name==="quota" || name==="limits" || dashboard){
         window.__testSnapshot("quotaTones");
         await waitFor(".wx-quota-strip.extra");
       }
       const contacts=["contacts","limits","routes"].includes(name);
-      if(contacts || ["me","appearance","controls"].includes(name)){
+      if(contacts || dashboard || ["me","appearance","controls"].includes(name)){
         query('[data-mobile-tab="'+(contacts?"contacts":"me")+'"]').click();
         await waitFor(contacts?".qq-section":".me-section");
         if(name==="routes" || name==="limits"){
           await document.fonts.ready;
           const center = name==="routes" ? '.tz-pill[title*="Denver"]' : '.account-row.alert-critical';
           (await waitFor(center)).scrollIntoView({block:"center",behavior:"instant"});
+        }
+      }
+      if(dashboard){
+        query("#open-dashboard-btn").click();
+        await waitFor(".tidal-dashboard");
+        if(name==="warnings"){
+          query("#dash-alerts summary").click();
+          await waitFor("#dash-alerts[open]");
+        }else if(name==="filtered"){
+          query('[data-dash-status="alerts"]').click();
+          await waitFor('[data-dash-status="alerts"][aria-pressed=true]');
         }
       }
       if(name==="appearance" || name==="controls"){
@@ -116,7 +128,7 @@ async function check(name, isGroup) {
     const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:root.dataset.sharkyStyle,theme:root.dataset.theme};
     const bar=query(".mobile-bottom-nav");
     if(metrics.style!=="tidal-album")throw Error("Wrong default appearance");
-    if(["light","controls","routes"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
+    if(["light","controls","routes","filtered"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
     if(name==="system" && metrics.theme!==(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"))
       throw Error("System appearance mismatch");
     if(bar && name!=="direct"){
@@ -193,6 +205,20 @@ async function check(name, isGroup) {
         send({...metrics,error:"Relay options mismatch"});return;
       }
     }
+    if(["dashboard","warnings","filtered"].includes(name)){
+      const rows=[...document.querySelectorAll(".dash-table tbody tr")];
+      const actions=rows.map(el=>el.querySelector('[data-dash-switch-uuid]'));
+      const area=query(".dashboard-body");
+      const clipped=actions.filter(el=>rect(el).right>innerWidth || rect(el).width<43.5 || rect(el).height<43.5);
+      const portraits=rows.filter(el=>el.querySelector(".dash-portrait img")?.naturalWidth);
+      const active=rows.filter(el=>rect(el).bottom<=innerHeight && rect(el).top>=rect(area).top);
+      metrics.dashboard=[rows.length,portraits.length,active.length,clipped.length,Math.round(rect(area).width)];
+      if(rows.length!==(name==="filtered"?4:10) || portraits.length!==rows.length || clipped.length ||
+        area.scrollWidth>area.clientWidth+1 || !query(".dash-stale") || !query(".dash-table .wx-quota-strip.limited") ||
+        (name==="dashboard" && active.length<4))throw Error("Dashboard row, action or stale status mismatch");
+      if(name==="warnings" && (!query("#dash-alerts[open] .dedicated-route") ||
+         !query('#dash-alerts [data-refresh-status="sample-1"]')))throw Error("Missing recovery action");
+    }
     if(name==="direct"){
       const hero=query(".tidal-direct-portrait img");
       const buttons=[...document.querySelectorAll(".cue-direct-header button")];
@@ -249,8 +275,8 @@ async function check(name, isGroup) {
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
-const mode=["light","routes"].includes(scene)?"light":scene==="system"?"system":"dark";
-const preferences='try{localStorage.setItem("maam_language","'+(scene==="routes"?"en":"zh-CN")+'");'+
+const mode=["light","routes","filtered"].includes(scene)?"light":scene==="system"?"system":"dark";
+const preferences='try{localStorage.setItem("maam_language","'+(["routes","filtered"].includes(scene)?"en":"zh-CN")+'");'+
   'localStorage.removeItem("sharky_appearance_v1");'+
   'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
 writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+','+args.group+');\n');

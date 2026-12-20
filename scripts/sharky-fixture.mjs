@@ -133,6 +133,10 @@ export function fixture({ platform, group, review, version }) {
       state.refreshingAccounts = [];
       state.quotaErrors = [{ ...keys[1], message: "Muse 额度接口返回 HTTP 503" }];
     }
+    if (event === "longDashboard") {
+      Object.assign(accounts[0], { authState:"unknown",alias:"珊瑚 · A very long display name for a mobile research account" });
+      Object.assign(accounts[4], { cookieSessionOnly:false,cookieExpiresAtMs:Date.now()-180000 });
+    }
     if (event === "quotaTones") {
       Object.assign(accounts[1].quotaDetail,{planUsedPercent:92,planValue:"剩余 8%"});
       Object.assign(accounts[2].quotaDetail,{planUsedPercent:100,planValue:"已用尽"});

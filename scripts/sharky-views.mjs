@@ -314,10 +314,129 @@ async function verifyChatMenus(open,shot,platform) {
   console.log(JSON.stringify({suite:"conversation controls",platform,widths,touch,templates:7,members:4}));
 }
 
+async function verifyDashboard(open,shot,platform) {
+  const touch=platform==="android"?48:44;
+  const sizes=[[320,665],[360,744],[390,844],[430,932],[768,1024],[844,390]];
+  for(const locale of ["zh-CN","en"]){
+    const p=await open(platform,false,390,844,true);
+    if(locale==="en"){
+      await p.evaluate(()=>{
+        localStorage.setItem("maam_language","en");
+        localStorage.setItem("sharky_theme_mode","light");
+      });
+      await p.reload();
+      await p.locator(".mobile-bottom-nav").waitFor();
+    }
+    await p.evaluate(()=>window.__testSnapshot("quotaTones"));
+    await p.locator('[data-mobile-tab="me"]').tap();
+    await p.locator('#open-dashboard-btn').tap();
+    const root=p.locator(".tidal-dashboard");
+    await root.waitFor();
+    const title=root.locator(".dash-head-row .modal-title");
+    if(locale==="en") assert.match(await title.innerText(),/Quota/);
+    const body=root.locator(".dashboard-body");
+    const rows=root.locator(".dash-table tbody tr");
+    assert.equal(await rows.count(),10);
+    assert.equal(await rows.locator("img.avatar-photo").count(),10);
+    assert.equal(await rows.locator(".wx-quota-strip.limited").count(),1);
+    assert.equal(await rows.locator(".wx-quota-strip.extra").count(),1);
+    assert.equal(await rows.locator(".dash-stale").count(),1);
+    assert.equal(await rows.nth(2).locator(".wx-quota-bar i").evaluate(e=>e.style.width),"100%");
+    assert.doesNotMatch(await rows.nth(2).innerText(),/96%/);
+    assert.equal(await rows.nth(5).locator(".wx-quota-strip").count(),0);
+    const avatar=await p.evaluate(()=>window.__reviewRows[5].avatar);
+    assert.equal(await rows.nth(5).locator(".avatar-photo").getAttribute("src"),avatar);
+    const alertBox=root.locator("#dash-alerts");
+    const summary=alertBox.locator("summary");
+    if(locale==="zh-CN")await shot(p,"tidal-dashboard");
+    await summary.tap();
+    await root.locator("#dash-alerts[open]").waitFor();
+    const route=alertBox.locator('[data-rename-uuid="sample-5"]');
+    if(locale==="en")assert.match(await route.innerText(),/Set up route/i);
+    for(const [width,height] of sizes){
+      await p.setViewportSize({width,height});
+      await p.evaluate(()=>document.fonts.ready);
+      const errors=await root.evaluate((host,touch)=>{
+        const bad=[],rect=el=>el.getBoundingClientRect();
+        for (const el of host.querySelectorAll(".modal-card,.dashboard-body,.dash-table-wrap,tr,.dash-head-row,.dash-alerts-list,.dash-alert-item,.dash-ops-cell,summary,.dash-filter-group:first-child")){
+          if (el.scrollWidth>el.clientWidth+1)bad.push([el.className,el.scrollWidth,el.clientWidth]);
+        }
+        for(const ctl of host.querySelectorAll("button,summary")){
+          const b=rect(ctl);
+          if (b.height<touch-.5 || b.width<touch-.5)bad.push(["touch",ctl.id||ctl.className,b.width,b.height]);
+        }
+        const c=host.querySelector("#modal-cancel-btn");
+        if(rect(c).right>innerWidth || rect(c).top<0)bad.push(["close"]);
+        const h=host.querySelector(".dash-head-row");
+        if(rect(h).bottom>rect(host.querySelector(".dashboard-body")).top+1)bad.push(["header overlap"]);
+        return bad;
+      },touch);
+      assert.deepEqual(errors,[],locale+" "+width+" dashboard bounds: "+JSON.stringify(errors.slice(0,5)));
+    }
+    await p.setViewportSize({width:390,height:844});
+    if(locale==="zh-CN")await shot(p,"tidal-dashboard-alerts");
+    await summary.tap();
+    await root.locator('[data-dash-status="alerts"]').tap();
+    assert.equal(await rows.count(),4);
+    await root.locator('[data-dash-provider="hark"]').tap();
+    assert.equal(await rows.count(),0);
+    await root.locator(".dash-table-wrap .modal-hint").waitFor();
+    await root.locator('[data-dash-provider="muse"]').tap();
+    assert.equal(await rows.count(),3);
+    await root.locator('[data-dash-status="available"]').tap();
+    assert.equal(await rows.count(),4);
+    await root.locator('[data-dash-provider="all"]').tap();
+    await root.locator('[data-dash-status="all"]').tap();
+    await body.evaluate(el=>el.scrollTop=el.scrollHeight);
+    const hit=await rows.last().locator("[data-dash-switch-uuid]").evaluate(el=>{
+      const r=el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+    });
+    assert.ok(hit,"bottom row must be reachable");
+    // Reject exactly one quota refresh. Rendering the failure must allow a retry.
+    await p.evaluate(()=>{
+      const ipc=window.__TAURI_INTERNALS__, original=ipc.invoke;
+      ipc.invoke=(cmd,args)=>{
+        if(cmd!=="trigger_quota_sync")return original(cmd,args);
+        ipc.invoke=original;
+        return Promise.reject("HTTP 503");
+      };
+    });
+    await root.locator("#dash-refresh-all-btn").tap();
+    await root.locator(".dash-error").waitFor();
+    assert.match(await root.locator(".dash-error").innerText(),/503/);
+    assert.ok(await root.locator(".dash-error").evaluate(e=>e.getBoundingClientRect().top>=0 &&
+      e.getBoundingClientRect().bottom<innerHeight),"Error hidden after scroll");
+    await body.evaluate(el=>el.scrollTop=0);
+    await summary.tap();
+    await alertBox.locator('[data-refresh-status="sample-1"]').tap();
+    await root.locator(".dash-error").waitFor({state:"detached"});
+    assert.equal(await p.evaluate(()=>window.__sharkyCalls.filter(c=>c.cmd==="trigger_quota_sync").at(-1).args.account.uuid),"sample-1");
+    await root.locator("#dash-refresh-all-btn").tap();
+    await root.locator(".dash-stale").waitFor({state:"detached"});
+    await root.locator("#dash-refresh-all-btn[aria-busy=false]").waitFor();
+    await root.locator("#dash-alerts[open]").waitFor();
+    await p.setViewportSize({width:320,height:665});
+    await p.evaluate(()=>window.__testSnapshot("longDashboard"));
+    await rows.first().locator(".dash-status-pill.warn").waitFor({state:"attached"});
+    assert.equal(await rows.first().locator(".wx-quota-strip").count(),0);
+    assert.equal(await rows.nth(4).locator(".dash-cookie-pill.expired").count(),1);
+    assert.equal(await body.evaluate(el=>el.scrollWidth>el.clientWidth+1),false);
+    await route.tap();
+    await p.locator("#modal-alias-input").waitFor();
+    assert.match(await p.locator("#modal-alias-input").inputValue(),/Everest/);
+    assert.match(await p.locator(".modal-card").innerText(),/America\/Denver/);
+    assert.equal(await p.evaluate(()=>window.__sharkyCalls.filter(c=>/remove_account|send_|switch_account|rename_account/.test(c.cmd)).length),0);
+    await p.close();
+  }
+  console.log(JSON.stringify({suite:"dashboard",platform,widths:sizes.map(([w])=>w),languages:2,touch,refreshRetry:true}));
+}
+
 export async function verifyMobileViews(open, shot, platform) {
   await verifySavedSkin(open,platform);
   await verifyContactsAndProfile(open,platform);
   await verifyChatMenus(open,shot,platform);
+  await verifyDashboard(open,shot,platform);
   if (platform==="ios") await verifyInsets(open);
   await verifyTidalUI(open,shot,platform);
   for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {
