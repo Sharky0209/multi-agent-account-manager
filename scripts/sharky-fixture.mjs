@@ -120,6 +120,15 @@ export function fixture({ platform, group, review, version }) {
   window.__sharkyCalls = [];
   let publish, stream;
   window.__testSnapshot = (event) => {
+    if (event === "shortcuts") state.promptTemplates = [
+      ["汇报", "只说结论与影响", "说人话，只报结论。"],
+      ["计划", "按截止日期拆分", "列出时间、负责人、依赖关系和每一步的验收条件。"],
+      ["派单", "写清范围与交付", "写明目标、路径、参数和验收数量，附原文。"],
+      ["验收", "逐项复核结果", "逐条列出验收条件、实测结果、证据与缺口。"],
+      ["对比", "用同一组指标评估", "先给结论，再列成本、收益和不确定性。"],
+      ["根治", "定位故障根因", "列出复现步骤、根因证据和能阻止问题再现的测试。"],
+      ["复盘", "回顾行动与结果", "对照目标与结果，说明偏差和下次行动。"],
+    ].map(([shortcut,title,content],i)=>({id:"note-"+i,shortcut,title,content}));
     if (event === "batchChecked") {
       state.refreshingAccounts = [];
       state.quotaErrors = [{ ...keys[1], message: "Muse 额度接口返回 HTTP 503" }];

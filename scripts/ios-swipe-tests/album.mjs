@@ -6,10 +6,11 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-assert.ok(["home","group","contacts","me","appearance","empty","loading","quota","light","tasks","relay","controls","system","routes","limits"].includes(scene));
+const groupScenes=["group","tasks","relay","mention","commands","search"];
+assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct",...groupScenes].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
-const args = { version, group:["group","tasks","relay"].includes(scene), platform:"ios", review:true };
-async function check(name) {
+const args = { version, group:groupScenes.includes(scene), platform:"ios", review:scene!=="direct" };
+async function check(name, isGroup) {
   // Pass through the manager's real theme command to the production helper.
   // The fixture provides IPC only, without choosing colors for the page.
   const original=window.__TAURI_INTERNALS__.invoke;
@@ -35,9 +36,20 @@ async function check(name) {
       const mock=window.__TAURI_INTERNALS__.invoke;
       window.__TAURI_INTERNALS__.invoke = (cmd,args) => cmd==="get_manager_state" ? new Promise(()=>{}) : mock(cmd,args);
       await waitFor(".sharky-startup");
-    } else if(["group","tasks","relay"].includes(name)){
+    } else if(isGroup){
       await waitFor(".group-error-box");
       await waitFor("#group-chat-input");
+      if(name==="mention" || name==="commands" || name==="search"){
+        const search=name==="search";
+        if(name==="commands")window.__testSnapshot("shortcuts");
+        if(search)query("#group-search-toggle-btn").click();
+        await twoFrames();
+        const field=await waitFor(search?"#group-search-input":"#group-chat-input");
+        field.value=search?"灯塔":name==="mention"?"@":"/";
+        field.dispatchEvent(new Event("input",{bubbles:true}));
+        await waitFor(search?".chat-search-count":name==="mention"?"#group-mention-menu img.avatar-photo":'[data-slash-idx="6"]');
+        if(search)field.blur();
+      }
       if(name==="tasks"){
         query("#group-open-tasks-drawer-btn").click();
         await waitFor(".wx-task-card.status-blocked");
@@ -52,6 +64,11 @@ async function check(name) {
       }
     } else {
       await waitFor(".mobile-bottom-nav");
+      if(name==="direct"){
+        (await waitFor('[data-switch-uuid="sample-0"]')).click();
+        await waitFor("#cue-direct-input");
+        await waitFor(".tidal-direct-portrait img");
+      }
       if(name==="quota" || name==="limits"){
         window.__testSnapshot("quotaTones");
         await waitFor(".wx-quota-strip.extra");
@@ -102,7 +119,7 @@ async function check(name) {
     if(["light","controls","routes"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
     if(name==="system" && metrics.theme!==(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"))
       throw Error("System appearance mismatch");
-    if(bar){
+    if(bar && name!=="direct"){
       const safe=parseFloat(getComputedStyle(bar).paddingBottom);
       const buttons=[...bar.querySelectorAll("button[data-mobile-tab]")].map(b=>Math.round(rect(b).bottom));
       const water=getComputedStyle(bar,"::after");
@@ -176,7 +193,29 @@ async function check(name) {
         send({...metrics,error:"Relay options mismatch"});return;
       }
     }
-    if(["group","tasks","relay"].includes(name)){
+    if(name==="direct"){
+      const hero=query(".tidal-direct-portrait img");
+      const buttons=[...document.querySelectorAll(".cue-direct-header button")];
+      const field=query("#cue-direct-input");
+      metrics.direct=[buttons.length,Math.min(...buttons.map(e=>Math.round(rect(e).height))),Math.round(innerHeight-rect(field).bottom)];
+      if(!hero.naturalWidth || hero.getAttribute("src")!==query(".group-msg-avatar img.cue-direct-avatar")?.getAttribute("src") ||
+        !/日18% 周26%/.test(query(".cue-direct-sub .wx-quota-text-wide").textContent) ||
+        !buttons.length || metrics.direct[1]<44 || metrics.direct[2]<0)throw Error("Direct header or composer mismatch");
+    }
+    if(name==="mention" || name==="commands"){
+      const members=name==="mention";
+      const panel=query(members?"#group-mention-menu":"#group-slash-menu");
+      const rows=[...panel.querySelectorAll(members?"img.avatar-photo":"[data-slash-idx]")];
+      metrics.menu=[rows.length,Math.round(rect(panel).top),Math.round(rect(panel).bottom),Math.round(rect(query("#group-chat-input")).top)];
+      if(rows.length!==(members?4:7) || (members && rows.some(el=>!el.naturalWidth)) ||
+        rect(panel).top<0 || metrics.menu[2]>metrics.menu[3] || panel.scrollWidth>panel.clientWidth+1)
+        throw Error("Missing candidates or clipped menu");
+    }
+    if(name==="search"){
+      metrics.matches=document.querySelectorAll(".group-messages .group-msg").length;
+      if(metrics.matches!==1 || !query(".chat-search-count[role=status]"))throw Error("Message search mismatch");
+    }
+    if(isGroup){
       const header=[...document.querySelectorAll(".wx-mob-group-top-row button")];
       metrics.header=header.map(el=>rect(el).height);
       if(!header.length || header.some(el=>rect(el).width<43.5 || rect(el).height<43.5)){
@@ -214,4 +253,4 @@ const mode=["light","routes"].includes(scene)?"light":scene==="system"?"system":
 const preferences='try{localStorage.setItem("maam_language","'+(scene==="routes"?"en":"zh-CN")+'");'+
   'localStorage.removeItem("sharky_appearance_v1");'+
   'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
-writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+');\n');
+writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+','+args.group+');\n');

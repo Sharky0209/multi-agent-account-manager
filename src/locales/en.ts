@@ -575,6 +575,7 @@ export const english = {
   "保存修改": "Save changes",
   "+ 新增模板": "+ New template",
   "Prompt 快捷指令模板": "Prompt shortcuts",
+  "点选插入": "Tap to insert",
   "在直聊或群聊输入框键入": "In a direct or group chat, type",
   "即可按指令缩写过滤并一键插入模板内容。": "to find a prompt by its shortcut and insert it.",
   "指令缩写（如 sum / tr / code）": "Shortcut (e.g. sum / tr / code)",

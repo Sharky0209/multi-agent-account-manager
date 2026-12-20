@@ -4,6 +4,12 @@
 
 [改动文件清单](changed-files.md) · [测试名称和尺寸数据](verification.md) · [相较上游的完整改动](https://github.com/Sharky0209/multi-agent-account-manager/compare/043804d...main) · [GitHub Actions 构建和下载](https://github.com/Sharky0209/multi-agent-account-manager/actions/workflows/sharky.yml)
 
+## 0.9.16 会话与快捷菜单
+
+[渲染截图与回归记录](v0916.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.16-sharky)
+
+单聊顶栏补全账号信息，群聊点名按账号显示头像，修复失焦后新菜单意外关闭。
+
 ## 0.9.15 联系人与个人页
 
 [模拟器截图与测量](v0915.md) · [安装包与校验值](https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.15-sharky)

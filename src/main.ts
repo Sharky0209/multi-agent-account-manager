@@ -24,6 +24,7 @@ import "./ocean.css";
 import "./sharky-v92.css";
 import "./sharky-ui-five-preview.css";
 import "./sharky-tidal-chat.css";
+import "./sharky-tidal-conversations.css";
 import "./sharky-tidal-board.css";
 import "./sharky-tidal-settings.css";
 
@@ -13176,7 +13177,9 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       <div class="group-chat-header cue-direct-header wx-mob-chat-header">
         <div class="cue-direct-identity wx-mob-direct-ident">
           ${isMobile && cfg.isModal ? `<button id="modal-cancel-btn" class="ghost-icon-btn mobile-chat-back-btn" type="button" aria-label="${tHtml("返回")}">←</button>` : ""}
-          ${cfg.presenceDotHtml ?? ""}
+          ${isMobile && effectiveSharkyStyle() === "tidal-album"
+            ? `<div class="tidal-direct-portrait">${cfg.avatarHtml}${cfg.presenceDotHtml ?? ""}</div>`
+            : cfg.presenceDotHtml ?? ""}
           <div class="cue-direct-title-col">
             <div class="cue-direct-title-row">
               <span class="cue-direct-name">${escapeHtml(cfg.displayName)}</span>
@@ -13204,8 +13207,8 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       ${
         directSearchOpen
           ? `<div class="chat-search-bar">
-              <input id="direct-search-input" class="chat-search-input" placeholder="${tHtml("搜索当前对话消息内容…")}" value="${escapeHtml(directSearchQuery)}" />
-              ${q ? `<span class="chat-search-count">${tHtml("匹配 {0} / {1}", page.visible, page.total)}</span>` : ""}
+              <input id="direct-search-input" class="chat-search-input" aria-label="${tHtml("搜索当前对话")}" placeholder="${tHtml("搜索当前对话消息内容…")}" value="${escapeHtml(directSearchQuery)}" />
+              ${q ? `<span class="chat-search-count" role="status">${tHtml("匹配 {0} / {1}", page.visible, page.total)}</span>` : ""}
               <button id="direct-search-clear-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
             </div>`
           : ""
@@ -13448,7 +13451,12 @@ function renderNativeDirectStageCard(
           <button id="direct-switch-webview-btn" class="wx-mode-opt" type="button" title="${tHtml("切换为网页隔离模式")}" ${cueStageBusy ? "disabled" : ""}>${tHtml("网页")}</button>
         </div>
       `;
-    const quotaPillHtml =
+    // Use the same boundaries, reset labels and weekly/monthly classification as the list.
+    const tidalQuota = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album" &&
+        acc.quotaDetail
+      ? buildSidebarQuotaSummary(acc, presence, resolveQuotaState(acc))
+      : null;
+    const quotaPillHtml = tidalQuota ? renderSidebarQuotaStrip(acc, tidalQuota) :
       presence.state === "limited"
         ? `<span class="wx-stage-quota-pill critical">${tHtml("已限额{0}", presence.resetText ? ` · ${escapeHtml(presence.resetText)}` : "")}</span>`
         : cueQuotaLabel
@@ -15512,8 +15520,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       ${
         groupSearchOpen
           ? `<div class="chat-search-bar">
-              <input id="group-search-input" class="chat-search-input" placeholder="${tHtml("搜索当前群聊消息内容或成员名称…")}" value="${escapeHtml(groupSearchQuery)}" />
-              ${groupQ ? `<span class="chat-search-count">${tHtml("匹配 {0} / {1}", page.visible, page.total)}</span>` : ""}
+              <input id="group-search-input" class="chat-search-input" aria-label="${tHtml("搜索当前群聊消息内容或成员名称…")}" placeholder="${tHtml("搜索当前群聊消息内容或成员名称…")}" value="${escapeHtml(groupSearchQuery)}" />
+              ${groupQ ? `<span class="chat-search-count" role="status">${tHtml("匹配 {0} / {1}", page.visible, page.total)}</span>` : ""}
               <button id="group-search-clear-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
             </div>`
           : ""
@@ -18903,6 +18911,37 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  // A tap on a suggestion can blur the editor before the tap is delivered.
+  // Keep the grace period for that tap, but don't let it close a new menu
+  // if the editor regains focus during a keyboard or viewport change.
+  const dismissOnComposerBlur = (input: HTMLTextAreaElement, panel: HTMLElement, hide: () => void) => {
+    let timer: number | undefined;
+    const cancel = () => window.clearTimeout(timer);
+    const schedule = () => {
+      cancel();
+      timer = window.setTimeout(() => {
+        if (input.isConnected && document.activeElement !== input && !panel.contains(document.activeElement)) hide();
+      }, 120);
+    };
+    input.addEventListener("focus", cancel);
+    input.addEventListener("blur", schedule);
+    panel.addEventListener("focusin", cancel);
+    panel.addEventListener("focusout", schedule);
+  };
+
+  const onComposerChoice = (button: HTMLButtonElement, insert: () => void) => {
+    // Keep the editing caret while clicking. Switch Control and keyboard
+    // activation may send only a click. Insertion detaches the old button.
+    button.addEventListener("mousedown", (ev) => {
+      if (ev.button !== 0) return;
+      ev.preventDefault();
+      insert();
+    });
+    button.addEventListener("click", () => {
+      if (button.isConnected) insert();
+    });
+  };
+
   const bindSlashTemplateMenu = (
     inputEl: HTMLTextAreaElement | null,
     menuEl: HTMLElement | null,
@@ -18943,13 +18982,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       if (activeIdx >= filtered.length) activeIdx = 0;
       if (activeIdx < 0) activeIdx = filtered.length - 1;
+      const heading = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album"
+        ? `${ICON_TEMPLATE}<span>${tHtml("Prompt 快捷指令模板")}</span><span class="tidal-insert-hint">${tHtml("点选插入")} <b>${activeIdx + 1}/${filtered.length}</b></span>`
+        : tHtml("快捷指令模板（↑↓选择 · Enter插入）");
       menuEl.innerHTML =
-        `<div class="group-mention-group-title">${tHtml("快捷指令模板（↑↓选择 · Enter插入）")}</div>` +
+        `<div class="group-mention-group-title">${heading}</div>` +
         filtered
           .map(
             (t, i) => `
           <button class="group-mention-item ${i === activeIdx ? "active" : ""}" data-slash-idx="${i}" type="button">
-            <span class="group-mention-item-label">/${escapeHtml(t.shortcut)} · ${escapeHtml(t.title)}</span>
+            <span class="group-mention-item-label"><span class="tidal-shortcut">/${escapeHtml(t.shortcut)}</span> · ${escapeHtml(t.title)}</span>
             <span class="group-mention-item-sub">${escapeHtml(t.content.slice(0, 48))}</span>
           </button>
         `
@@ -18957,8 +18999,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           .join("");
       menuEl.hidden = false;
       menuEl.querySelectorAll<HTMLButtonElement>("[data-slash-idx]").forEach((btn) => {
-        btn.addEventListener("mousedown", (ev) => {
-          ev.preventDefault();
+        onComposerChoice(btn, () => {
           const idx = Number(btn.dataset.slashIdx ?? "-1");
           if (idx >= 0) applyCandidate(idx);
         });
@@ -19002,9 +19043,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
     inputEl?.addEventListener("input", sync);
     inputEl?.addEventListener("click", sync);
-    inputEl?.addEventListener("blur", () => {
-      window.setTimeout(hide, 120);
-    });
+    if (inputEl && menuEl) dismissOnComposerBlur(inputEl, menuEl, hide);
 
     return {
       isOpen: () => Boolean(menuEl && !menuEl.hidden && filtered.length > 0),
@@ -19045,7 +19084,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const mentionMenuEl = document.querySelector<HTMLElement>("#group-mention-menu");
     const targetHintEl = document.querySelector<HTMLElement>("#group-target-hint");
 
-    type MentionCandidate = { label: string; sub: string; insert: string; groupLabel?: string };
+    type MentionCandidate = {
+      label: string; sub: string; insert: string; groupLabel?: string; member?: AccountKey;
+    };
     const composerMembers = (activeGroup?.members ?? []).map((m) => ({
       key: m,
       alias: resolveMemberMeta(state, m).alias,
@@ -19096,6 +19137,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
                       : cat.label,
                 insert: disambig,
                 groupLabel: cat.label,
+                member: m,
               };
             })
           ),
@@ -19232,6 +19274,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             prevGroup = c.groupLabel;
             headerHtml = `<div class="group-mention-group-title">${escapeHtml(c.groupLabel)}</div>`;
           }
+          let portrait = "";
+          if (isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album") {
+            // Resolve by provider and UUID. Aliases can coincide and filtering changes indices.
+            const meta = c.member ? resolveMemberMeta(state, c.member) : null;
+            portrait = meta
+              ? renderMemberAvatarNode(state, meta.acc, meta.alias, "tidal-mention-avatar", meta.ext?.kind)
+              : `<span class="tidal-mention-avatar all" aria-hidden="true">${ICON_GROUP}</span>`;
+          }
           return `
             ${headerHtml}
             <button
@@ -19239,7 +19289,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
               data-mention-idx="${i}"
               type="button"
             >
-              <span class="group-mention-item-label">@${escapeHtml(c.label)}</span>
+              ${portrait}<span class="group-mention-item-label">@${escapeHtml(c.label)}</span>
               <span class="group-mention-item-sub">${escapeHtml(c.sub)}</span>
             </button>
           `;
@@ -19247,8 +19297,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         .join("");
       mentionMenuEl.hidden = false;
       mentionMenuEl.querySelectorAll<HTMLButtonElement>("[data-mention-idx]").forEach((btn) => {
-        btn.addEventListener("mousedown", (ev) => {
-          ev.preventDefault();
+        onComposerChoice(btn, () => {
           const idx = Number(btn.dataset.mentionIdx ?? "-1");
           if (idx >= 0) applyMentionCandidate(idx);
         });
@@ -19306,9 +19355,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     groupInputEl.addEventListener("click", () => {
       syncMentionMenu();
     });
-    groupInputEl.addEventListener("blur", () => {
-      window.setTimeout(hideMentionMenu, 120);
-    });
+    if (mentionMenuEl) dismissOnComposerBlur(groupInputEl, mentionMenuEl, hideMentionMenu);
     groupInputEl.addEventListener("dragover", (ev) => {
       ev.preventDefault();
     });

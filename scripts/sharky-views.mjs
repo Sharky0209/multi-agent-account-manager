@@ -195,9 +195,129 @@ async function verifyContactsAndProfile(open, platform) {
   console.log(JSON.stringify({suite:"contacts and profile",platform,widths,languages:2,touch}));
 }
 
+async function verifyChatMenus(open,shot,platform) {
+  // Use real input, pan-safe taps and keyboard navigation. The fixture supplies
+  // only local accounts and messages. No commands reach an external service.
+  const widths=[320,390,844];
+  const touch=platform==="android"?48:44;
+  for(const group of [true,false]){
+    const type=group?"group":"direct";
+    const page=await open(platform,group,390,844,group);
+    if(!group){
+      await page.locator('[data-switch-uuid="sample-0"]').first().tap();
+      const portrait=page.locator(".tidal-direct-portrait img");
+      await portrait.waitFor();
+      assert.equal(await portrait.getAttribute("src"),await page.locator(".group-msg-avatar img.cue-direct-avatar").first().getAttribute("src"));
+      const quota=page.locator(".cue-direct-sub .wx-quota-text-wide");
+      assert.match(await quota.innerText(),/日18% 周26%/);
+      assert.ok(await page.locator(".cue-direct-sub .wx-quota-reset").isVisible());
+    }
+    const editor=page.locator(group?"#group-chat-input":"#cue-direct-input");
+    await editor.waitFor();
+    await page.locator("#"+type+"-search-toggle-btn").tap();
+    const find=page.locator("#"+type+"-search-input");
+    await find.fill(group?"灯塔":"相机");
+    await page.locator('.chat-search-count[role="status"]').waitFor();
+    assert.equal(await page.locator(".group-messages .group-msg").count(),1);
+    await shot(page,"tidal-"+type+"-find");
+    await find.fill("<潮汐> & ...");
+    await page.locator(".group-empty-chat").waitFor();
+    assert.match(await page.locator(".group-empty-desc").innerText(),/<潮汐> &/);
+    await page.locator("#"+type+"-search-clear-btn").tap();
+    assert.equal(await find.count(),0);
+    assert.ok(await page.locator(".group-messages .group-msg").count()>1);
+    await page.evaluate(()=>window.__testSnapshot("shortcuts"));
+    // Both popovers must stay in the reduced visual viewport while composing.
+    for(const width of widths){
+      const height=width===844?390:812;
+      await page.setViewportSize({width,height});
+      await editor.fill("/");
+      if(width===320){
+        await page.evaluate(()=>{
+          Object.defineProperty(visualViewport,"height",{value:349,configurable:true});
+          Object.defineProperty(visualViewport,"offsetTop",{value:8,configurable:true});
+          visualViewport.dispatchEvent(new Event("resize"));
+        });
+        await page.locator("html.sharky-typing").waitFor();
+      }
+      const menu=page.locator("#"+type+"-slash-menu");
+      await menu.waitFor();
+      assert.equal(await menu.locator("[data-slash-idx]").count(),7);
+      if(width===390){
+        await editor.evaluate(el=>{
+          el.blur();
+          el.focus({preventScroll:true});
+          el.dispatchEvent(new Event("input",{bubbles:true}));
+        });
+        // Cross the old 120ms blur deadline, not just the animation frame.
+        await page.waitForTimeout(160);
+        assert.ok(await menu.isVisible(),"Reopened list was dismissed by an earlier blur");
+      }
+      await editor.press("ArrowUp");
+      const last=menu.locator('[data-slash-idx="6"].active');
+      await last.waitFor();
+      await page.evaluate(()=>Promise.all(document.getAnimations().filter(a=>a.effect?.getTiming().iterations===1)
+        .map(a=>a.finished.catch(()=>{}))));
+      const bad=await last.evaluate((el,min)=>{
+        const box=e=>e.getBoundingClientRect();
+        const row=box(el), panel=box(el.closest(".slash-menu")),view=visualViewport;
+        const targets=document.querySelectorAll(".group-input-row button,.cue-direct-header button,.slash-menu:not([hidden]) button");
+        const small=[...targets].filter(e=>box(e).height<min-.5||box(e).width<min-.5).map(e=>e.id||e.className);
+        const hit=document.elementFromPoint(row.left+row.width/2,row.top+row.height/2);
+        if(!el.contains(hit))small.push("obscured choice");
+        if(panel.top<view.offsetTop-1 || panel.bottom>view.height+view.offsetTop ||
+          panel.left<0 || panel.right>innerWidth || row.bottom>panel.bottom+1 || row.top<panel.top-1)small.push("viewport");
+        if([...document.querySelectorAll(".cue-direct-header,.group-input-row,.slash-menu:not([hidden])")].some(e=>e.scrollWidth>e.clientWidth+1))
+          small.push("overflow");
+        return small;
+      },touch);
+      assert.deepEqual(bad,[],type+" "+width+" missing touch targets: "+bad);
+      if(width===390)await shot(page,"tidal-"+type+"-commands");
+      assert.equal(await menu.locator(".tidal-insert-hint b").innerText(),"7/7");
+      if(width===320)await last.tap();
+      else if(width===844){
+        await last.focus();
+        await page.waitForTimeout(160);
+        await last.press("Enter"); // click without a preceding mouse event
+      } else await editor.press("Enter");
+      assert.equal(await editor.inputValue(),"对照目标与结果，说明偏差和下次行动。");
+      assert.ok(await menu.isHidden());
+      if(group){
+        await editor.fill("@");
+        const candidates=page.locator("#group-mention-menu");
+        await candidates.waitFor();
+        assert.equal(await candidates.locator("img.avatar-photo").count(),4);
+        if(width===390)await shot(page,"tidal-mentions");
+        await editor.fill("@鲸");
+        const only=candidates.locator("[data-mention-idx]");
+        assert.equal(await only.count(),1);
+        const expected=await page.evaluate(()=>window.__reviewRows[8].avatar);
+        assert.equal(await only.locator("img").getAttribute("src"),expected);
+        if(width===844)await only.evaluate(el=>el.click());
+        else await only.tap();
+        assert.match(await editor.inputValue(),/^@.*鲸歌 /);
+      }
+      await editor.fill("");
+      if(width===320){
+        await page.evaluate(()=>{
+          document.activeElement?.blur();
+          delete visualViewport.height;
+          delete visualViewport.offsetTop;
+          visualViewport.dispatchEvent(new Event("resize"));
+        });
+        await page.locator("html.sharky-typing").waitFor({state:"detached"});
+      }
+    }
+    assert.equal(await page.evaluate(()=>window.__sharkyCalls.filter(c=>c.cmd.startsWith("send_")).length),0);
+    await page.close();
+  }
+  console.log(JSON.stringify({suite:"conversation controls",platform,widths,touch,templates:7,members:4}));
+}
+
 export async function verifyMobileViews(open, shot, platform) {
   await verifySavedSkin(open,platform);
   await verifyContactsAndProfile(open,platform);
+  await verifyChatMenus(open,shot,platform);
   if (platform==="ios") await verifyInsets(open);
   await verifyTidalUI(open,shot,platform);
   for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {
