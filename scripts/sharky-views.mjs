@@ -437,6 +437,9 @@ export async function verifyMobileViews(open, shot, platform) {
   await verifyContactsAndProfile(open,platform);
   await verifyChatMenus(open,shot,platform);
   await verifyDashboard(open,shot,platform);
+  await verifyAccountSheet(open,shot,platform);
+  await verifyGroupPicker(open,shot,platform);
+  await verifyNarrowRelay(open,shot,platform);
   if (platform==="ios") await verifyInsets(open);
   await verifyTidalUI(open,shot,platform);
   for (const [width, height, bottom] of [[390,844,34],[360,760,0],[768,1024,20],[844,390,21]]) {
@@ -745,4 +748,340 @@ async function verifyTidalUI(open, shot, platform) {
   await p.close();
   console.log(JSON.stringify({suite:"tidal-album mobile",platform,pin:"independent",homeWidths:4,
     englishWidths:6,settingsWidths:6,accentCases:11,themeModes:3,motionModes:2,quotaStates:4}));
+}
+
+// All account input is synthetic (local theme preferences). The browser has
+// no real credentials and the IPC observer must see no writes on invalid input.
+async function verifyAccountSheet(open,shot,platform) {
+  const touch=platform==="android"?48:44;
+  const page=await open(platform,false,390,844,true);
+  const sizes=[[320,665],[360,744],[390,844],[430,932],[768,1024],[844,390]];
+  const settle=()=>page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done()))));
+  const check=async (kind,keyboard=false)=>{
+    const errors=await page.evaluate(({kind,touch,keyboard})=>{
+      const issues=[];
+      const root=document.querySelector(kind==="quick"?".mobile-quick-menu":".tidal-account-sheet");
+      const rect=n=>n.getBoundingClientRect();
+      const v=window.visualViewport;
+      const top=keyboard?v.offsetTop:0,end=keyboard?v.height+top:innerHeight;
+      const within=n=>rect(n).top>=top-1 && rect(n).bottom<=end+1 && rect(n).left>=-1 && rect(n).right<=innerWidth+1;
+      if(!root || !within(root))return [["sheet",rect(root).toJSON(),top,end]];
+      for(const item of [root,...root.querySelectorAll(".tidal-account-fields,.modal-footer,.settings-tabs,.cookie-import-section,.sharky-batch-row,.mobile-quick-item")]){
+        if(item.scrollWidth>item.clientWidth+1)issues.push([item.className,item.scrollWidth,item.clientWidth]);
+      }
+      for(const el of root.querySelectorAll('button:not([hidden]),.modal-input,textarea')){
+        const r=rect(el);
+        if(!r.width || !r.height)continue;
+        if(r.width<touch-.5 || r.height<touch-.5)issues.push(["size",el.id||el.className,r.width,r.height]);
+      }
+      for(const el of root.querySelectorAll(".modal-footer button,.settings-tabs button")){
+        const r=rect(el);
+        if(!within(el) || !el.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2)))issues.push(["button",el.id||el.className,r.y,r.height]);
+      }
+      if(kind!=="quick"){
+        const panel=root.querySelector(".tidal-account-fields");
+        const confirm=root.querySelector("#modal-confirm-btn");
+        if(rect(panel).height<72 || rect(panel).bottom>rect(confirm).top)issues.push(["scroll space",rect(panel).height]);
+        if(keyboard){
+          const cursor=rect(document.activeElement);
+          if(cursor.top<rect(panel).top-1 && cursor.bottom>rect(panel).bottom+1)issues.push(["field taller than available area",cursor.height]);
+          if(cursor.top>=rect(panel).bottom || cursor.bottom<=rect(panel).top)issues.push(["lost focus"]);
+        }
+      }
+      return issues;
+    },{kind,touch,keyboard});
+    assert.deepEqual(errors,[],kind+" "+page.viewportSize().width+" "+JSON.stringify(errors.slice(0,3)));
+  };
+  const plus=page.locator("#mobile-quick-menu-btn");
+  await plus.focus();
+  await page.keyboard.press("Enter");
+  await page.locator(".mobile-quick-item:focus").waitFor();
+  await page.keyboard.press("End");
+  assert.ok(await page.locator('[data-quick-action="sync"]').evaluate(el=>el===document.activeElement));
+  await page.keyboard.press("Escape");
+  await page.locator("#account-actions").waitFor({state:"detached"});
+  assert.equal(await plus.getAttribute("aria-expanded"),"false");
+  for(const locale of ["zh-CN","en"]){
+    await page.evaluate(lang=>{localStorage.setItem("maam_language",lang);localStorage.setItem("sharky_theme_mode",lang==="en"?"light":"dark");},locale);
+    await page.reload();
+    await plus.tap();
+    await page.locator("#account-actions").waitFor();
+    await page.evaluate(()=>Promise.all(document.querySelector("#account-actions").getAnimations().map(a=>a.finished)));
+    for(const [width,height] of sizes){
+      await page.setViewportSize({width,height});
+      await settle();
+      await check("quick");
+      const last=page.locator("#account-actions .mobile-quick-item").last();
+      await last.scrollIntoViewIfNeeded();
+      assert.equal(await last.evaluate(el=>{const b=el.getBoundingClientRect();return el.contains(document.elementFromPoint(b.left+b.width/2,b.top+b.height/2));}),true);
+    }
+    await page.setViewportSize({width:390,height:844});
+    await page.locator('#account-actions [data-quick-add-provider="muse"]').tap();
+    await page.locator(".tidal-account-sheet").waitFor();
+    await page.evaluate(()=>Promise.all(document.querySelector(".tidal-account-sheet").getAnimations().map(a=>a.finished)));
+    for(const mode of ["single","batch"]){
+      await page.locator('[data-add-mode="'+mode+'"]').tap();
+      await page.locator('[data-add-mode="'+mode+'"][aria-pressed="true"]').waitFor();
+      for(const [width,height] of sizes) {
+        await page.setViewportSize({width,height});
+        await settle();
+        await check(mode);
+      }
+      await page.setViewportSize({width:320,height:665});
+      if(mode==="single"){
+        const zone=page.locator("#modal-timezone-input");
+        const utc=page.locator('[data-timezone-preset="UTC"]');
+        await utc.tap();
+        assert.equal(await zone.inputValue(),"UTC");
+        assert.equal(await utc.getAttribute("aria-pressed"),"true");
+        await zone.fill("Asia/Shanghai");
+        assert.equal(await page.locator('[data-timezone-preset="Asia/Shanghai"]').getAttribute("aria-pressed"),"true");
+      }
+    }
+    const area=page.locator("#modal-batch-cookie-input");
+    await area.fill("海面----theme=dark");
+    await page.evaluate(()=>{
+      Object.defineProperty(visualViewport,"height",{value:339,configurable:true});
+      Object.defineProperty(visualViewport,"offsetTop",{value:8,configurable:true});
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+    await page.locator("html.ios-kb-open").waitFor();
+    await settle();
+    await check("keyboard",true);
+    assert.equal(await area.inputValue(),"海面----theme=dark");
+    await page.evaluate(()=>{
+      document.activeElement.blur();
+      delete visualViewport.height;delete visualViewport.offsetTop;
+      visualViewport.dispatchEvent(new Event("resize"));
+    });
+    await page.locator("html.ios-kb-open").waitFor({state:"detached"});
+    const entries=Array.from({length:101},(_,idx)=>"Test "+idx+"----theme=sample-"+idx);
+    await area.fill(entries.join("\n"));
+    await page.locator("#modal-confirm-btn").tap();
+    await page.locator("#modal-error-box").waitFor();
+    assert.match(await page.locator("#modal-error-box").innerText(),/100/);
+    assert.equal(await page.evaluate(()=>window.__sharkyCalls.filter(c=>c.cmd==="batch_import_accounts").length),0);
+    await area.fill(entries.slice(0,100).join("\n"));
+    await page.locator("#modal-confirm-btn").tap();
+    await page.locator("#batch-results .sharky-batch-row").first().waitFor();
+    assert.equal(await page.locator(".sharky-batch-row").count(),100);
+    await check("results");
+    const rows=page.locator("#batch-results");
+    assert.doesNotMatch(await rows.innerText(),/theme=sample/);
+    const last=rows.locator(".sharky-batch-row").last();
+    await last.scrollIntoViewIfNeeded();
+    assert.ok(await last.evaluate(el=>el.getBoundingClientRect().bottom<=document.querySelector(".tidal-account-fields").getBoundingClientRect().bottom+1));
+    await area.focus();
+    await page.evaluate(()=>window.__testSnapshot("batchChecked"));
+    await rows.locator(".sharky-batch-row.error").first().waitFor();
+    if(locale==="en")assert.match(await rows.innerText(),/quota request returned HTTP 503/);
+    assert.ok(await area.evaluate(el=>document.activeElement===el));
+    await page.locator("#modal-confirm-btn").tap();
+    await page.locator(".tidal-account-sheet").waitFor({state:"detached"});
+    await page.locator('[data-mobile-tab="contacts"]').tap();
+    await page.locator('[data-rename-uuid="sample-5"]').first().tap();
+    await page.locator(".dedicated-hint").waitFor();
+    await page.evaluate(()=>Promise.all(document.querySelector(".tidal-account-sheet").getAnimations().map(a=>a.finished)));
+    assert.match(await page.locator(".tidal-account-sheet").innerText(),/America\/Denver/);
+    for(const [width,height] of sizes) {
+      await page.setViewportSize({width,height});
+      await settle();
+      await check("rename");
+      if(width===390&&locale==="zh-CN")await shot(page,"tidal-account-rename");
+    }
+    await page.locator("#modal-cancel-btn").tap();
+    assert.equal(await page.evaluate(()=>window.__sharkyCalls.filter(c=>/remove_account|clear_account|rename_account|test_proxy/.test(c.cmd)).length),0);
+  }
+  await page.close();
+  console.log(JSON.stringify({suite:"account sheet",platform,touch,widths:sizes.map(([w])=>w),max:100,tooMany:101}));
+}
+
+// The modal must never contain an invisible selection. Exercise the real
+// manager controls and check the exact keys at the offline IPC boundary.
+async function verifyGroupPicker(open, shot, platform) {
+  const touch = platform==="ios" ? 44 : 48;
+  const sizes=[[320,665],[360,744],[390,844],[430,932],[768,1024],[844,390]];
+  const page=await open(platform,false,390,844,true);
+  const show=async p=>{
+    await p.locator(".tidal-member-sheet").waitFor();
+    await p.evaluate(()=>Promise.all(document.querySelector(".tidal-member-sheet").getAnimations().map(a=>a.finished)));
+  };
+  const create=async()=>{
+    await page.locator("#mobile-quick-menu-btn").tap();
+    await page.locator('[data-quick-action="create-group"]').tap();
+    await show(page);
+  };
+  const check=async(p,keyboard=false)=>{
+    const problems=await p.evaluate(async ({touch,keyboard})=>{
+      await new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done)));
+      const issues=[];
+      const root=document.querySelector(".tidal-member-sheet");
+      const rect=e=>e.getBoundingClientRect(), vv=visualViewport;
+      const low=keyboard?vv.offsetTop:0, high=keyboard?low+vv.height:innerHeight;
+      const list=root.querySelector(".group-member-picker");
+      const bar=rect(root.querySelector(".modal-footer"));
+      if (rect(list).height<touch || rect(list).bottom>bar.top+1) issues.push(["list",rect(list).height]);
+      for (const el of [root,list,root.querySelector(".group-picker-head-row"),root.querySelector(".modal-footer")]){
+        if(el.scrollWidth>el.clientWidth+1 || rect(el).top<low-1 || rect(el).bottom>high+1)
+          issues.push([el.className,el.scrollWidth,el.clientWidth,rect(el).y,rect(el).bottom,low,high]);
+      }
+      for(const el of root.querySelectorAll("button,input")){
+        const b=rect(el);
+        if(b.width<touch-.5 || b.height<touch-.5) issues.push(["size",el.id||el.className,b.width,b.height]);
+        if(list.contains(el)) continue;
+        if(!el.contains(document.elementFromPoint(b.x+b.width/2,b.y+b.height/2)))issues.push(["covered",el.id]);
+      }
+      const selected=root.querySelectorAll('[data-toggle-group-member][aria-pressed="true"]');
+      if(!root.querySelector("#group-selection-count").textContent.includes(selected.length+"/30") ||
+         root.querySelector("#modal-confirm-btn").disabled!==(selected.length===0)) issues.push(["count",selected.length]);
+      return issues;
+    },{touch,keyboard});
+    assert.deepEqual(problems,[],p.viewportSize().width+" "+JSON.stringify(problems.slice(0,3)));
+  };
+  const option=(p,id)=>p.locator('[data-toggle-group-member][data-member-uuid="'+id+'"]');
+  const name=page.locator("#modal-group-name-input");
+  const submit=page.locator("#modal-confirm-btn");
+  for (const lang of ["zh-CN","en"]){
+    await page.evaluate(l=>{localStorage.setItem("maam_language",l);localStorage.setItem("sharky_theme_mode",l==="en"?"light":"dark")},lang);
+    await page.reload();
+    await create();
+    assert.equal(await page.locator(".group-member-picker img.avatar-photo").count(),8);
+    assert.equal(await option(page,"sample-5").count()+await option(page,"sample-7").count(),0);
+    await check(page);
+    await name.fill("海岸观察 · 第七组");
+    if(platform==="ios" && lang==="zh-CN"){
+      await page.evaluate(()=>{
+        Object.defineProperty(visualViewport,"height",{value:339,configurable:true});
+        Object.defineProperty(visualViewport,"offsetTop",{value:8,configurable:true});
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      await page.locator("html.ios-kb-open").waitFor();
+      await check(page,true);
+      assert.ok(await name.evaluate(e=>e===document.activeElement));
+      await page.evaluate(()=>{
+        document.activeElement.blur();
+        delete visualViewport.height;delete visualViewport.offsetTop;
+        visualViewport.dispatchEvent(new Event("resize"));
+      });
+      await page.locator("html.ios-kb-open").waitFor({state:"detached"});
+    }
+    await option(page,"sample-0").tap();
+    await option(page,"sample-4").focus();
+    await page.keyboard.press("Space");
+    assert.equal(await option(page,"sample-4").getAttribute("aria-pressed"),"true");
+    if(lang==="zh-CN")await shot(page,"group-roster");
+    for(const [width,height] of sizes){
+      await page.setViewportSize({width,height});
+      await check(page);
+      await option(page,"sample-9").scrollIntoViewIfNeeded();
+      assert.ok(await option(page,"sample-9").evaluate(el=>{
+        const r=el.getBoundingClientRect();return el.contains(document.elementFromPoint(r.x+15,r.y+r.height/2));
+      }));
+    }
+    await page.setViewportSize({width:390,height:844});
+    await option(page,"sample-9").tap();
+    await page.evaluate(()=>window.__testSnapshot("avatar"));
+    await check(page);
+    assert.equal(await name.inputValue(),"海岸观察 · 第七组");
+    await submit.tap();
+    await page.locator(".tidal-member-sheet").waitFor({state:"detached"});
+    const calls=await page.evaluate(()=>window.__sharkyCalls.filter(m=>m.cmd==="create_group_chat"));
+    assert.deepEqual(calls.map(m=>m.args),[{name:"海岸观察 · 第七组",members:[0,4,9].map(i=>({providerId:i===9?"dot":"muse",uuid:"sample-"+i}))}]);
+  }
+  await page.reload();
+  await page.evaluate(()=>window.__testSnapshot("roster"));
+  await create();
+  await check(page);
+  await option(page,"study#viewer").tap();
+  await option(page,"desk-30").tap();
+  const api=page.locator('.group-member-list [data-member-provider="api"]');
+  assert.equal(await api.count(),30);
+  // Simulate a long selection without varying scrolling latency 28 times.
+  await api.evaluateAll(rows=>rows.slice(0,28).forEach(e=>e.click()));
+  await option(page,"desk-28").tap();
+  await page.locator("#modal-error-box").waitFor();
+  await check(page);
+  assert.equal(await option(page,"desk-28").getAttribute("aria-pressed"),"false");
+  await option(page,"desk-27").tap();
+  assert.equal(await page.locator("#modal-error-box").count(),0);
+  await submit.tap();
+  await page.locator(".tidal-member-sheet").waitFor({state:"detached"});
+  const mixed=await page.evaluate(()=>window.__sharkyCalls.find(m=>m.cmd==="create_group_chat").args.members);
+  assert.deepEqual(mixed.slice(0,2),[{providerId:"cue",uuid:"study#viewer"},{providerId:"cli",uuid:"desk-30"}]);
+  assert.equal(mixed.filter(m=>m.providerId==="api").length,27);
+  await page.reload();
+  await page.evaluate(()=>window.__testSnapshot("emptyRoster"));
+  await create();
+  await page.locator(".group-picker-empty").waitFor();
+  assert.ok(await submit.isDisabled());
+  await page.locator("#modal-cancel-btn").tap();
+  await page.close();
+  const edit=await open(platform,true,390,844,true);
+  await edit.locator("#mobile-group-tools-toggle-btn").tap();
+  await edit.locator("#group-edit-members-btn").tap();
+  await show(edit);
+  await check(edit);
+  assert.equal(await edit.locator(".group-previous-members .selected img.avatar-photo").count(),1);
+  assert.equal(await edit.locator('[data-toggle-group-member][aria-pressed="true"]').count(),4);
+  await shot(edit,"group-edit");
+  await option(edit,"sample-7").tap();
+  await edit.locator("#modal-group-name-input").fill("清单核对");
+  await check(edit);
+  await edit.locator("#modal-confirm-btn").tap();
+  await edit.locator(".tidal-member-sheet").waitFor({state:"detached"});
+  const saved=await edit.evaluate(()=>window.__sharkyCalls.filter(m=>m.cmd==="update_group_chat").map(m=>m.args));
+  assert.deepEqual(saved,[{name:"清单核对",groupId:"coast",members:[0,8,9].map(i=>({providerId:i?"dot":"muse",uuid:"sample-"+i}))}]);
+  await edit.close();
+  console.log(JSON.stringify({suite:"group picker",platform,widths:sizes.map(a=>a[0]),languages:2,touch,limit:30}));
+}
+
+// At 320 CSS pixels a template name and the English hop label used to
+// cover the last mode. Check hit testing, not just the width of the bar.
+async function verifyNarrowRelay(open, shot, platform) {
+  const p = await open(platform, true, 320, 668, true);
+  const touch = platform === "ios" ? 44 : 48;
+  await p.evaluate(() => {
+    localStorage.setItem("maam_language", "en");
+    localStorage.setItem("sharky_theme_mode", "light");
+  });
+  await p.reload();
+  await p.locator(".group-messages").waitFor();
+  await p.evaluate(() => document.fonts.ready);
+  const tools = p.locator("#mobile-group-tools-toggle-btn");
+  await tools.tap();
+  assert.equal(await tools.getAttribute("aria-expanded"), "true");
+  const targets = await p.locator("#mobile-group-tools :is(.group-member-chip,.wx-mob-group-ops button)").evaluateAll(
+    buttons => buttons.map(b => b.getBoundingClientRect().height));
+  assert.ok(targets.length >= 5 && Math.min(...targets) >= touch - 0.5);
+  await p.locator("#group-new-topic-btn").tap();
+  await p.locator("#group-new-topic-cancel-btn").tap();
+  await tools.tap();
+  assert.equal(await tools.getAttribute("aria-expanded"), "false");
+
+  const summary = p.locator(".sharky-flow-options summary");
+  const expand = async () => {
+    if (!await p.locator(".sharky-flow-options[open]").count()) await summary.tap();
+  };
+  await p.evaluate(() => window.__testSnapshot("template"));
+  await expand();
+  await p.locator("#group-relay-template-select").selectOption("verify");
+  await p.locator('[data-workflow-mode="a2a_relay"][aria-pressed="true"]').waitFor();
+  await expand();
+  assert.equal(await p.locator("[data-relay-hops]").count(), 6);
+  await p.locator('[data-relay-hops="0"]').tap();
+  await p.locator('[data-relay-hops="0"][aria-pressed="true"]').waitFor({state:"attached"});
+  assert.match(await summary.getAttribute("aria-label"), /No limit/);
+  assert.equal(await summary.locator(".tidal-template-mark").innerText(), "Template");
+  const buttons = await p.locator(".workflow-mode-btn[data-workflow-mode],.sharky-flow-options summary").evaluateAll(
+    controls => controls.map(b => {
+      const r = b.getBoundingClientRect();
+      return {left:r.left, right:r.right, height:r.height, hit:b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))};
+    }));
+  assert.equal(buttons.length, 5);
+  buttons.forEach(({left,right,height,hit}, i) => {
+    assert.ok(hit && height >= touch - 0.5 && left >= (buttons[i-1]?.right ?? 0) - 0.5 && right <= 320, JSON.stringify(buttons));
+  });
+  await shot(p, "group-relay-narrow-en");
+  await p.close();
+  console.log(JSON.stringify({suite:"compact relay",platform,width:320,touch,modes:4,unlimited:true}));
 }

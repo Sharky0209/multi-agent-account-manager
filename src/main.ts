@@ -28,6 +28,8 @@ import "./sharky-tidal-conversations.css";
 import "./sharky-tidal-board.css";
 import "./sharky-tidal-settings.css";
 import "./sharky-tidal-dashboard.css";
+import "./sharky-tidal-accounts.css";
+import "./sharky-tidal-members.css";
 
 // Keep the old review URL as a non-persistent preview, distinct from Settings.
 const sharkyUiPreviewParam = new URLSearchParams(location.search).get("sharky-ui-preview");
@@ -3547,6 +3549,7 @@ let suppressStateChangedRenderDuringSetModal = false;
 let modalOverlayScrollTop = 0;
 let groupMemberPickerScrollTop = 0;
 let modalCardScrollTop = 0;
+let accountFieldsResize: ResizeObserver | null = null;
 let lastRenderedModalKind: ModalMode["kind"] = "none";
 let modalInnerScrollTops: Record<string, number> = {};
 const MODAL_INNER_SCROLL_SELECTORS = [
@@ -7209,7 +7212,7 @@ function saveScrollPosition(preserveModalScroll = true): void {
     if (pickerEl) {
       groupMemberPickerScrollTop = pickerEl.scrollTop;
     }
-    const modalCardEl = document.querySelector<HTMLElement>(".modal-card");
+    const modalCardEl = document.querySelector<HTMLElement>(".tidal-account-fields") ?? document.querySelector<HTMLElement>(".modal-card");
     if (modalCardEl) {
       modalCardScrollTop = modalCardEl.scrollTop;
     }
@@ -7261,7 +7264,7 @@ function restoreScrollPosition(): void {
     if (pickerEl) {
       pickerEl.scrollTop = groupMemberPickerScrollTop;
     }
-    const modalCardEl = document.querySelector<HTMLElement>(".modal-card");
+    const modalCardEl = document.querySelector<HTMLElement>(".tidal-account-fields") ?? document.querySelector<HTMLElement>(".modal-card");
     if (modalCardEl) {
       modalCardEl.scrollTop = modalCardScrollTop;
     }
@@ -9003,6 +9006,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "add" || modal.kind === "rename") {
     const creating = modal.kind === "add";
+    const tide = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album";
     const saving = Boolean(modal.saving);
     const proxyTesting = Boolean(modal.proxyTesting);
     const supportsProxy = supportsAccountProxy(platform);
@@ -9052,16 +9056,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           })),
         ]
       : [];
+    const logo = renameAcc ? state.providers.find(p => p.id === renameAcc.providerId) : targetProvider;
     return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card">
-          <div class="modal-title">${title}</div>
+      <div class="${modalOverlayClass()}${tide ? " tidal-account-overlay" : ""}" role="dialog" aria-modal="true" aria-labelledby="account-dialog-title">
+        <div class="modal-card${tide ? " tidal-account-sheet" : ""}">
+          <div id="account-dialog-title" class="modal-title">${tide && logo ? renderProviderLogo(logo, "sheet-provider") : ""}${title}</div>
           ${creating ? `
-            <div class="settings-tabs" role="tablist" style="margin-bottom:10px;">
-              <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
-              <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
+            <div class="settings-tabs" role="group" aria-label="${tHtml("添加方式")}" style="margin-bottom:10px;">
+              <button class="settings-tab-btn${!isBatch ? " active" : ""}" type="button" data-add-mode="single" aria-pressed="${!isBatch}" ${saving ? "disabled" : ""}>${tHtml("单个创建")}</button>
+              <button class="settings-tab-btn${isBatch ? " active" : ""}" type="button" data-add-mode="batch" aria-pressed="${isBatch}" ${saving ? "disabled" : ""}>${tHtml("批量导入 Cookie")}</button>
             </div>
           ` : ""}
+          ${tide ? '<div class="tidal-account-fields">' : ""}
+          ${!isBatch && tide ? `<label class="modal-desc" for="modal-alias-input">${tHtml("备注名称")}</label>` : ""}
           ${!isBatch ? `<input id="modal-alias-input" class="modal-input" maxlength="60" placeholder="${aliasPlaceholder}" aria-label="${tHtml("备注名称")}" value="${escapeHtml(modal.draft)}" ${saving ? "disabled" : ""} />` : ""}
           ${dedicated ? `<div class="dedicated-hint">
             <strong>Denver · ${tHtml("专用节点")}</strong>
@@ -9101,7 +9108,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                 : `
                   <label class="modal-desc" for="modal-proxy-input">${dedicated ? tHtml("专用代理（HTTP / HTTPS / SOCKS5）") : tHtml("独立代理（HTTP / HTTPS / SOCKS5，留空使用系统网络）")}</label>
                   <div class="proxy-input-row">
-                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
+                    <input id="modal-proxy-input" class="modal-input" maxlength="512" placeholder="${tide ? tHtml("协议、地址与端口") : tHtml("http:// / https:// / socks5://user:pass@ip:port")}" value="${escapeHtml(modal.proxyDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
                     ${!dedicated && !creating && hasSessionTemplate ? `<button id="proxy-rotate-session-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyRotating ? t("切换中...") : t("换 IP")}</button>` : ""}
                     <button id="proxy-test-btn" class="btn mini-test-btn" type="button" ${saving || proxyTesting || proxyRotating ? "disabled" : ""}>${proxyTesting ? t("探测中...") : t("测速查IP")}</button>
                   </div>
@@ -9140,10 +9147,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ` : ""}
           ${dedicated ? `<div class="modal-hint">America/Denver · ${tHtml("自动适配夏令时")}</div>` : `<label class="modal-desc" for="modal-timezone-input">${tHtml("自定义时区（留空跟随系统）")}</label>
           <input id="modal-timezone-input" class="modal-input" maxlength="64" placeholder="${tHtml("IANA 时区（例如 America/New_York、Asia/Tokyo）")}" value="${escapeHtml(modal.timezoneDraft)}" autocomplete="off" spellcheck="false" ${saving ? "disabled" : ""} />
-          <div class="preset-chips">
+          <div class="preset-chips" role="group" aria-label="${tHtml("时区预设")}">
             ${TIMEZONE_PRESETS.map(
               (p) =>
-                `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
+                `<button class="preset-chip" data-timezone-preset="${escapeHtml(p.value)}" aria-pressed="${accountModal.timezoneDraft === p.value}" type="button" ${saving ? "disabled" : ""}>${escapeHtml(t(p.label))}</button>`
             ).join("")}
           </div>
           <div class="modal-hint">${platform === "windows" ? t("通过 WebView2 原生接口按账号独立生效，留空则使用系统时区。") : t("文档加载前注入该账号独立页面，支持夏令时，留空则使用系统时区。")}</div>`}
@@ -9164,12 +9171,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   ${(accountModal.batchFiles?.length ?? 0) > 0 ? `<button id="modal-batch-file-clear" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("清空文件 ({0})", String(accountModal.batchFiles?.length ?? 0))}</button>` : ""}
                 </div>
               </div>
-              <textarea id="modal-batch-cookie-input" class="modal-textarea compact-cookie-textarea" rows="5" placeholder="${tHtml("每行一条：a=1; b=2 或 备注----a=1; b=2\n多份 Netscape / JSON 可用独立行 --- 分隔，或直接点右上角批量选择多个 Cookie 文件")}" ${saving ? "disabled" : ""}>${escapeHtml(accountModal.batchTextDraft ?? "")}</textarea>
-              <div class="modal-hint" id="modal-batch-count-hint">${accountModal.batchResult ? tHtml("可粘贴或选择下一批文件继续导入。") : tHtml("已识别 {0} 个待导入账号（将统一应用上方代理与时区设置，备注留空自动提取登录邮箱）", String(batchItems.length))}</div>
+              <textarea id="modal-batch-cookie-input" autocomplete="off" autocapitalize="none" spellcheck="false" autocorrect="off" class="modal-textarea compact-cookie-textarea" rows="5" placeholder="${tHtml("每行一条：a=1; b=2 或 备注----a=1; b=2\n多份 Netscape / JSON 可用独立行 --- 分隔，或直接点右上角批量选择多个 Cookie 文件")}" ${saving ? "disabled" : ""}>${escapeHtml(accountModal.batchTextDraft ?? "")}</textarea>
+              <div class="modal-hint" id="modal-batch-count-hint" role="status">${accountModal.batchResult ? tHtml("可粘贴或选择下一批文件继续导入。") : tHtml("已识别 {0} 个待导入账号（将统一应用上方代理与时区设置，备注留空自动提取登录邮箱）", String(batchItems.length))}</div>
               ${accountModal.batchResult ? `
                 <div id="batch-results" class="sharky-batch-results" role="status">
-                  <strong>本地导入成功 ${accountModal.batchResult.succeeded} 个，失败 ${accountModal.batchResult.failed} 个</strong>
-                  <p>已检查格式、域名、有效期和重复项。登录状态和额度将在后台逐个核验，可以先关闭本页。</p>
+                  <strong>${tHtml("本地写入 {0} 个，失败 {1} 个", String(accountModal.batchResult.succeeded), String(accountModal.batchResult.failed))}</strong>
+                  <p>${tHtml("已检查格式、域名、有效期和重复项。登录状态和额度将在后台逐个核验，可以先关闭本页。")}</p>
                   ${accountModal.batchResult.results.map(row => renderBatchRow(state, row)).join("")}
                 </div>
               ` : ""}
@@ -9177,7 +9184,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           ` : `
           <div class="cookie-import-section">
             <label class="modal-desc" for="modal-cookie-import-input">${creating ? t("导入 Cookie（可选，支持从 Chrome 等浏览器登录后粘贴）") : t("导入 Cookie（支持从 Chrome 等浏览器登录后粘贴）")}</label>
-            <textarea id="modal-cookie-import-input" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie 请求头（a=1; b=2）、Netscape cookies.txt 或浏览器导出的 JSON 数组...")}" ${saving ? "disabled" : ""}>${escapeHtml(modal.cookieDraft ?? "")}</textarea>
+            <textarea id="modal-cookie-import-input" autocomplete="off" autocapitalize="none" spellcheck="false" autocorrect="off" class="modal-textarea compact-cookie-textarea" rows="3" placeholder="${tHtml("粘贴 Cookie 请求头（a=1; b=2）、Netscape cookies.txt 或浏览器导出的 JSON 数组...")}" ${saving ? "disabled" : ""}>${escapeHtml(modal.cookieDraft ?? "")}</textarea>
             ${creating ? `
               <div class="modal-hint">${tHtml("留空则创建后手动登录；粘贴 Cookie 后点击「创建并打开」将直接导入并登录。")}</div>
             ` : `
@@ -9188,11 +9195,12 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             `}
           </div>
           `}
+          ${tide ? "</div>" : ""}
           ${modal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(modal.error))}</div>` : ""}
           <div class="modal-footer">
             ${!creating && currentAcc ? `<div class="modal-footer-left"><button id="modal-clear-data-btn" class="btn danger-outline" type="button" ${saving ? "disabled" : ""}>${modal.confirmClear ? t("确认清空？") : t("清空登录缓存")}</button><button class="btn danger-outline" data-provider-id="${escapeHtml(currentAcc.providerId)}" data-remove-uuid="${escapeHtml(currentAcc.uuid)}" type="button" ${saving ? "disabled" : ""}>${tHtml("移除账号")}</button></div>` : ""}
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
-            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : accountModal.batchResult && !batchItems.length ? "完成" : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
+            <button id="modal-confirm-btn" class="btn primary" type="button" ${saving ? "disabled" : ""}>${isBatch ? (saving ? t("批量导入中...") : accountModal.batchResult && !batchItems.length ? t("完成") : t("开始批量导入 ({0} 个)", String(batchItems.length))) : (saving ? (creating ? t("创建中...") : t("保存中...")) : (creating ? t("创建并打开") : t("保存")))}</button>
           </div>
         </div>
       </div>
@@ -9200,6 +9208,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   }
   if (modal.kind === "group") {
     const gModal = modal;
+    const tide = isMobilePlatform(state.platform) && effectiveSharkyStyle() === "tidal-album";
     const editing = Boolean(gModal.group);
     const saving = Boolean(gModal.saving);
     const extAgents = state.externalAgents ?? [];
@@ -9207,6 +9216,19 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extAgents.length;
     const ineligibleCount = state.accounts.length + extAgents.length - eligibleCount;
 
+    // Track actual selectable keys, including composite Cue keys, so previously
+    // saved members that have since signed out never become invisible selections.
+    const memberId = (key: AccountKey) => JSON.stringify([key.providerId, key.uuid]);
+    const displayed = new Set<string>();
+    const shownAccounts = new Set<string>();
+    const memberSelected = (providerId: AccountKey["providerId"], uuid: string) => {
+      const key = { providerId, uuid };
+      if (tide) {
+        displayed.add(memberId(key));
+        shownAccounts.add(memberId(baseMemberKey(key)));
+      }
+      return gModal.selectedMembers.some((item) => sameAccountKey(item, key));
+    };
     const providerGroupsHtml = state.providers
       .filter((p) => p.enabled)
       .map((p) => {
@@ -9226,9 +9248,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="group-member-list">
               ${accs
                 .map((acc) => {
-                  const checked = gModal.selectedMembers.some(
-                    (m) => m.providerId === acc.providerId && m.uuid === acc.uuid
-                  );
+                  const checked = memberSelected(acc.providerId, acc.uuid);
                   const cookieHint = formatCookieExpiry(acc);
                   const cueRoles = acc.providerId === "cue" ? (acc.cueAgents ?? []) : [];
                   const subRolesHtml =
@@ -9239,12 +9259,11 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                             ${cueRoles
                               .map((ag) => {
                                 const compUuid = `${acc.uuid}#${ag.agentUid}`;
-                                const subChecked = gModal.selectedMembers.some(
-                                  (m) => m.providerId === "cue" && m.uuid === compUuid
-                                );
+                                const subChecked = memberSelected("cue", compUuid);
                                 return `
                                   <button
                                     class="cue-subrole-chip ${subChecked ? "selected" : ""}"
+                                    aria-pressed="${subChecked}"
                                     data-toggle-group-member="1"
                                     data-member-provider="cue"
                                     data-member-uuid="${escapeHtml(compUuid)}"
@@ -9265,6 +9284,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     <div class="group-member-wrap">
                       <button
                         class="group-member-option ${checked ? "selected" : ""}"
+                        aria-pressed="${checked}"
                         data-toggle-group-member="1"
                         data-member-provider="${escapeHtml(acc.providerId)}"
                         data-member-uuid="${escapeHtml(acc.uuid)}"
@@ -9304,9 +9324,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             <div class="group-member-list">
               ${list
                 .map((ext) => {
-                  const checked = gModal.selectedMembers.some(
-                    (m) => m.providerId === pid && m.uuid === ext.id
-                  );
+                  const checked = memberSelected(pid, ext.id);
                   const sub =
                     ext.kind === "openai_api"
                       ? ext.model
@@ -9314,6 +9332,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                   return `
                     <button
                       class="group-member-option ${checked ? "selected" : ""}"
+                      aria-pressed="${checked}"
                       data-toggle-group-member="1"
                       data-member-provider="${pid}"
                       data-member-uuid="${escapeHtml(ext.id)}"
@@ -9337,8 +9356,35 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       .filter(Boolean)
       .join("");
 
-    const pickerContent = `${providerGroupsHtml}${externalGroupHtml}`;
-    const hintText = formatGroupPickerHint(
+    const unlisted = tide && gModal.group
+      ? gModal.group.members.filter((member) => !displayed.has(memberId(member)))
+      : [];
+    const previous = unlisted.length ? `
+      <div class="group-picker-section group-previous-members">
+        <div class="group-picker-provider">${tHtml("暂不可用的原群成员")}</div>
+        <div class="group-member-list">
+          ${unlisted.map((key) => {
+            const meta = resolveMemberMeta(state, key);
+            const name = meta.acc || meta.ext ? localizeAccountAlias(meta.alias) : t("已移除");
+            const checked = memberSelected(key.providerId, key.uuid);
+            const hint = !meta.acc && !meta.ext ? t("成员不存在，请取消勾选")
+              : meta.loggedOut ? t("需重新登录或取消勾选") : t("原成员，暂不可用");
+            return `<button class="group-member-option ${checked ? "selected" : ""}"
+              data-toggle-group-member="1" data-member-provider="${escapeHtml(key.providerId)}"
+              data-member-uuid="${escapeHtml(key.uuid)}" aria-pressed="${checked}" type="button" ${saving ? "disabled" : ""}>
+              <span class="group-check-box">${checked ? "✓" : ""}</span>
+              ${renderMemberAvatarNode(state, meta.acc, name, "mini", meta.ext?.kind)}
+              <span class="group-option-meta">
+                <span class="group-option-name">${escapeHtml(name)}</span>
+                <span class="group-option-sub">${escapeHtml(hint)}</span>
+              </span>
+            </button>`;
+          }).join("")}
+        </div>
+      </div>` : "";
+    const pickerContent = `${previous}${providerGroupsHtml}${externalGroupHtml}`;
+    const hiddenAccounts = tide ? state.accounts.filter((account) => !shownAccounts.has(memberId(account))).length : 0;
+    const hintText = tide ? "" : formatGroupPickerHint(
       eligibleCount,
       ineligibleCount,
       gModal.selectedMembers.length,
@@ -9346,18 +9392,21 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     );
 
     return `
-      <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card group-modal-card">
-          <div class="modal-title">${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</div>
+      <div class="${modalOverlayClass()}${tide ? " tidal-account-overlay" : ""}" role="dialog" aria-modal="true" aria-labelledby="group-dialog-title">
+        <div class="modal-card group-modal-card${tide ? " tidal-account-sheet tidal-member-sheet" : ""}">
+          <div id="group-dialog-title" class="modal-title">${tide ? ICON_GROUP : ""}<span>${editing ? t("编辑「{0}」", escapeHtml(gModal.group!.name)) : t("创建群聊")}</span></div>
           <input id="modal-group-name-input" class="modal-input" maxlength="32" placeholder="${tHtml("群聊名称（如：产品头脑风暴）")}" aria-label="${tHtml("群聊名称")}" value="${escapeHtml(gModal.nameDraft)}" ${saving ? "disabled" : ""} />
           <div class="group-picker-head-row">
-            <div class="modal-desc">${tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
+            <div class="modal-desc" id="group-picker-caption">${tide ? tHtml("选择群成员") : tHtml("选择参与群聊的网页账号或 API / CLI 成员")}</div>
             <button id="open-external-agents-from-group-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("+ 管理 API/CLI")}</button>
           </div>
-          <div class="group-member-picker">
+          <div class="group-member-picker" role="group" aria-labelledby="group-picker-caption">
             ${pickerContent || `<div class="group-picker-empty">${tHtml("当前没有可用成员，可登录网页或点击右上角添加 API / CLI")}</div>`}
           </div>
-          <div id="modal-group-hint" class="modal-hint">${escapeHtml(hintText)}</div>
+          <div id="modal-group-hint" class="modal-hint" role="status" aria-atomic="true">
+            ${tide ? `<span>${hiddenAccounts > 0 ? tHtml("已隐藏 {0} 个暂不可用的账号", hiddenAccounts) : tHtml("支持网页、API 和 CLI 成员")}</span>
+              <span id="group-selection-count">${tHtml("已选 {0}/30", gModal.selectedMembers.length)}</span>` : escapeHtml(hintText)}
+          </div>
           ${gModal.error ? `<div id="modal-error-box" class="update-error-box" role="alert">${escapeHtml(tBackend(gModal.error))}</div>` : ""}
           <div class="modal-footer">
             <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
@@ -11829,7 +11878,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
   const enabledProviders = state.providers.filter((p) => p.enabled);
   return `
     <div id="mobile-quick-backdrop" class="mobile-quick-backdrop"></div>
-    <div class="mobile-quick-menu" role="menu">
+    <div class="mobile-quick-menu" id="account-actions" role="group" aria-label="${tHtml("快捷菜单")}">
       <button class="mobile-quick-item" data-quick-action="create-group" type="button">${ICON_GROUP}<span>${tHtml("发起群聊")}</span></button>
       ${enabledProviders
         .map((p) => {
@@ -12166,7 +12215,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}${TIDAL_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
+        <button id="mobile-quick-menu-btn" aria-expanded="${mobileQuickMenuOpen}" ${mobileQuickMenuOpen ? 'aria-controls="account-actions"' : ""} class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
@@ -12379,7 +12428,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     <div class="mobile-im-header wx-mob-header">
       <div class="mobile-im-title">${tHtml("联系人")}</div>
       <div class="mobile-im-header-actions">
-        <button id="mobile-quick-menu-btn" class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
+        <button id="mobile-quick-menu-btn" aria-expanded="${mobileQuickMenuOpen}" ${mobileQuickMenuOpen ? 'aria-controls="account-actions"' : ""} class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
@@ -14641,6 +14690,7 @@ function formatComposerHintText(
       : t("由首位可用成员起步");
     return starter + (maxRelayHops === 0
       ? t("，回复中 @下一人 继续。无限跳，可手动停止，空转自动拦截。")
+      : maxRelayHops === 1 ? t("，回复中 @下一人 继续，最多 1 跳。")
       : t("，回复中 @下一人 继续，最多 {0} 跳。", maxRelayHops));
   }
   const modeSuffix =
@@ -15220,7 +15270,9 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const workflowMode: GroupWorkflowMode = activeGroup.workflowMode ?? "parallel";
   const maxRelayHops = workflowLimit(activeGroup);
   const hopButtons = (workflowMode === "commander" ? [1, 2, 3] : [1, 2, 3, 4, 5, 0]).map((h) => {
-    const label = h === 0 ? tHtml("无限跳") : tHtml(workflowMode === "commander" ? "{0}轮" : "{0}跳", h);
+    const label = h === 0 ? tHtml("无限跳")
+      : workflowMode === "commander" ? tHtml("{0}轮", h)
+      : h === 1 ? tHtml("1跳") : tHtml("{0}跳", h);
     return `<button class="workflow-hop-btn ${h === maxRelayHops ? "active" : ""}" data-relay-hops="${h}" type="button" aria-pressed="${h === maxRelayHops}" aria-label="${label}" title="${h === 0 ? tHtml("不设跳数上限，保留防空转和手动停止") : label}">${label}</button>`;
   }).join("");
   const allowRelayReturn = activeGroup.allowRelayReturn !== false;
@@ -15365,6 +15417,16 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
   const msgsHtml = renderGroupMessagesHtml(state, activeGroup, memberAliases, page);
 
   const isMobile = isMobilePlatform(state.platform);
+  const tidalPhone = isMobile && effectiveSharkyStyle() === "tidal-album";
+  const limitLabel = isRelay
+    ? maxRelayHops === 0 ? t("无限跳") : maxRelayHops === 1 ? t("1 跳") : t("{0} 跳", maxRelayHops)
+    : workflowMode === "commander"
+      ? maxRelayHops === 1 ? t("1 轮") : t("{0} 轮", maxRelayHops)
+      : t("选项");
+  const activeTemplateName = relayTemplates.find(tpl => tpl.id === activeTplId)?.name;
+  const limitDescription = activeTemplateName
+    ? t("{0} · 模板「{1}」", limitLabel, activeTemplateName)
+    : limitLabel;
   const defaultLabel = isRelay ? t("默认首位") : t("全体成员");
   const selectedTargetLabel =
     selectedTargets.length === 0 && selectedAutoChannels.length === 0
@@ -15487,13 +15549,13 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
         <div class="wx-mob-group-right">
           ${progressControls}
           <button id="group-search-toggle-btn" class="wx-hdr-btn icon-only ${groupSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索群聊消息")}">${ICON_SEARCH}</button>
-          <button id="mobile-group-tools-toggle-btn" class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
+          <button id="mobile-group-tools-toggle-btn" aria-expanded="${mobileGroupToolsOpen}" ${mobileGroupToolsOpen ? 'aria-controls="mobile-group-tools"' : ""} class="wx-hdr-btn icon-only ${mobileGroupToolsOpen ? "active" : ""}" type="button" title="${tHtml("群成员与工具")}">${ICON_MORE_DOTS}</button>
         </div>
       </div>
       ${
         mobileGroupToolsOpen
           ? `
-        <div class="wx-mob-group-tools-drawer">
+        <div id="mobile-group-tools" class="wx-mob-group-tools-drawer" role="region" aria-label="${tHtml("群成员与工具")}">
           <div class="group-member-bar">
             ${groupByMemberCategory(state, memberEntries)
               .map(
@@ -15573,15 +15635,22 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
         <div class="group-workflow-bar">
           <div class="workflow-mode-group" role="group" aria-label="${tHtml("模式")}">
-            ${(["parallel", "review", "a2a_relay", "commander"] as const).map((mode, index) =>
-              `<button class="workflow-mode-btn ${workflowMode === mode ? "active" : ""}" data-workflow-mode="${mode}" aria-pressed="${workflowMode === mode}" type="button">${tHtml(["并行", "评审", "A2A接力", "指挥官"][index])}</button>`
-            ).join("")}
+            ${(["parallel", "review", "a2a_relay", "commander"] as const).map((mode, index) => {
+              const label = tHtml(["并行", "评审", "A2A接力", "指挥官"][index]);
+              const short = tidalPhone && getLanguage() === "en" &&
+                (mode === "a2a_relay" ? "A2A" : mode === "commander" ? "Lead" : "");
+              return `<button class="workflow-mode-btn ${workflowMode === mode ? "active" : ""}" data-workflow-mode="${mode}"
+                aria-pressed="${workflowMode === mode}" type="button"${short ? ` data-mode-short="${short}" aria-label="${label}" title="${label}"` : ""}>
+                ${short ? `<span>${label}</span>` : label}</button>`;
+            }).join("")}
           </div>
           <details class="sharky-flow-options">
-            <summary class="wx-toolbar-chip" title="${tHtml("模式设置与接力模板")}">${
-              workflowMode === "a2a_relay" ? (maxRelayHops === 0 ? tHtml("无限跳") : tHtml("{0} 跳", maxRelayHops)) :
-              workflowMode === "commander" ? tHtml("{0} 轮", maxRelayHops) : tHtml("选项")
-            }${activeTplId ? tHtml(" · 模板") : ""} <span aria-hidden="true">▴</span></summary>
+            <summary class="wx-toolbar-chip" title="${tHtml("模式设置与接力模板")}"
+              aria-label="${tHtml("模式设置与接力模板")} · ${escapeHtml(limitDescription)}">${escapeHtml(limitLabel)}${
+                !activeTplId ? "" : tidalPhone
+                  ? `<small class="tidal-template-mark">${tHtml("模板")}</small>`
+                  : tHtml(" · 模板")
+              } <span aria-hidden="true">▴</span></summary>
             <section class="sharky-flow-panel">
               ${commanderSelectHtml}
               ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
@@ -15614,7 +15683,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
             </div>
           ` : ""}
         </div>
-        <div class="group-target-chips grouped" role="group" aria-label="接收成员 · ${escapeHtml(selectedTargetLabel)}" data-members-for="${escapeHtml(activeGroup.id)}">
+        <div class="group-target-chips grouped" role="group" aria-label="${tHtml("接收成员 · {0}", escapeHtml(selectedTargetLabel))}" data-members-for="${escapeHtml(activeGroup.id)}">
           <button class="group-target-chip ${selectedTargets.length === 0 && selectedAutoIds.length === 0 ? "active" : ""}" data-group-target="all" aria-pressed="${selectedTargets.length === 0 && selectedAutoIds.length === 0}" type="button">${escapeHtml(defaultLabel)}</button>
           ${targetChipsHtml}
         </div>
@@ -15746,6 +15815,8 @@ function render(): void {
   const focusedInput = document.activeElement;
   const preservedInputIds = new Set([
     "modal-alias-input",
+    "modal-cookie-import-input",
+    "modal-batch-cookie-input",
     "modal-proxy-input",
     "modal-timezone-input",
     "modal-shortcut-input",
@@ -16813,6 +16884,28 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     mobileQuickMenuOpen = !mobileQuickMenuOpen;
     rerenderPreservingScroll();
+    if (ev instanceof MouseEvent && ev.detail === 0) {
+      const first = mobileQuickMenuOpen ? ".mobile-quick-item:not(:disabled)" : "#mobile-quick-menu-btn";
+      document.querySelector<HTMLButtonElement>(first)?.focus({ preventScroll:true });
+    }
+  });
+
+  document.querySelector<HTMLElement>(".mobile-quick-menu")?.addEventListener("keydown", event => {
+    const keys = ["ArrowDown","ArrowUp","Home","End","Escape"];
+    if (!keys.includes(event.key)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") {
+      mobileQuickMenuOpen = false;
+      rerenderPreservingScroll();
+      document.querySelector<HTMLButtonElement>("#mobile-quick-menu-btn")?.focus({preventScroll:true});
+      return;
+    }
+    const items = [...document.querySelectorAll<HTMLButtonElement>(".mobile-quick-item:not(:disabled)")];
+    const i = items.findIndex(item => item === document.activeElement);
+    const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+      : (i + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    items[next]?.focus();
   });
 
   document.querySelector("#mobile-quick-backdrop")?.addEventListener("click", () => {
@@ -23216,7 +23309,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if ((modal.kind !== "add" && modal.kind !== "rename") || modal.saving) return;
       modal.timezoneDraft = btn.dataset.timezonePreset ?? "";
       modal.error = undefined;
-      render();
+      // Keep both the form and the horizontal preset strip in place.
+      const field = document.querySelector<HTMLInputElement>(".tidal-account-sheet #modal-timezone-input");
+      if (field) {
+        field.value = modal.timezoneDraft;
+        field.dispatchEvent(new Event("input"));
+        document.querySelector("#modal-error-box")?.remove();
+        btn.scrollIntoView({block:"nearest", inline:"nearest"});
+      } else render();
     });
   });
 
@@ -23787,12 +23887,36 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  accountFieldsResize?.disconnect();
+  accountFieldsResize = null;
+  const accountFields = document.querySelector<HTMLElement>(".tidal-account-fields");
+  if (accountFields) {
+    const showField = () => {
+      const focused = document.activeElement;
+      if (!(focused instanceof HTMLElement) || !accountFields.contains(focused) ||
+          !focused.matches("input,textarea,select")) return;
+      const box = accountFields.getBoundingClientRect();
+      const rect = focused.getBoundingClientRect();
+      if (rect.top < box.top || rect.bottom > box.bottom) {
+        // Keep the scroll local. Scrolling the whole page fights WebKit's own keyboard pan.
+        accountFields.scrollTop += rect.top - box.top - Math.max(0, (box.height - rect.height) / 2);
+      }
+    };
+    accountFields.addEventListener("focusin", () => requestAnimationFrame(showField));
+    if (typeof ResizeObserver !== "undefined") {
+      accountFieldsResize = new ResizeObserver(showField);
+      accountFieldsResize.observe(accountFields);
+    }
+  }
+
   document.querySelectorAll<HTMLButtonElement>("[data-add-mode]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "add" || modal.saving) return;
       modal.batchMode = btn.dataset.addMode === "batch";
       modal.error = undefined;
       render();
+      const fields = document.querySelector<HTMLElement>(".tidal-account-fields");
+      if (fields) fields.scrollTop = 0;
     });
   });
 
@@ -23919,6 +24043,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       }
       modal.error = undefined;
       btn.classList.toggle("selected", nowChecked);
+      btn.setAttribute("aria-pressed", String(nowChecked));
       const checkBoxEl = btn.querySelector<HTMLElement>(".group-check-box");
       if (checkBoxEl) {
         checkBoxEl.textContent = nowChecked ? "✓" : "";
@@ -23928,7 +24053,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         subCheckEl.textContent = nowChecked ? "✓" : "+";
       }
       const hintEl = document.querySelector<HTMLElement>("#modal-group-hint");
-      if (hintEl) {
+      const count = hintEl?.querySelector<HTMLElement>("#group-selection-count");
+      if (count) {
+        count.textContent = t("已选 {0}/30", modal.selectedMembers.length);
+      } else if (hintEl) {
         const extCount = (state.externalAgents ?? []).length;
         const eligibleCount =
           state.accounts.filter((a) => isAccountGroupEligible(state, a)).length + extCount;
@@ -25427,6 +25555,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             document.querySelector("#proxy-test-result")?.remove();
           } else if (input.id === "modal-timezone-input") {
             modal.timezoneDraft = input.value;
+            document.querySelectorAll<HTMLButtonElement>("[data-timezone-preset]").forEach(btn =>
+              btn.setAttribute("aria-pressed", String(btn.dataset.timezonePreset === input.value)));
           } else {
             modal.draft = input.value;
           }

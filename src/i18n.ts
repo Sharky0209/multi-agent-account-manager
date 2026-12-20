@@ -376,6 +376,7 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
+  [/^(.+?)\s*额度接口返回\s*(HTTP\s+\d{3}.*)$/i, (_, name, status) => `${name} quota request returned ${status}`],
   [/^(.+?)\s*·\s*每日$/, (_, p) => `${tBackend(p)} · Daily`],
   [/^(.+?)\s*·\s*每月$/, (_, p) => `${tBackend(p)} · Monthly`],
   [/^(?:已使用|已用)\s*(\d+(?:\.\d+)?)%$/, (_, pct) => `Used ${pct}%`],

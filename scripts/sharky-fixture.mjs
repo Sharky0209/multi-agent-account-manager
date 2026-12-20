@@ -133,6 +133,16 @@ export function fixture({ platform, group, review, version }) {
       state.refreshingAccounts = [];
       state.quotaErrors = [{ ...keys[1], message: "Muse 额度接口返回 HTTP 503" }];
     }
+    if (event === "roster") {
+      providers.push({ ...providers[0], id:"cue", name:"Cue", shortName:"Cue" });
+      accounts.push({ ...accounts[0], providerId:"cue", uuid:"study", alias:"Cue · 观测组",
+        cueAgents:[{agentUid:"viewer", name:"观测员", description:"观察海岸"}] });
+      state.externalAgents = Array.from({length:31}, (_,i)=>({
+        id:"desk-"+i, kind:i===30?"local_cli":"openai_api", model:"local-test", command:"demo", baseUrl:"", args:[],
+        name:i===0?"Research desk with a long name for a handheld screen":"Test "+i,
+      }));
+    }
+    if (event === "emptyRoster") state.accounts = [];
     if (event === "longDashboard") {
       Object.assign(accounts[0], { authState:"unknown",alias:"珊瑚 · A very long display name for a mobile research account" });
       Object.assign(accounts[4], { cookieSessionOnly:false,cookieExpiresAtMs:Date.now()-180000 });
@@ -199,10 +209,10 @@ export function fixture({ platform, group, review, version }) {
       if (cmd === "check_desktop_control_permissions") throw new Error("Not a native test");
       if (cmd === "batch_import_accounts") {
         state.refreshingAccounts = keys.slice(0, 2);
-        return { snapshot: structuredClone(state), total: 3, succeeded: 2, failed: 1,
+        return { snapshot: structuredClone(state), total:args.items.length, succeeded:args.items.length - Number(args.items.length>2), failed:Number(args.items.length>2),
           results: args.items.map((item, index) => index === 2
             ? { index, alias: item.alias, ok: false, error: "重复项" }
-            : { index, alias: item.alias, ok: true, uuid: keys[index].uuid }) };
+            : { index, alias: item.alias, ok: true, uuid:keys[index]?.uuid ?? "local-fixture-"+index }) };
       }
       if (cmd === "trigger_quota_sync") {
         state.quotaErrors = [];

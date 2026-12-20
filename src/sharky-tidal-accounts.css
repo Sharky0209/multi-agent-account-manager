@@ -1,0 +1,198 @@
+/* Tidal Album · account actions. Keep the primary buttons at the edge of
+   the form. Only the fields scroll, even when a batch receives new states. */
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] :is(.mobile-quick-menu,.tidal-account-sheet) {
+  --account-warning:#ffc06f;--account-error:#ff9e96;--account-accent:var(--polish-aqua);
+  --account-fill:var(--polish-accent);--account-ink:var(--polish-on-accent);
+}
+:root[data-sharky-style="tidal-album"][data-theme="light"] #app .mobile-shell[data-skin="sharky-v92"] :is(.mobile-quick-menu,.tidal-account-sheet) {
+  --account-warning:#8a4907;--account-error:#ab363b;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-backdrop { background:linear-gradient(180deg,#0212211c,#02122154); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu {
+  right:max(12px,env(safe-area-inset-right,0px));top:calc(100% + 4px);
+  width:max-content;min-width:min(206px,calc(100% - 24px));max-width:calc(100% - 24px - env(safe-area-inset-left,0px) - env(safe-area-inset-right,0px));
+  max-height:calc(100vh - var(--polish-bar-top,0px) - 72px - var(--nav-safe-bottom,0px));
+  max-height:calc(100dvh - var(--polish-bar-top,0px) - 72px - var(--nav-safe-bottom,0px));
+  overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  padding:4px 8px;border-radius:12px 4px 12px 12px;border:1px solid var(--polish-line);
+  background:linear-gradient(140deg,var(--polish-glow),transparent 56%),var(--polish-card-low);
+  box-shadow:0 11px 32px #01132438,0 2px 0 #00131f15;transform-origin:top right;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu .mobile-quick-item {
+  width:100%;display:flex;align-items:center;justify-content:flex-start;gap:13px;
+  font:500 14px/20px var(--prose);color:var(--polish-ink);padding:7px 10px;
+  background:none;border:0;border-radius:4px;box-shadow:none;text-align:left;white-space:normal;
+  min-height:var(--s-touch,44px);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu .mobile-quick-item + .mobile-quick-item { border-top:1px solid var(--polish-rule); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu .mobile-quick-item[data-quick-action] svg { color:var(--account-accent); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-item :is(svg,.mobile-quick-logo) { width:20px;height:20px;flex:none;border-radius:4px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-item span { min-width:0;overflow-wrap:anywhere; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu .mobile-quick-item:disabled { color:var(--polish-secondary);opacity:.65; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu .mobile-quick-item:is(:focus-visible,:active):not(:disabled) {
+  background:var(--polish-control);color:var(--account-accent);box-shadow:inset 2px 0 var(--account-accent);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-overlay {
+  display:flex;flex-direction:column;align-items:center;justify-content:flex-end;overflow:hidden;
+  box-sizing:border-box;padding:calc(var(--polish-bar-top,0px) + 10px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);
+  background:#02101bbc;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-overlay .tidal-account-sheet {
+  padding:0;margin:0;position:relative;display:flex;flex-flow:column nowrap;align-items:stretch;
+  background:var(--polish-card-low);gap:0;box-sizing:border-box;width:100%;max-width:630px;max-height:min(100%,88vh);
+  border:1px solid var(--polish-line);border-bottom:0;border-radius:16px 16px 0 0;
+  box-shadow:0 -6px 22px #01152526;overflow:hidden;color:var(--polish-ink);
+  backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-overlay .tidal-account-sheet::before { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-title {
+  flex:none;display:flex;align-items:center;justify-content:flex-start;gap:9px;
+  background:linear-gradient(104deg,var(--polish-glow),transparent 74%),var(--polish-crown);
+  margin:0;padding:14px 16px;font:16px/22px var(--pixel);border-bottom:1px solid var(--polish-rule);
+  color:var(--polish-ink);overflow-wrap:anywhere;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-title::before { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-title .sheet-provider { width:22px;height:22px;flex:none;border-radius:5px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .settings-tabs {
+  flex:none;display:grid;grid-template-columns:1fr 1.2fr;margin:12px 16px 2px!important;
+  padding:3px;gap:3px;background:var(--polish-canvas);border-radius:9px;border:0;box-shadow:none;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .settings-tabs .settings-tab-btn {
+  display:flex;align-items:center;justify-content:center;margin:0;padding:3px 6px;
+  font:500 13px/18px var(--prose);border:0;box-shadow:none;color:var(--polish-muted);
+  min-height:var(--s-touch,44px);white-space:normal;background:none;border-radius:6px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .settings-tabs .settings-tab-btn.active {
+  color:var(--account-accent);background:var(--polish-control);box-shadow:inset 0 -2px var(--account-accent);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields {
+  flex:auto;min-height:0;display:flex;flex-direction:column;gap:6px;overflow:auto;overscroll-behavior:contain;
+  scrollbar-width:thin;scroll-padding-block:12px;padding:12px 16px 18px;box-sizing:border-box;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields > * { flex:none;min-width:0;max-width:100%;box-sizing:border-box; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields :is(.modal-input,select.modal-input,.modal-textarea) {
+  width:100%;min-width:0;box-sizing:border-box;font:16px/22px var(--prose);color:var(--polish-ink);
+  min-height:var(--s-touch,44px);border:1px solid var(--polish-line);padding:10px 11px;border-radius:8px;
+  background:var(--polish-search);box-shadow:none;caret-color:var(--account-accent);margin:0;scroll-margin:8px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .modal-textarea { min-height:90px;line-height:22px;resize:vertical; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields :is(input,textarea)::placeholder { color:var(--polish-secondary);font:13px/20px var(--prose);opacity:1; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields :is(.modal-input,.modal-textarea):focus {
+  outline:0;border-color:var(--polish-level);box-shadow:0 0 0 2px var(--polish-aqua-soft);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields :is(.modal-desc,.modal-check-row) { color:var(--polish-ink);font:500 14px/20px var(--prose);margin:8px 0 0;overflow-wrap:anywhere; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields > :first-child { margin-top:0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .modal-hint { font:12px/18px var(--prose);color:var(--polish-secondary);background:none;margin:0;overflow-wrap:anywhere; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .modal-hint code { color:var(--polish-muted);font-size:11.5px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet :is(.btn,.preset-chip) {
+  min-height:var(--s-touch,44px);min-width:var(--s-touch,44px);padding:6px 12px;
+  border-radius:7px;border:1px solid var(--polish-soft-line);box-shadow:none;
+  font:13px/18px var(--pixel);background:var(--polish-control);color:var(--account-accent);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .proxy-input-row { display:flex;gap:6px;align-items:center;flex-wrap:wrap; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .proxy-input-row .modal-input { flex:1 1 150px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .proxy-input-row .btn { flex:1 0 auto;max-width:100%;white-space:normal; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .preset-chips {
+  display:flex;flex-wrap:nowrap;align-items:center;gap:6px;overflow:auto;padding:1px 0;
+  overscroll-behavior-x:contain;scrollbar-width:none;scroll-snap-type:x proximity;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .preset-chips::-webkit-scrollbar { display:none; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .preset-chip { flex:none;scroll-snap-align:start;font:13px/18px var(--prose);white-space:nowrap;color:var(--polish-muted);background:var(--polish-faint); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .preset-chip[aria-pressed="true"] { color:var(--account-accent);box-shadow:inset 0 -2px var(--account-accent);background:var(--polish-control); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .dedicated-hint {
+  display:grid;gap:4px;padding:12px;background:#ec9f2810;color:var(--polish-muted);border:0;
+  border-radius:4px 8px 8px 4px;box-shadow:inset 3px 0 var(--account-warning);margin:4px 0;line-height:1.45;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .dedicated-hint strong { color:var(--account-warning);font:600 14px/20px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .cookie-detail-box { border-radius:6px;border-color:var(--polish-soft-line);font:12px/17px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .modal-check-row { align-items:flex-start;line-height:21px;min-height:var(--s-touch,44px);padding:5px 0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .modal-check-row input { margin-top:2px;flex:none;width:19px;height:19px;accent-color:var(--polish-level); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section {
+  display:flex;flex-direction:column;gap:6px;padding-top:12px;border-top:1px solid var(--polish-rule);margin-top:6px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section .modal-desc { display:block;margin:0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section :is(.setting-field-head,.cookie-import-actions) { flex-wrap:wrap;gap:8px;align-items:center; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section :is(.setting-field-head,.cookie-import-actions) > :first-child { flex:1 1 170px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section .setting-field-head > div { max-width:100%;flex-wrap:wrap; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .cookie-import-section .setting-field-head button { max-width:100%;white-space:normal; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .sharky-batch-results {
+  padding:12px;box-sizing:border-box;border:0;border-radius:9px;
+  background:var(--polish-faint);color:var(--polish-ink);margin-top:3px;
+  max-height:none;overflow:visible;scroll-margin:10px 0;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-results strong { color:var(--polish-ink);font:600 15px/22px var(--prose); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-results p { color:var(--polish-secondary);font:12px/18px var(--prose);opacity:1;margin:5px 0 9px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-results .sharky-batch-row {
+  padding:10px 0;border-top:1px solid var(--polish-rule);line-height:19px;
+  font:13px/19px var(--prose);color:var(--polish-ink);overflow-wrap:anywhere;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-row b { color:var(--polish-secondary);font:12px/18px var(--prose);font-variant-numeric:tabular-nums;margin-inline-end:5px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-row.ok span { color:var(--polish-mint); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-row.pending span { color:var(--polish-aqua); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-row.error span { color:var(--account-warning); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .sharky-batch-row:last-child { padding-bottom:0; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .update-error-box {
+  max-height:18vh;box-sizing:border-box;overflow:auto;overflow-wrap:anywhere;flex:none;
+  color:var(--account-error);background:#fa66541c;border:0;margin:0;padding:10px 16px;font:14px/20px var(--prose);
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer {
+  flex:none;display:flex;gap:8px;justify-content:flex-end;align-items:center;flex-wrap:wrap;box-sizing:border-box;
+  width:100%;border-top:1px solid var(--polish-line);margin:0;
+  background:var(--polish-dock);padding:10px 16px calc(10px + var(--nav-safe-bottom,env(safe-area-inset-bottom,0px)));
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer .modal-footer-left { gap:8px;display:flex;flex-wrap:wrap;margin-right:auto; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer .modal-footer-left .btn {
+  font:13px/18px var(--prose);background:none;border-color:transparent;color:var(--account-error);padding:4px 6px;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer #modal-confirm-btn {
+  background:var(--account-fill);color:var(--account-ink);box-shadow:none;
+  border:0;min-width:78px;max-width:calc(100% - 80px);white-space:normal;
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer #modal-cancel-btn { color:var(--polish-muted);background:var(--polish-faint); }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet button:focus-visible { outline:2px solid var(--account-accent);outline-offset:-2px; }
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet :is(button,.btn,.preset-chip):active:not(:disabled) { background:var(--polish-pressed);color:var(--account-accent); }
+@media (max-width:460px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer .modal-footer-left { flex:1 1 100%;justify-content:space-evenly; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer .modal-footer-left .btn { flex:1;white-space:normal; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer #modal-confirm-btn { flex:1 1 auto; }
+}
+@media (max-height:520px) {
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-overlay .tidal-account-sheet { max-height:100%; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-title { padding-block:6px;font-size:14px; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .settings-tabs { margin:3px 12px!important; }
+  :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .modal-footer { gap:4px;padding:4px 10px calc(5px + var(--nav-safe-bottom,env(safe-area-inset-bottom,0px))); }
+}
+@media (prefers-reduced-motion:no-preference) {
+  :root[data-sharky-style="tidal-album"]:not([data-perf-mode="true"],[data-reduce-motion="true"]) #app .mobile-shell[data-skin="sharky-v92"] .mobile-quick-menu { animation:tidal-menu-in 150ms cubic-bezier(.2,.75,.25,1) both; }
+  :root[data-sharky-style="tidal-album"]:not([data-perf-mode="true"],[data-reduce-motion="true"]) #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet button { transition:background-color 130ms ease,color 110ms ease,box-shadow 150ms ease; }
+  :root[data-sharky-style="tidal-album"]:not([data-perf-mode="true"],[data-reduce-motion="true"]) #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet button:active:not(:disabled) { transform:translateY(1px); }
+}
+@keyframes tidal-menu-in {
+  from { opacity:0;transform:translateY(-6px) scale(.985); }
+  to { opacity:1;transform:none; }
+}
+
+/* The account sheet is fixed separately from the scrolling tab body.
+   Use the keyboard bounds already maintained by the shell. */
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .mobile-shell .tidal-account-overlay {
+  top:var(--ios-vv-top,0px);bottom:auto;height:var(--ios-vv-height,100%);
+  padding-top:min(var(--polish-bar-top,0px),8px);
+}
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .mobile-shell .tidal-account-overlay .tidal-account-sheet {
+  max-height:100%;
+}
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .mobile-shell .tidal-account-sheet .modal-footer {
+  padding-block:4px;gap:4px;
+}
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .mobile-shell .tidal-account-sheet .modal-title {
+  padding-block:5px;font-size:14px;
+}
+:root.ios-kb-open[data-sharky-style="tidal-album"] #app .mobile-shell .tidal-account-sheet .settings-tabs {
+  margin-block:2px!important;
+}
+:root[data-sharky-style="tidal-album"][data-tidal-accent] #app .mobile-shell .tidal-account-sheet {
+  --account-fill:var(--primary);--account-ink:var(--tidal-ink);--account-accent:var(--tidal-night-text);
+}
+:root[data-sharky-style="tidal-album"][data-tidal-accent][data-theme="light"] #app .mobile-shell .tidal-account-sheet {
+  --account-accent:var(--tidal-day-text);
+}

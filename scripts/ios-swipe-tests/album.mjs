@@ -6,8 +6,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
-const groupScenes=["group","tasks","relay","mention","commands","search"];
-assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered",...groupScenes].includes(scene));
+const groupScenes=["group","tasks","relay","mention","commands","search","roster-edit"];
+assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered","quick","account","imported","dedicated","roster",...groupScenes].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:groupScenes.includes(scene), platform:"ios", review:scene!=="direct" };
 async function check(name, isGroup) {
@@ -39,6 +39,12 @@ async function check(name, isGroup) {
     } else if(isGroup){
       await waitFor(".group-error-box");
       await waitFor("#group-chat-input");
+      if(name==="roster-edit"){
+        (await waitFor("#mobile-group-tools-toggle-btn")).click();
+        (await waitFor("#group-edit-members-btn")).click();
+        await waitFor(".group-previous-members .group-member-option.selected");
+        query("#modal-group-name-input").blur();
+      }
       if(name==="mention" || name==="commands" || name==="search"){
         const search=name==="search";
         if(name==="commands")window.__testSnapshot("shortcuts");
@@ -64,6 +70,38 @@ async function check(name, isGroup) {
       }
     } else {
       await waitFor(".mobile-bottom-nav");
+      if(name==="roster"){
+        (await waitFor("#mobile-quick-menu-btn")).click();
+        (await waitFor('#account-actions [data-quick-action="create-group"]')).click();
+        const input=await waitFor("#modal-group-name-input");
+        input.value="海岸观察 · 第七组";
+        input.dispatchEvent(new Event("input",{bubbles:true}));
+        input.blur();
+        for (const i of [0,4]) query('[data-toggle-group-member][data-member-uuid="sample-'+i+'"]').click();
+      }
+      if(["quick","account","imported"].includes(name)){
+        (await waitFor("#mobile-quick-menu-btn")).click();
+        const add=await waitFor('#account-actions [data-quick-add-provider="muse"]');
+        if(name!=="quick") {
+          add.click();
+          await waitFor(".tidal-account-sheet #modal-alias-input");
+          if(name==="imported"){
+            query('[data-add-mode="batch"]').click();
+            const area=await waitFor("#modal-batch-cookie-input");
+            area.value="Sea----theme=dark\nReef----theme=light\nDuplicate----theme=light";
+            area.dispatchEvent(new Event("input",{bubbles:true}));
+            query("#modal-confirm-btn").click();
+            await waitFor(".sharky-batch-row.pending");
+            window.__testSnapshot("batchChecked");
+            await waitFor(".sharky-batch-row.ok");
+          }
+        }
+      }
+      if(name==="dedicated"){
+        query('[data-mobile-tab="contacts"]').click();
+        (await waitFor('[data-rename-uuid="sample-5"]')).click();
+        await waitFor(".dedicated-hint");
+      }
       if(name==="direct"){
         (await waitFor('[data-switch-uuid="sample-0"]')).click();
         await waitFor("#cue-direct-input");
@@ -128,7 +166,7 @@ async function check(name, isGroup) {
     const metrics={viewport:[innerWidth,innerHeight,devicePixelRatio],style:root.dataset.sharkyStyle,theme:root.dataset.theme};
     const bar=query(".mobile-bottom-nav");
     if(metrics.style!=="tidal-album")throw Error("Wrong default appearance");
-    if(["light","controls","routes","filtered"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
+    if(["light","controls","routes","filtered","imported"].includes(name) && metrics.theme!=="light")throw Error("Missing light theme");
     if(name==="system" && metrics.theme!==(matchMedia("(prefers-color-scheme:dark)").matches?"dark":"light"))
       throw Error("System appearance mismatch");
     if(bar && name!=="direct"){
@@ -205,6 +243,51 @@ async function check(name, isGroup) {
         send({...metrics,error:"Relay options mismatch"});return;
       }
     }
+    if(name==="roster" || name==="roster-edit"){
+      const edited=name==="roster-edit";
+      const list=query(".group-member-picker");
+      const action=query("#modal-confirm-btn");
+      const controls=[...query(".tidal-member-sheet").querySelectorAll("button,input")];
+      const selected=list.querySelectorAll('[data-toggle-group-member][aria-pressed="true"]');
+      const photos=list.querySelectorAll("img.avatar-photo");
+      const safe=metrics.safe ?? parseFloat(getComputedStyle(query(".group-composer")).marginBottom);
+      metrics.roster=[selected.length, photos.length, Math.min(...controls.map(el=>Math.round(rect(el).height))),
+        Math.round(innerHeight-rect(action).bottom), Math.round(rect(list).height)];
+      if (selected.length!==(edited?4:2) || photos.length!==(edited?9:8) ||
+          [...photos].some(el=>!el.naturalWidth) || metrics.roster[2]<44 || metrics.roster[3]<safe-1 ||
+          list.scrollWidth>list.clientWidth+1 || rect(list).bottom>rect(action).top ||
+          !query("#group-selection-count").textContent.includes(selected.length+"/30") ||
+          !action.contains(document.elementFromPoint(rect(action).left+16,rect(action).top+16)))
+        throw Error("Roster count, portrait, touch target or safe area");
+    }
+    if(name==="quick"){
+      const menu=query("#account-actions");
+      const items=[...menu.querySelectorAll("button")];
+      metrics.quick=[items.length,Math.min(...items.map(el=>Math.round(rect(el).height)))];
+      if(metrics.quick[0]<5 || metrics.quick[1]<44 || rect(menu).bottom>innerHeight ||
+          rect(menu).top<rect(query("#mobile-quick-menu-btn")).bottom-1 || menu.scrollWidth>menu.clientWidth+1)
+        throw Error("Quick account menu bounds");
+    }
+    if(["account","imported","dedicated"].includes(name)){
+      const sheet=query(".tidal-account-sheet");
+      const fields=query(".tidal-account-fields");
+      const confirm=query("#modal-confirm-btn");
+      const inputs=[...sheet.querySelectorAll(".modal-input,textarea,button")];
+      const height=Math.min(...inputs.map(el=>Math.round(rect(el).height)));
+      metrics.account=[height,Math.round(rect(fields).height),Math.round(innerHeight-rect(confirm).bottom)];
+      if(!inputs.length || height<44 || fields.scrollWidth>fields.clientWidth+1 || rect(fields).height<100 ||
+          rect(fields).bottom>rect(confirm).top || metrics.account[2]<metrics.safe-1 ||
+          !confirm.contains(document.elementFromPoint(rect(confirm).left+12,rect(confirm).top+12)))
+        throw Error("Account controls overlap or miss safe area");
+      if(name==="imported"){
+        const summary=query("#batch-results strong"), text=query("#batch-results").textContent;
+        metrics.account.push(sheet.querySelectorAll(".sharky-batch-row").length);
+        if(rect(summary).top<rect(fields).top-1 || rect(summary).bottom>rect(fields).bottom+1 ||
+          metrics.account[3]!==3 || !text.includes("HTTP 503") || !text.includes("Duplicate") || text.includes("theme="))
+          throw Error("Expected three local batch results with status messages");
+      }
+      if(name==="dedicated" && !sheet.textContent.includes("America/Denver"))throw Error("Missing time zone");
+    }
     if(["dashboard","warnings","filtered"].includes(name)){
       const rows=[...document.querySelectorAll(".dash-table tbody tr")];
       const actions=rows.map(el=>el.querySelector('[data-dash-switch-uuid]'));
@@ -275,8 +358,8 @@ async function check(name, isGroup) {
     send({...metrics,ready:true});
   }catch(error){ fail(error); }
 }
-const mode=["light","routes","filtered"].includes(scene)?"light":scene==="system"?"system":"dark";
-const preferences='try{localStorage.setItem("maam_language","'+(["routes","filtered"].includes(scene)?"en":"zh-CN")+'");'+
+const mode=["light","routes","filtered","imported"].includes(scene)?"light":scene==="system"?"system":"dark";
+const preferences='try{localStorage.setItem("maam_language","'+(["routes","filtered","imported"].includes(scene)?"en":"zh-CN")+'");'+
   'localStorage.removeItem("sharky_appearance_v1");'+
   'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
 writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+','+args.group+');\n');

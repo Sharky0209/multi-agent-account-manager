@@ -7,7 +7,7 @@ plugin="$PWD/src-tauri/plugins/account-session"
 project=${SWIPE_PROJECT:-$(mktemp -d)}
 mkdir -p "$project/App" "$project/Fixtures" "$project/Tests"
 cp "$src/project.yml" "$project/"
-cp "$src/AlbumCapture.swift" "$src/Fixture.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer,SharkyMenuIcon,SharkyTide,SharkyShellPalette}.swift "$project/App/"
+cp "$src/AlbumCapture.swift" "$src/Fixture.swift" "$src/NativeSmoke.swift" "$plugin/ios/Sources/"{SharkyRightSwipe,SharkyDrawer,SharkyMenuIcon,SharkyTide,SharkyShellPalette}.swift "$project/App/"
 cp "$src/Swipes.swift" "$project/Tests/"
 cp "$src/fixture.html" "$src/portal.html" "$plugin/src/drawer.html" src-tauri/src/session_manager/muse_sidebar.js "$project/Fixtures/"
 cd "$project"
@@ -34,4 +34,5 @@ if [[ "${1:-}" == "--build-only" ]]; then
   exit 0
 fi
 xcrun simctl bootstatus "$id" -b
+SWIPE_PROJECT="$PWD" bash "$src/world-smoke.sh"
 xcodebuild test-without-building "${build[@]}" -test-timeouts-enabled YES -default-test-execution-time-allowance 180

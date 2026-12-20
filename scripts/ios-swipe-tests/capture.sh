@@ -12,8 +12,13 @@ xcrun simctl install "$id" "$project/build/Build/Products/Debug-iphonesimulator/
 dir=$(xcrun simctl get_app_container "$id" "$app" data)/Documents
 mkdir -p "$dir/site"
 cp -R dist/. "$dir/site/"
-scenes=(home group tasks relay contacts me appearance controls empty loading quota light system limits routes direct mention commands search dashboard warnings filtered)
+scenes=(home group tasks relay contacts me appearance controls empty loading quota light system limits routes direct mention commands search dashboard warnings filtered quick account imported dedicated roster roster-edit)
 for scene in "${scenes[@]}"; do
+  # Match AlbumCapture.requestFrame before waiting for a file the host cannot serve.
+  if [[ ! "$scene" =~ ^[a-z-]{1,32}$ ]]; then
+    echo "Invalid simulator scene name: $scene" >&2
+    exit 1
+  fi
   node scripts/ios-swipe-tests/album.mjs "$scene" "$dir/fixture-$scene.js"
   printf '{}' > "$dir/frame-$scene.json"
   printf 'not requested' > "$dir/stage-$scene"

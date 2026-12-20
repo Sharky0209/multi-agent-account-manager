@@ -222,6 +222,8 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
     // Order this check on the same WK evaluation queue as preparation.
     SharkyDrawer.evaluate("typeof window.__sharkySidebar", on:view) { [weak self] value, _ in
       self?.status.text = (value as? String) == "function" ? "ready" : "missing"
+      self?.runWorldSmokeIfRequested()
+      self?.observeAnimationForTest()
     }
   }
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -238,6 +240,7 @@ final class Fixture: UIViewController, WKNavigationDelegate, WKScriptMessageHand
       let found = !raster || drawer.officialEvidence["cornerBars"] as? Bool == true
       let ok = found && drawer.officialEvidence["status"] as? Int == 1 && drawer.officialEvidence["action"] as? String == "visible"
       status.text = ok ? "verified-selection" : "unverified"
+      passWorldSmokeIfRequested()
     } else { status.text = text }
   }
 }
