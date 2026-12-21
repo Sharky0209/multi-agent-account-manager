@@ -432,101 +432,171 @@ impl SessionManager {
   /// avatar. Query its own WebView profile after publishing the quota. This
   /// serial, read-only fallback never calls open_account_session or changes LRU.
   pub(super) fn schedule_portrait_probe(self: &Arc<Self>, app: &AppHandle, key: AccountKey) {
-    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
     let mgr = self.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-      let Ok(_permit) = SLOT.acquire().await else { return };
-      let Some(spec) = resolve_provider(&key.provider_id) else {
-        return;
+      mgr.sync_official_portrait(&app, key).await;
+    });
+  }
+
+  pub async fn sync_official_portrait(self: &Arc<Self>, app: &AppHandle, key: AccountKey) -> bool {
+    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+    let mgr = self;
+    let Ok(_permit) = SLOT.acquire().await else {
+      return false;
+    };
+    let Some(spec) = resolve_provider(&key.provider_id) else {
+      return false;
+    };
+    let (route, tz, epoch, previous, alias) = {
+      let locked = mgr.inner.lock().await;
+      if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
+        return false;
+      }
+      let Some(acc) = locked.store.accounts.iter().find(|a| {
+        a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated
+      }) else {
+        return false;
       };
-      let (route, tz, epoch, previous) = {
+      let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
+        return false;
+      };
+      (
+        proxy,
+        acc.timezone.clone(),
+        acc.auth_updated_at_ms,
+        acc.avatar_url.clone(),
+        acc.alias.clone(),
+      )
+    };
+    let Ok(proxy) = route
+      .as_ref()
+      .map(crate::proxy_bridge::resolve_local_http_proxy)
+      .transpose()
+    else {
+      return false;
+    };
+    let image = if key.provider_id.is_dot() {
+      let (profile, thread) = {
         let locked = mgr.inner.lock().await;
-        if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-          return;
-        }
-        let Some(acc) = locked.store.accounts.iter().find(|a| {
-          a.provider_id == key.provider_id
-            && a.uuid == key.uuid
-            && a.auth_state == AuthState::Authenticated
-        }) else {
-          return;
-        };
-        let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
-          return;
-        };
         (
-          proxy,
-          acc.timezone.clone(),
-          acc.auth_updated_at_ms,
-          acc.avatar_url.clone(),
+          locked.app_data_dir.join("profiles").join(&key.uuid),
+          locked
+            .store
+            .cue_direct_chats
+            .iter()
+            .find(|c| c.provider_id.as_ref() == Some(&key.provider_id) && c.account_uuid == key.uuid)
+            .and_then(|c| c.thread_url.clone()),
         )
       };
-      let Ok(proxy) = route
-        .as_ref()
-        .map(crate::proxy_bridge::resolve_local_http_proxy)
-        .transpose()
-      else {
-        return;
+      let cookie = if crate::protocol_dot::has_oauth_credentials(&profile) {
+        String::new()
+      } else {
+        mgr
+          .read_protocol_cookie_header_for_key(app, &key)
+          .await
+          .unwrap_or_default()
       };
+      let crate::protocol_client::ProtocolOutcome::Ok(session) =
+        crate::protocol_dot::resolve_session_info(&profile, route.as_ref(), &cookie).await
+      else {
+        return false;
+      };
+      let Ok(Some(photo)) =
+        crate::protocol_dot::fetch_dot_avatar_data_url(route.as_ref(), &session, thread.as_deref()).await
+      else {
+        return false;
+      };
+      photo
+    } else {
       let host = if key.provider_id.is_muse() {
         "muse.ai"
       } else if key.provider_id.is_hark() {
         "app.hark.com"
       } else {
-        return;
+        return false;
       };
-      let script=format!("(() => {{if (window!==window.top || location.protocol!=='https:' || !(location.hostname==='{host}' || location.hostname.endsWith('.{host}'))) return ''; {} \nreturn extractAvatar(true);}})()",include_str!("avatar.js"));
+      let script = if key.provider_id.is_muse() {
+        let name = alias.rsplit('·').next().unwrap_or("").trim();
+        let expected = if name.eq_ignore_ascii_case("lion") && alias.starts_with("Muse D") {
+          "Dee"
+        } else {
+          name
+        };
+        format!("(() => {{if(location.hostname!=='muse.ai' && !location.hostname.endsWith('.muse.ai')) return ''; {}\nreturn officialAvatar({});}})()",include_str!("officialAvatar.js"),serde_json::json!(expected))
+      } else {
+        format!("(() => {{if (window!==window.top || location.protocol!=='https:' || !(location.hostname==='{host}' || location.hostname.endsWith('.{host}'))) return ''; {} \nreturn extractAvatar(true);}})()",include_str!("avatar.js"))
+      };
       let call = platform::mobile::probe_portrait(
-        &app,
+        app,
         &key.uuid,
         &spec.info.entry_url,
         proxy.as_ref().map(platform::format_account_proxy),
         tz.as_deref().map(platform::build_timezone_override_init_js),
         script,
       );
-      let Ok(Ok(Some(raw))) = tokio::time::timeout(std::time::Duration::from_secs(16), call).await
-      else {
-        return;
+      let Ok(Ok(Some(raw))) = tokio::time::timeout(std::time::Duration::from_secs(16), call).await else {
+        return false;
       };
-      let Some(image) =
-        crate::protocol_client::web_avatar(route.as_ref(), &key.provider_id, Some(raw)).await
-      else {
-        return;
-      };
-      if previous.as_ref() == Some(&image) {
-        return;
-      }
-      let snap = {
-        let mut locked = mgr.inner.lock().await;
-        if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-          return;
+      if key.provider_id.is_muse() {
+        use base64::Engine;
+        if raw.len() > 90000
+          || !(raw.starts_with("data:image/png;base64,") || raw.starts_with("data:image/webp;base64,"))
+        {
+          return false;
         }
-        let Some(index) = locked.store.accounts.iter().position(|a| {
-          a.uuid == key.uuid
-            && a.provider_id == key.provider_id
-            && a.auth_state == AuthState::Authenticated
-            && a.auth_updated_at_ms == epoch
-            && a.timezone == tz
-            && a.avatar_url == previous
-        }) else {
-          return;
-        };
-        let Ok(current) =
-          Self::resolve_account_effective_proxy(&locked.store, &locked.store.accounts[index])
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw.split_once(',').unwrap().1)
         else {
-          return;
+          return false;
         };
-        if current != route {
-          return;
+        let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format() else {
+          return false;
+        };
+        if reader.into_dimensions().ok() != Some((112, 112)) {
+          return false;
         }
-        locked.store.accounts[index].avatar_url = Some(image);
-        if let Err(error) = locked.persist_metadata() {
-          locked.notice = Some(error);
-        }
-        Self::snapshot_from_locked(&locked)
+      }
+      let Some(image) = crate::protocol_client::web_avatar(route.as_ref(), &key.provider_id, Some(raw)).await
+      else {
+        return false;
       };
-      mgr.emit_snapshot(&app, &snap);
-    });
+      image
+    };
+    let snap = {
+      let mut locked = mgr.inner.lock().await;
+      if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
+        return false;
+      }
+      let Some(index) = locked.store.accounts.iter().position(|a| {
+        a.uuid == key.uuid
+          && a.provider_id == key.provider_id
+          && a.auth_state == AuthState::Authenticated
+          && a.auth_updated_at_ms == epoch
+          && a.timezone == tz
+          && a.alias == alias
+          && a.avatar_url == previous
+      }) else {
+        return false;
+      };
+      let Ok(current) = Self::resolve_account_effective_proxy(&locked.store, &locked.store.accounts[index])
+      else {
+        return false;
+      };
+      if current != route {
+        return false;
+      }
+      if previous.as_ref() == Some(&image) {
+        return true;
+      }
+      locked.store.accounts[index].avatar_url = Some(image);
+      if let Err(error) = locked.persist_metadata() {
+        locked.store.accounts[index].avatar_url = previous;
+        locked.notice = Some(error);
+        return false;
+      }
+      Self::snapshot_from_locked(&locked)
+    };
+    mgr.emit_snapshot(app, &snap);
+    true
   }
 }

@@ -4995,7 +4995,11 @@ impl SessionManager {
 
     // A login WebView on chatgpt.com may display the user's own portrait.
     // Only the profile/room API can identify the selected Dot unambiguously.
-    if let Some(av) = avatar_opt.filter(|_| !key.provider_id.is_dot() || view_instance_id == 0) {
+    // Once a verified Muse widget frame is cached on mobile, generic
+    // profile refreshes may not replace it with the login or default photo.
+    let preserve_muse = cfg!(mobile) && key.provider_id.is_muse()
+      && target.avatar_url.as_deref().is_some_and(|v| v.starts_with("data:image/"));
+    if let Some(av) = avatar_opt.filter(|_| !preserve_muse && (!key.provider_id.is_dot() || view_instance_id == 0)) {
       if av.starts_with("data:image/") && !av.starts_with("data:image/svg") && av.len() < 480_000 && target.avatar_url.as_ref() != Some(&av) {
         target.avatar_url = Some(av);
         changed = true;

@@ -13,6 +13,8 @@ final class AlbumCapture: UIViewController, WKURLSchemeHandler, WKScriptMessageH
     super.viewDidLoad()
     view.backgroundColor = UIColor(red: 10/255, green: 33/255, blue: 51/255, alpha: 1)
     let config = WKWebViewConfiguration()
+    config.allowsInlineMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
     config.websiteDataStore = .nonPersistent()
     config.setURLSchemeHandler(self, forURLScheme: "album")
     let controller = config.userContentController

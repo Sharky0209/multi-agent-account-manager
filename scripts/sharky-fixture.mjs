@@ -18,22 +18,20 @@ export function fixture({ platform, group, review, version }) {
       context.fillRect(x, y, w, h);
     }
     fill(0, 0, 48, 48, tones[index % tones.length]);
-    context.fillStyle = "#ffdf89";
-    context.beginPath();
-    context.arc(12 + 12 * (index % 3), 13 + (index * 5) % 10, 8, 0, Math.PI * 2);
-    context.fill();
-    for (let x = 0; x < 48; x += 2) {
-      const y = 16 + Math.abs(x - 12 - (index * 15) % 30) * .8;
-      const top = 22 + Math.abs(x - 33 + (index * 5) % 29) * .8;
-      fill(x, Math.floor(y), 2, 32, "#455f83");
-      if (y < 21) fill(x, Math.floor(y), 2, 4, "#eafff2");
-      fill(x, Math.floor(top), 2, 32, "#143558");
-    }
-    fill(0, 36, 48, 12, "#2e97b3");
-    for (let x = 0; x < 4; x++) fill((x * 19 + index * 9) % 42, 36 + x * 3, 7, 2, "#82efea");
+    const hair = ["#40272a","#142b37","#132545","#392751"][index%4];
+    fill(10,10,28,27,hair);
+    fill(14,7,20,33,hair);
+    fill(12,18,24,15,"#ffdfc4");
+    fill(16,33,16,4,"#ffdfc4");
+    fill(12+index%4*4,14,9,8,hair);
+    fill(15,24,4,5,hair); fill(29,24,4,5,hair);
+    fill(21,32,6,2,"#c67c69");
+    fill(11,40,26,8,hair);
+    fill(19,39,10,4,"#fff");
+    if(index%2)fill(30,9,8,5,"#ffe07b");
     return canvas.toDataURL("image/png");
   }
-  const accounts = ["珊瑚", "海盐", "灯塔", "岸线", "涟漪", "F · Everest", "群岛", "北极星", "鲸歌", "帆影"].map((alias, i) => {
+  const accounts = ["珊瑚", "海盐", "灯塔", "Dee", "涟漪", "F · Everest", "群岛", "北极星", "鲸歌", "帆影"].map((alias, i) => {
     const p = [82, 65, 96, 47, 29, 72, 58, 0, 82, 63][i];
     return {
       providerId: i < 6 ? "muse" : i === 6 ? "hark" : "dot",
@@ -67,7 +65,7 @@ export function fixture({ platform, group, review, version }) {
   const cards = ["核对潮汐时刻表", "整理海岸步行路线", "确认出发日的天气", "排版观察手册"].map((title, i) => ({
     id: "card-" + i, title, status: ["done", "in_progress", "blocked", "todo"][i],
     currentOwner: keys[i % 3], currentOwnerName: accounts[i % 3].alias, stepLabel: "", hopCount: 0,
-    createdAtMs: start, updatedAtMs: start + 60000 * i, deliverables: [],
+    createdAtMs: start, updatedAtMs: start + 60000 * i, deliverables: i===3?[{kind:"file",label:"观察手册",pathOrUrl:"manual.pdf"}]:[],
   }));
   const groupChats = [
     { id: "coast", name: "海岸观察小组", members: [keys[0], keys[1], keys[8], keys[9], keys[2]], createdAtMs: start, messages,
@@ -92,7 +90,7 @@ export function fixture({ platform, group, review, version }) {
     customProviders: [], notes: [],
   };
   if (review) {
-    const names = ["Muse A · 珊瑚", "Muse B · 海盐", "Muse C · 灯塔", "Muse D · 岸线", "Muse E · 涟漪",
+    const names = ["Muse A · 珊瑚", "Muse B · 海盐", "Muse C · 灯塔", "Muse D · Dee", "Muse E · 涟漪",
       "Muse F · Everest", "Hark · 群岛", "GPT · 北极星", "GPT · 鲸歌", "GPT · 帆影"];
     accounts.forEach((a,i) => { a.alias = names[i]; a.lightweightChat = i >= 7; });
     groupChats.splice(1);

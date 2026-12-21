@@ -104,7 +104,7 @@ async function verifyInsets(open) {
       const result = await page.evaluate(()=>{
         const rect = s=>document.querySelector(s).getBoundingClientRect();
         const send = document.querySelector("#group-send-btn");
-        const gap = ()=>Math.round(innerHeight-rect(send?"#group-send-btn":"button[data-mobile-tab]").bottom);
+        const gap = ()=>Math.round(innerHeight-rect(send?"#group-send-btn":".mobile-bottom-nav button[data-mobile-tab]").bottom);
         const bounds = {top:rect(".wx-mob-group-header,.wx-mob-header").top,
           left:rect(".mobile-chat-back-btn,.mobile-im-title").left, gap:gap()};
         if (send) {

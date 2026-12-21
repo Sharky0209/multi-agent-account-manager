@@ -188,7 +188,7 @@ impl SessionManager {
     let error = match result {
       Ok(st) => {
         #[cfg(mobile)]
-        let probe = st.avatar.is_none() && (key.provider_id.is_hark() || key.provider_id.is_muse());
+        let probe = key.provider_id.is_muse() || (st.avatar.is_none() && key.provider_id.is_hark());
         self
           .apply_detected_metadata_guarded(
             Some(generation),

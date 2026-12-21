@@ -104,9 +104,11 @@ final class SharkyPortrait: NSObject, WKNavigationDelegate {
   private func sample() {
     guard let page = page, complete != nil else { return }
     if allowed(page.url) {
-      page.evaluateJavaScript(args.script) { [weak self] value, _ in
+      let scope = page.url
+      page.evaluateJavaScript(args.script, in: nil, in: .defaultClient) { [weak self] result in
         guard let self = self, self.complete != nil else { return }
-        if let data = value as? String, !data.isEmpty, data.utf8.count < 480000 {
+        guard self.page?.url == scope else { self.finish(""); return }
+        if case .success(let value) = result, let data = value as? String, !data.isEmpty, data.utf8.count < 480000 {
           self.finish(data)
         } else {
           self.again()

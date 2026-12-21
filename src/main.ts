@@ -15,6 +15,7 @@ function localizeProviderShortName(prov: Pick<ProviderInfo, "shortName"> | null 
 
 function localizeAccountAlias(alias: string | null | undefined): string {
   const clean = (alias ?? "").trim();
+  if (/^Muse D\s*·\s*lion$/i.test(clean)) return "Muse D · Dee";
   return clean === "已登录账号" ? t("已登录账号") : (alias ?? "");
 }
 import { TIDAL_MOBILE_DOCK_ART, TIDAL_PLUS, TIDAL_SORT } from "./sharkyDock";
@@ -30,6 +31,9 @@ import "./sharky-tidal-settings.css";
 import "./sharky-tidal-dashboard.css";
 import "./sharky-tidal-accounts.css";
 import "./sharky-tidal-members.css";
+import "./tide.css";
+import {attachTideScene} from "./tideScene";
+import {paintIdentities} from "./tideColors";
 
 // Keep the old review URL as a non-persistent preview, distinct from Settings.
 const sharkyUiPreviewParam = new URLSearchParams(location.search).get("sharky-ui-preview");
@@ -2354,7 +2358,7 @@ function effectiveSharkyStyle(): AppearanceConfig["style"] {
 }
 
 function mobileDockArtwork(kind: MobileTab, style: AppearanceConfig["style"]): string {
-  if (style === "tidal-album") return TIDAL_MOBILE_DOCK_ART[kind];
+  if (style === "tidal-album") return TIDAL_MOBILE_DOCK_ART[kind==="work"?"contacts":kind];
   return kind === "messages" ? ICON_CHAT_BUBBLE : kind === "contacts" ? ICON_CONTACTS : ICON_ME;
 }
 
@@ -2552,7 +2556,7 @@ let optimisticSwitching: AccountKey | null = null;
 let busy = false;
 let viewMode: "provider" | "groups" = "provider";
 let mobileGroupListOpen = false;
-type MobileTab = "messages" | "contacts" | "me";
+type MobileTab = "messages" | "contacts" | "work" | "me";
 let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
@@ -4203,7 +4207,7 @@ function sharkyWordmark(mobile = false): string {
 
 function mobileSharkyWordmark(): string {
   return effectiveSharkyStyle() === "tidal-album"
-    ? `<span class="sharky-wordmark sharky-preview-wordmark" data-mobile-sharky-wordmark="tidal-album"><img src="/sharky-ui-five/wordmark-b.svg" alt="Sharky" width="125" height="38" /></span>`
+    ? `<span class="sharky-wordmark sharky-preview-wordmark" data-mobile-sharky-wordmark="tidal-album"><b class="tide-word" data-logo="Sharky">Sharky</b><img src="/sharky-ui-five/wordmark-b.svg" alt="Sharky" width="125" height="38" /></span>`
     : sharkyWordmark(true);
 }
 
@@ -11902,6 +11906,101 @@ function mobilePinControl(id: string, pinned: boolean): string {
   </button>`;
 }
 
+function tideMode() {
+  return effectiveSharkyStyle()==="tidal-album" && isMobilePlatform(snapshot?.platform);
+}
+
+function tideCards(state: ManagerSnapshot) {
+  return state.groupChats.flatMap(group => (group.taskCards ?? []).map(card => ({
+    group, card, review: card.status!=="done" && card.status!=="blocked" && !!card.deliverables?.length
+  })));
+}
+
+function tideHero(state: ManagerSnapshot) {
+  const reviews=tideCards(state).filter(row=>row.review);
+  const group=reviews[0]?.group ?? state.groupChats.find(g=>desktopPinnedIds.has("group:"+g.id)) ?? state.groupChats[0];
+  const latest=group?.messages.at(-1);
+  const label=reviews.length ? reviews[0].card.title : latest?.content || (group?"进入群聊":"从联系人中添加成员");
+  return `<section class="tide-card console-scene">
+    <canvas class="skyline" aria-hidden="true"></canvas><div class="shade"></div>
+    <button type="button" class="petHit" aria-label="与 Sharky 互动"></button><output class="pop"></output>
+    <button type="button" class="climate" aria-label="切换场景与城市" aria-expanded="false"></button>
+    <div class="tide-options" hidden></div>
+    <button type="button" class="tide-action" ${reviews.length?'data-tide-open="work"':group?`data-select-group-id="${escapeHtml(group.id)}"`:'data-tide-open="contacts"'}>
+      <b>${escapeHtml(group?.name || "海岸观察")}</b><span>${escapeHtml(label.slice(0,90))}</span>
+      <strong>${reviews.length?'去验收':group?'进入群聊':'联系人'}</strong>${reviews.length?`<small>${reviews.length} 项待验收</small>`:""}
+    </button></section>`;
+}
+
+function tideWork(state:ManagerSnapshot) {
+  const cards=tideCards(state);
+  const list=(title:string,items:typeof cards,feature=false)=>`<section class="tide-section ${feature?'tide-feature':''}"><h3>${title} <i></i> ${items.length}</h3>
+    ${items.map(({group,card,review})=>`<button class="tide-row" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}" type="button">
+      ${card.currentOwner ? renderMemberAvatarNode(state,state.accounts.find(a=>isSameKey(card.currentOwner!,a)),card.currentOwnerName):""}
+      <span><b>${escapeHtml(card.title)}</b><small>${escapeHtml([group.name,card.currentOwnerName,card.stepLabel].filter(Boolean).join(' · '))}</small></span>
+      <strong>${review?'去验收':card.status==='blocked'?'卡住':'查看'} ›</strong></button>`).join('')||'<p>暂无'+title+'任务</p>'}</section>`;
+  return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div><i class="tide-sound"></i>
+    <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div>
+    <div class="mobile-im-scroll tide-work">
+    ${list("待验收",cards.filter(c=>c.review),true)}
+    ${list("执行中",cards.filter(c=>!c.review&&c.card.status==="in_progress"))}
+    ${list("我的待办",cards.filter(c=>!c.review&&["blocked","todo"].includes(c.card.status)))}
+    <details><summary>已完成 · ${cards.filter(c=>c.card.status==="done").length}</summary>${list("已完成",cards.filter(c=>c.card.status==="done"))}</details>
+    <section class="tide-section"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
+}
+
+const tideTimeKey=(a:AccountRecord)=>"sharky:portrait:"+a.providerId+":"+a.uuid;
+let portraitProgress="", syncingFaces=false;
+const canPortrait=(a:AccountRecord)=>["muse","hark","dot"].includes(a.providerId);
+function tideFleet(state:ManagerSnapshot){
+  const rows=state.accounts.map(a=>({a,p:resolveAccountPresence(state,a)}));
+  const relay=state.groupChats.filter(g=>g.members.filter(m=>m.providerId==="muse").length>=2);
+  const cards=tideCards(state);
+  return `<section class="tide-fleet">
+   <div class="tide-section"><button type="button" class="tide-row" id="tide-dash"><b>我的舰队</b><strong>${rows.filter(x=>x.p.state==='online').length} 在线 · 全部 ${rows.length} ›</strong></button>
+   <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}">${renderListAvatar(a)}<i class="${p.state}"></i></button>`).join('')}</div>
+   <details id="fleet-list"><summary>账号状态与头像同步</summary>${rows.map(({a,p},i)=>{
+     const time=Number(localStorage.getItem(tideTimeKey(a)));
+     const detail=[p.label,a.quotaText,p.resetText,time?'上次同步 '+new Date(time).toLocaleString():''].filter(Boolean).join(' · ');
+     return `<div class="tide-row" id="fleet-${i}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
+   }).join('')}</details>
+   <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
+   <h3>设备与同步 <i></i></h3><details><summary>SharkyDesk · DevSpace　未连接</summary><p>本机尚未配对电脑。群聊与任务显示本机数据。</p></details>
+   <h3>我的状态 <i></i></h3><details class="tide-section"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
+   <button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
+   <button type="button" class="tide-row" data-tide-open="messages">Sharky 陪伴<strong>海岸观察 ›</strong></button>
+   <button type="button" class="tide-row" data-tide-open="work">目标与成果<strong>${cards.filter(c=>c.card.status==='done').length} / ${cards.length} 已完成 ›</strong></button>
+   </section>`;
+}
+
+async function syncTideFaces(accounts:AccountRecord[]){
+  if(syncingFaces)return;
+  syncingFaces=true;
+  const report=(s:string)=>{
+    portraitProgress=s;
+    document.querySelectorAll(".face-result").forEach(el=>el.textContent=s);
+    document.querySelectorAll<HTMLButtonElement>("[data-sync-face]").forEach(b=>b.disabled=syncingFaces);
+  };
+  const list=accounts.filter(canPortrait);
+  const failed:string[]=[];
+  try{
+    for(const [i,{providerId,uuid,alias}] of list.entries()){
+      report(`正在同步 ${i+1}/${list.length} · ${alias}`);
+      try{
+        if(await invoke<boolean>("sync_official_portrait",{account:{providerId,uuid}})){
+          localStorage.setItem("sharky:portrait:"+providerId+":"+uuid,String(Date.now()));
+          continue;
+        }
+      }catch{/* preserve the last verified portrait */}
+      failed.push(alias);
+    }
+  }finally{
+    syncingFaces=false;
+    report(!list.length?"暂无可同步的 Muse、Hark 或 Dot 账号":`成功 ${list.length-failed.length}/${list.length}`+(failed.length?" · 未更新 "+failed.join("、")+"，已保留原头像。请核对昵称和登录状态后重试":""));
+    rerenderPreservingScroll();
+  }
+}
+
 function renderMobileMessagesTab(state: ManagerSnapshot): string {
   const conflictsHtml = renderConflictsHtml(state);
   const q = mobileMessagesQuery.trim().toLowerCase();
@@ -12214,6 +12313,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
       <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
+        ${tideMode()?`<button class="tide-contacts" data-mobile-tab="contacts" type="button" aria-label="联系人">${ICON_CONTACTS}</button>`:""}
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}${TIDAL_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
         <button id="mobile-quick-menu-btn" aria-expanded="${mobileQuickMenuOpen}" ${mobileQuickMenuOpen ? 'aria-controls="account-actions"' : ""} class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
@@ -12226,7 +12326,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${bodyHtml}</div>
+    <div class="mobile-im-scroll">${tideMode()&&!q&&effectiveFilter==="all"?tideHero(state):""}${bodyHtml}</div>
   `;
 }
 
@@ -12460,6 +12560,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
     </div>
     <div class="mobile-im-scroll">
       <div class="me-scroll-content">
+        ${tideMode()?tideFleet(state):""}
         ${(() => {
           const acct = state.cloudAccount;
           const loggedIn = Boolean(acct?.loggedIn);
@@ -15731,10 +15832,11 @@ function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
               <span class="mobile-nav-icon" data-mobile-dock-art="messages">${mobileDockArtwork("messages", effectiveSharkyStyle())}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("消息")}</span>
             </button>
-            <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+${tideMode()?`<button class="mobile-nav-item ${tab==="work"?"active":""}" data-mobile-tab="work" aria-current="${tab==="work"?"page":"false"}" type="button"><span class="mobile-nav-icon" data-mobile-dock-art="contacts">${mobileDockArtwork("contacts","tidal-album")}</span><span class="mobile-nav-label tide-word" data-logo="WORK">WORK</span></button>`:`            <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon" data-mobile-dock-art="contacts">${mobileDockArtwork("contacts", effectiveSharkyStyle())}</span>
               <span class="mobile-nav-label">${tHtml("联系人")}</span>
             </button>
+`}
             <button aria-current="${tab === "me" ? "page" : "false"}" class="mobile-nav-item ${tab === "me" ? "active" : ""}" data-mobile-tab="me" type="button">
               <span class="mobile-nav-icon" data-mobile-dock-art="me">${mobileDockArtwork("me", effectiveSharkyStyle())}${hasAppUpdate ? `<span class="update-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("我")}</span>
@@ -15952,6 +16054,7 @@ function render(): void {
       const mobileBodyHtml =
         mobileTab === "messages"
           ? renderMobileMessagesTab(snapshot)
+          : mobileTab === "work" && tideMode() ? tideWork(snapshot)
           : mobileTab === "me"
             ? renderMobileMeTab(snapshot)
             : renderMobileContactsTab(snapshot);
@@ -16056,6 +16159,8 @@ function render(): void {
       board?.parentElement?.classList.add("board-entering");
     }
   }
+  attachTideScene();
+  if(isMobile && tideMode()) paintIdentities(root);
   bindEvents(snapshot, provider);
   if (!isMobilePlatform(snapshot.platform)) {
     if (shouldAnimateModal && modal.kind !== "none") {
@@ -16834,11 +16939,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  document.querySelectorAll<HTMLElement>("[data-mobile-tab]").forEach((btn) => {
+  document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
+  document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
+    const list=document.querySelector<HTMLDetailsElement>("#fleet-list");
+    if(list)list.open=true;
+    document.getElementById("fleet-"+el.dataset.fleetIndex)?.scrollIntoView({block:"center"});
+  });
+  document.querySelectorAll<HTMLElement>("[data-sync-face]").forEach(el=>el.onclick=()=>void syncTideFaces(el.dataset.syncFace==="all"?state.accounts:[state.accounts[Number(el.dataset.syncFace)]]));
+  document.querySelectorAll<HTMLElement>("[data-mobile-tab],[data-tide-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      const next = btn.dataset.mobileTab as MobileTab | undefined;
+      const next = (btn.dataset.mobileTab ?? btn.dataset.tideOpen) as MobileTab | undefined;
       if (!next || mobileTab === next) return;
-      const tabs: MobileTab[] = ["messages", "contacts", "me"];
+      const tabs: MobileTab[] = ["messages", "contacts", "work", "me"];
       const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
       mobileTab = next;
       mobileQuickMenuOpen = false;
@@ -18159,12 +18271,18 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         mobileQuickMenuOpen = false;
       }
       mobileGroupListOpen = false;
-      if (gid === state.activeGroupId) {
-        render();
-        return;
+      if (gid === state.activeGroupId) render();
+      else {
+        forceChatScrollBottomKeys.add(`group:${gid}`);
+        await callCommand("select_group_chat", { groupId: gid });
       }
-      forceChatScrollBottomKeys.add(`group:${gid}`);
-      await callCommand("select_group_chat", { groupId: gid });
+      if (!snapshot || snapshot.activeGroupId!==gid || mobileGroupListOpen) return;
+      if(row.hasAttribute("data-tide-task")){
+        await setDesktopDrawerOpen(true);
+        const card=row.dataset.tideTask;
+        if(card)document.querySelector(`[data-task-card-status-id="${CSS.escape(card)}"]`)?.scrollIntoView({block:"center"});
+      }
+      if(row.hasAttribute("data-tide-relay"))document.querySelector<HTMLButtonElement>('[data-workflow-mode="a2a_relay"]')?.click();
     });
   });
 
@@ -27113,6 +27231,7 @@ async function bootstrap(): Promise<void> {
         }
         const memberAliases = computeGroupMemberAliasesForRender(snapshot, nextGroup);
         msgContainer.innerHTML = renderGroupMessagesHtml(snapshot, nextGroup, memberAliases);
+        if(tideMode()) paintIdentities(msgContainer);
         bindGroupMessageRegionEvents(snapshot, msgContainer);
         const liveSlot = document.querySelector<HTMLElement>("#group-live-status-slot");
         if (liveSlot) {

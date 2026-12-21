@@ -69,6 +69,7 @@ const APP_COMMANDS: &[&str] = &[
   "resolve_uuid_conflict",
   "dismiss_notice",
   "trigger_quota_sync",
+  "sync_official_portrait",
   "update_app_settings",
   "translate_text",
   "test_reply_notification",

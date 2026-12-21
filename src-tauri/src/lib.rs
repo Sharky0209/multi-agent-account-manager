@@ -1114,6 +1114,18 @@ async fn dismiss_notice(mgr: State<'_, Arc<SessionManager>>) -> Result<ManagerSn
 }
 
 #[tauri::command]
+async fn sync_official_portrait(
+  app: AppHandle, mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview, account: AccountKey,
+) -> Result<bool, String> {
+  if webview.label() != "manager" { return Err("仅限管理页".into()); }
+  #[cfg(mobile)]
+  return Ok(mgr.sync_official_portrait(&app, account).await);
+  #[cfg(not(mobile))]
+  { let _ = (app,mgr,account); Ok(false) }
+}
+
+#[tauri::command]
 async fn trigger_quota_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3444,6 +3456,7 @@ pub fn run() {
       resolve_uuid_conflict,
       dismiss_notice,
       trigger_quota_sync,
+      sync_official_portrait,
       update_app_settings,
       translate_text,
       test_reply_notification,

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
 const groupScenes=["group","tasks","relay","mention","commands","search","roster-edit"];
-assert.ok(["home","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered","quick","account","imported","dedicated","roster",...groupScenes].includes(scene));
+assert.ok(["home","work","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered","quick","account","imported","dedicated","roster",...groupScenes].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:groupScenes.includes(scene), platform:"ios", review:scene!=="direct" };
 async function check(name, isGroup) {
@@ -70,6 +70,17 @@ async function check(name, isGroup) {
       }
     } else {
       await waitFor(".mobile-bottom-nav");
+      if(name==="work"){
+        (await waitFor('.mobile-bottom-nav [data-mobile-tab="work"]')).click();
+        await waitFor('.tide-work .tide-feature');
+      }
+      if(name==="home"){
+        await waitFor('.tide-card.hasLoop');
+        const clip=query('.realScene');
+        const start=clip.currentTime;
+        await new Promise(resolve=>setTimeout(resolve,800));
+        if(clip.paused || clip.currentTime===start) throw Error("Scene not playing");
+      }
       if(name==="roster"){
         (await waitFor("#mobile-quick-menu-btn")).click();
         (await waitFor('#account-actions [data-quick-action="create-group"]')).click();

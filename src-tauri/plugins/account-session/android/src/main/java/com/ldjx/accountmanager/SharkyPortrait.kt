@@ -105,8 +105,10 @@ internal class SharkyPortrait private constructor(
                 return
             }
             check(WebViewCompat.getProfile(wv).name == args.uuid)
+            val scope = wv.url
             wv.evaluateJavascript(args.script) { value ->
                 if (active !== this) return@evaluateJavascript
+                if (wv.url != scope) { finish(""); return@evaluateJavascript }
                 val data = runCatching { JSONTokener(value).nextValue() as? String }.getOrNull()
                 if (data != null && data.length in 1..479_999) finish(data)
                 else handler.postDelayed({ sample() }, 650)
