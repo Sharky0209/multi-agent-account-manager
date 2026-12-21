@@ -1,0 +1,58 @@
+name: Sharky 0.9.18 · WKWebView simulator regression
+run-name: Sharky 0.9.18 · iOS WKWebView and native gestures
+on:
+  push:
+    branches: [sharky-check/album-4d00b41]
+permissions:
+  contents: read
+jobs:
+  check:
+    if: github.repository == 'Sharky0209/multi-agent-account-manager'
+    runs-on: macos-15-intel
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.2.app/Contents/Developer
+    timeout-minutes: 42
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install XcodeGen 2.49.1
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 -o xcodegen.zip https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d ios-tools
+          echo "$RUNNER_TEMP/ios-tools/xcodegen/bin" >> "$GITHUB_PATH"
+      - name: Compile production gesture classes and UI tests
+        timeout-minutes: 8
+        run: |
+          xcodebuild -version
+          python3 -c 'from pathlib import Path; p=Path("scripts/ios-swipe-tests/project.yml");p.write_text(p.read_text().replace("    SWIFT_VERSION", "    ENABLE_DEBUG_DYLIB: NO\n    SWIFT_VERSION"))'
+          uname -m
+          xcrun simctl list runtimes
+          ls -d /Applications/Xcode*app
+          SWIPE_PROJECT="$RUNNER_TEMP/simulator" bash scripts/ios-swipe-tests/run.sh --build-only
+      - name: Boot iOS for selected SDK
+        id: boot
+        timeout-minutes: 7
+        working-directory: ${{ runner.temp }}/simulator
+        run: |
+          id=$(cat device-id)
+          xcrun simctl list devices available | grep "$id"
+          xcrun simctl bootstatus "$id" -b
+          open -a Simulator --args -CurrentDeviceUDID "$id"
+      - name: Build the shipped web UI and capture full iOS Simulator frames
+        timeout-minutes: 22
+        run: |
+          node --version
+          npm ci --no-fund --no-audit
+          npm run build
+          SWIPE_PROJECT="$RUNNER_TEMP/simulator" bash scripts/ios-swipe-tests/capture.sh "$RUNNER_TEMP/album"
+      - name: Save iOS Simulator frames and metrics
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ios-album
+          path: ${{ runner.temp }}/album/
+          retention-days: 7
+          if-no-files-found: warn

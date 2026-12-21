@@ -75,7 +75,7 @@ final class AlbumCapture: UIViewController, WKURLSchemeHandler, WKScriptMessageH
       task.didFailWithError(URLError(.fileDoesNotExist)); return
     }
     let headers = ["Content-Type":type, "Access-Control-Allow-Origin":"*",
-                   "Content-Security-Policy":"default-src album:; style-src album: 'unsafe-inline'; img-src album: data: blob:; connect-src 'none'; object-src 'none'"]
+                   "Content-Security-Policy":"default-src album:; style-src album: 'unsafe-inline'; img-src album: data: blob:; media-src album: data: blob:; connect-src 'none'; object-src 'none'"]
     let response = HTTPURLResponse(url:u, statusCode:200, httpVersion:"HTTP/1.1", headerFields:headers)!
     task.didReceive(response)
     task.didReceive(body)
