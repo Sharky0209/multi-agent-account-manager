@@ -1,0 +1,20 @@
+{
+  "version": "0.9.18-sharky",
+  "notes": "手机潮汐相簿新增八段场景、人物互动、WORK 和舰队。支持手动同步头像及按头像取色。SharkyDesk 联通待对接。iOS 安装前需自行签名。",
+  "pub_date": "2026-12-21T20:07:19Z",
+  "release_page_url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.18-sharky",
+  "platforms": {
+    "ios": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.18-sharky/Sharky-unsigned.ipa",
+      "filename": "Sharky-unsigned.ipa",
+      "sha256": "d1ceaebdfcb4afb93ad5000b1ddb3134235f7213b2f04766e21e64189f44d792",
+      "size": 33456870
+    },
+    "windows": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.18-sharky/Sharky_0.9.18_x64-setup.exe",
+      "filename": "Sharky_0.9.18_x64-setup.exe",
+      "sha256": "8275710af094374d650f37b6442232e08e28af4c1a2f5797b4fcf482bbcdd654",
+      "size": 31987842
+    }
+  }
+}
