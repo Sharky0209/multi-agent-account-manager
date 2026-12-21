@@ -102,3 +102,29 @@
 #app .tide-card .pop{line-height:16px}
 :root[data-theme="light"] #app .mobile-shell .tide-work .tide-section:not(.tide-feature) strong,
 :root[data-theme="light"] #app .tide-fleet>.tide-row strong,:root[data-theme="light"] #app .tide-link,:root[data-theme="light"] #app .tide-contacts{color:#006378}
+.tide-lights{position:fixed;inset:0;z-index:28;pointer-events:none;overflow:hidden}
+.tide-lights i{position:absolute;display:block;margin:-43px 0 0 -43px;width:86px;height:86px;background:radial-gradient(#8bf6ff99,transparent 69%);pointer-events:none}
+.tide-lights:before,.tide-lights:after{content:"";position:absolute;inset:-8% 0;opacity:.48;pointer-events:none;animation:tide-drift 18s ease-in-out infinite alternate;background:radial-gradient(circle at 83% 28%,#b1ffff 0 1px,#65e2fc55 1.5px,transparent 5px),radial-gradient(circle at 31% 59%,#8fe8ff 0 .7px,transparent 2px),radial-gradient(circle at 12% 83%,#bbffff 0 .8px,#41d4ff55 1px,transparent 4px),radial-gradient(circle at 68% 68%,#8eeeff 0 .8px,transparent 2px),radial-gradient(circle at 57% 12%,#b9ecff 0 .8px,transparent 3px)}
+.tide-lights:after{animation-delay:-8s;animation-direction:alternate-reverse;scale:-1 1;opacity:.24}
+@keyframes tide-drift{to{transform:translate3d(10px,-7%,0)}}
+@media(prefers-reduced-motion:reduce){.tide-lights{display:none}}
+#app .tide-fleet .tide-row button{min-height:44px}
+#app .tide-card .climate:before{content:"";position:absolute;inset:-5px 0}
+#app .tide-card .pop{white-space:normal;overflow-wrap:anywhere}
+#app .tide-card .climate{font-variant-numeric:tabular-nums}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title{
+ min-width:0;container-type:inline-size;flex:1;pointer-events:none;gap:5px
+}
+#app .mobile-shell .mobile-im-title .tide-word{font-size:clamp(17px,calc((100cqw - 42px) / 3.4),32px)}
+#app .mobile-shell .mobile-im-header-actions{position:relative;z-index:1}
+@media(max-width:360px){
+ #app .mobile-shell .mobile-im-title>img{width:24px!important;height:24px!important}
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell .wx-mob-header .ocean-swell{flex:0 1 12%;min-width:0}
+@media(max-width:380px){
+ :root[data-sharky-style="tidal-album"] #app .mobile-shell .wx-mob-header .ocean-swell{display:none!important}
+}
+@container(max-width:95px){
+ #app .mobile-shell .mobile-im-title>img{display:none!important}
+ #app .mobile-shell .mobile-im-title .tide-word{font-size:min(28px,28cqw)}
+}

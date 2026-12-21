@@ -199,7 +199,10 @@ async function check(name, isGroup) {
         water.bottom!=="0px" || buttons.length!==3 || buttons.some(y=>Math.abs(y-innerHeight+safe)>1)){
         send({...metrics,error:"Dock mismatch"});return;
       }
-      if(name==="home" && !query('.sharky-preview-wordmark img')?.naturalWidth)throw Error("Missing B");
+      if(name==="home"){
+        const mark=query('.mobile-im-title .tide-word');
+        if(!mark || !rect(mark).width || mark.textContent!=="Sharky" || rect(mark).right>rect(query('.tide-contacts')).left)throw Error("Missing or overlapping wordmark");
+      }
     }
     if(["contacts","limits","routes"].includes(name)){
       const rows=[...document.querySelectorAll(".qq-section .account-row")];

@@ -3,6 +3,10 @@
 const assets=import.meta.glob('./tide-media/*.mp4',{query:'?inline',import:'default'})
 const waveSource='./tide-media/reaction.mp4'
 const reduced=matchMedia('(prefers-reduced-motion: reduce)')
+function still(){
+ const {reduceMotion,perfMode}=document.documentElement.dataset
+ return reduced.matches||reduceMotion==='true'||perfMode==='true'
+}
 const cities={'上海':'Asia/Shanghai','东京':'Asia/Tokyo','丹佛':'America/Denver','伦敦':'Europe/London','纽约':'America/New_York'}
 const sceneState={phase:'dusk',weather:'clear',city:'上海'}
 function clockText(){return new Intl.DateTimeFormat('en-GB',{timeZone:cities[sceneState.city],hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())}
@@ -23,7 +27,7 @@ function mountPlayer(host){
  assets[url]().then(src=>{
    if(!active||!v.isConnected)return
    v.src=src
-   if(!document.hidden&&!reduced.matches&&document.documentElement.dataset.reduceMotion!=='true')
+   if(!document.hidden&&!still())
      v.play().catch(()=>{if(video===v)toast('点人物启动视频')})
  }).catch(()=>{if(active)toast('场景加载失败')})
  return v
@@ -47,7 +51,7 @@ function mountPlayer(host){
  function frame(v){
  if(!active||v!==video)return
  render(v)
- if(reduced.matches||document.hidden)return
+ if(still()||document.hidden)return
  if(v.requestVideoFrameCallback){mode='video';request=v.requestVideoFrameCallback(()=>frame(v))}
  else{mode='raf';request=requestAnimationFrame(()=>frame(v))}
  }
@@ -66,8 +70,8 @@ function mountPlayer(host){
  }
  host.reaction=kind=>{
  reset();host.dataset.mood=kind
- if(video?.paused&&!reduced.matches)video.play().catch(()=>{})
- if(reduced.matches||document.documentElement.dataset.reduceMotion==='true')return
+ if(video?.paused&&!still())video.play().catch(()=>{})
+ if(still())return
  const v=fx=player('gestureSource',waveSource)
  v.playbackRate=[1,.86,1.42][kind]
  v.onplaying=()=>{
@@ -129,7 +133,8 @@ export function attachTideScene(){
  if(retained){
    retained.querySelector('.tide-action').replaceWith(slot.querySelector('.tide-action'))
    slot.replaceWith(retained)
-   if(!reduced.matches&&document.documentElement.dataset.reduceMotion!=='true')retained.querySelector('.realScene')?.play().catch(()=>{})
+   const movie=retained.querySelector('.realScene')
+   if(still())movie?.pause();else movie?.play().catch(()=>{})
    return
  }
  retained=slot
@@ -154,3 +159,4 @@ export function attachTideScene(){
 function restart(){if(retained){disposeScene();mountPlayer(retained)}}
 document.addEventListener('visibilitychange',restart)
 reduced.addEventListener('change',restart)
+new MutationObserver(restart).observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion','data-perf-mode']})

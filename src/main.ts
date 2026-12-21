@@ -15823,6 +15823,8 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
 }
 
 function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
+  // Contacts is a child page of Messages in Ocean.
+  if (tab === "contacts" && tideMode()) tab = "messages";
   const anyGroupNeedsAuth = state.groupChats.some(groupHasNeedsAuth);
   const unreadTotal = totalUnreadCount();
   const hasAppUpdate = Boolean(updateState.result?.hasUpdate);
@@ -16038,6 +16040,7 @@ function render(): void {
     Boolean(snapshot.activeGroupId && snapshot.groupChats.some((g) => g.id === snapshot!.activeGroupId));
 
   if (isMobile) {
+    if (mobileTab === "work" && !tideMode()) mobileTab = "contacts";
     syncAndroidMuseMessageRail(snapshot, showMobileGroupStage);
     syncDesktopNoticeAutoDismiss(snapshot);
     if (showMobileGroupStage) {
@@ -16160,7 +16163,23 @@ function render(): void {
     }
   }
   attachTideScene();
-  if(isMobile && tideMode()) paintIdentities(root);
+  if(isMobile && tideMode()) {
+    paintIdentities(root);
+    const shell=root.querySelector<HTMLElement>(".mobile-shell");
+    if(shell && mobileMotionEnabled()){
+      const lights=document.createElement("div");
+      lights.className="tide-lights";
+      lights.setAttribute("aria-hidden","true");
+      shell.append(lights);
+      shell.addEventListener("pointerdown",e=>{
+        if(!(e.target instanceof Element) || !e.target.closest("button,.group-bubble,.wx-mob-chat-row"))return;
+        const pulse=document.createElement("i");
+        pulse.style.left=e.clientX+"px";pulse.style.top=e.clientY+"px";
+        lights.append(pulse);
+        pulse.animate([{opacity:.8,transform:"scale(.25)"},{opacity:0,transform:"scale(1.7)"}],{duration:430,easing:"ease-out"}).onfinish=()=>pulse.remove();
+      },{passive:true});
+    }
+  }
   bindEvents(snapshot, provider);
   if (!isMobilePlatform(snapshot.platform)) {
     if (shouldAnimateModal && modal.kind !== "none") {
