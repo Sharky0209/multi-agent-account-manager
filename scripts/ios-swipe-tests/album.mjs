@@ -139,6 +139,8 @@ async function check(name, isGroup) {
         if(name==="warnings"){
           query("#dash-alerts summary").click();
           await waitFor("#dash-alerts[open]");
+          await Promise.all([...document.querySelectorAll(".dash-portrait img")].map(img=>img.decode()));
+          await twoFrames();
         }else if(name==="filtered"){
           query('[data-dash-status="alerts"]').click();
           await waitFor('[data-dash-status="alerts"][aria-pressed=true]');
@@ -312,7 +314,7 @@ async function check(name, isGroup) {
       metrics.dashboard=[rows.length,portraits.length,active.length,clipped.length,Math.round(rect(area).width)];
       if(rows.length!==(name==="filtered"?4:10) || portraits.length!==rows.length || clipped.length ||
         area.scrollWidth>area.clientWidth+1 || !query(".dash-stale") || !query(".dash-table .wx-quota-strip.limited") ||
-        (name==="dashboard" && active.length<4))throw Error("Dashboard row, action or stale status mismatch");
+        (name==="dashboard" && active.length<4))throw Error("Dashboard mismatch "+JSON.stringify([metrics.dashboard,area.scrollWidth,area.clientWidth,!!query(".dash-stale"),!!query(".dash-table .wx-quota-strip.limited")]));
       if(name==="warnings" && (!query("#dash-alerts[open] .dedicated-route") ||
          !query('#dash-alerts [data-refresh-status="sample-1"]')))throw Error("Missing recovery action");
     }
