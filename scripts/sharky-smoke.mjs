@@ -123,7 +123,7 @@ async function checkProse(page, mobile) {
   for (const [family, size, padding, bottom, gap] of sizes) {
     assert.doesNotMatch(family, /zpix/i);
     assert.ok(mobile ? ["14px","15px"].includes(size) : size === "13.5px", size); // tidal skin prose 15px
-    assert.equal(padding, "9px 13px");
+    assert.equal(padding, mobile ? "11px 17px" : "9px 13px");
     assert.equal(bottom, "0px");
     assert.equal(gap, mobile ? "10px" : "14px");
   }

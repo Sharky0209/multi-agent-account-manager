@@ -17,7 +17,7 @@ function mountPlayer(host){
  let video,fx,timer,slot,src,request,mode,active=true
  const pop=host.querySelector('.pop'),canvas=host.querySelector('.skyline'),ctx=canvas.getContext('2d')
  if(!host.querySelector('.seaGlow'))canvas.insertAdjacentHTML('beforebegin','<canvas class="seaGlow" width="24" height="32"></canvas>')
- const tick=setInterval(()=>{host.querySelector('time').textContent=clockText()},5000)
+ const tick=setInterval(()=>{if(!host.isConnected)return;host.querySelector('time').textContent=clockText()},5000)
  const stop=v=>{if(!v)return;v.onended=v.onerror=v.onplaying=v.onloadeddata=null;v.pause();v.removeAttribute('src');v.load();v.remove()}
  let lens,frameID
  function reset(){cancelAnimationFrame(frameID);lens?.remove();lens=null;clearTimeout(timer);stop(fx);fx=null;host.classList.remove('reacting');pop.textContent='';host.removeAttribute('data-mood')}
@@ -33,7 +33,7 @@ function mountPlayer(host){
  return v
  }
  function render(v){
- if(!active||v!==video||v.readyState<2)return
+ if(!active||!host.isConnected||v!==video||v.readyState<2)return
  const w=canvas.width,h=canvas.height,W=v.videoWidth,H=v.videoHeight
  const [cx,top,end]=({night:[.69,.31,.94],fog:[.78,.34,.925],snow:[.68,.34,.98],dawn:[.70,.38,.934],day:[.64,.16,.925],rain:[.62,.305,.935],storm:[.45,.1,1]})[slot]||[.666,.28,.95]
  if(W/H>1.1)ctx.drawImage(v,0,0,w,h)
@@ -49,14 +49,14 @@ function mountPlayer(host){
  }
  }
  function frame(v){
- if(!active||v!==video)return
+ if(!active||!host.isConnected||v!==video)return
  render(v)
  if(still()||document.hidden)return
  if(v.requestVideoFrameCallback){mode='video';request=v.requestVideoFrameCallback(()=>frame(v))}
  else{mode='raf';request=requestAnimationFrame(()=>frame(v))}
  }
  function clear(){if(mode==='video')video?.cancelVideoFrameCallback?.(request);else cancelAnimationFrame(request);stop(video);video=null}
- const resize=new ResizeObserver(()=>{canvas.width=host.clientWidth*3;canvas.height=host.clientHeight*3;if(video)render(video)})
+ const resize=new ResizeObserver(()=>{if(!active||!host.isConnected)return;canvas.width=host.clientWidth*3;canvas.height=host.clientHeight*3;if(video)render(video)})
  resize.observe(host)
  host.route=()=>{
  const key=currentLoop()
@@ -156,7 +156,7 @@ export function attachTideScene(){
  petEvents(slot)
  mountPlayer(slot)
 }
-function restart(){if(retained){disposeScene();mountPlayer(retained)}}
+function restart(){if(retained?.isConnected){disposeScene();mountPlayer(retained)}}
 document.addEventListener('visibilitychange',restart)
 reduced.addEventListener('change',restart)
 new MutationObserver(restart).observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion','data-perf-mode']})
