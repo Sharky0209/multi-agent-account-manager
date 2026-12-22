@@ -34,6 +34,7 @@ import "./sharky-tidal-members.css";
 import "./tide.css";
 import "./ui/theme.css";
 import "./ui/glass.css";
+import "./ui/profile.css";
 import {linkPanel,bindLink} from "./ui/link";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
