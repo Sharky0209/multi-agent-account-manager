@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 
 const [scene, output] = process.argv.slice(2);
 const groupScenes=["group","tasks","relay","mention","commands","search","roster-edit"];
-assert.ok(["home","work","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered","quick","account","imported","dedicated","roster",...groupScenes].includes(scene));
+assert.ok(["theater","send","home","work","contacts","me","appearance","empty","loading","quota","light","controls","system","routes","limits","direct","dashboard","warnings","filtered","quick","account","imported","dedicated","roster",...groupScenes].includes(scene));
 const { version } = JSON.parse(readFileSync("package.json","utf8"));
 const args = { version, group:groupScenes.includes(scene), platform:"ios", review:scene!=="direct" };
 async function check(name, isGroup) {
@@ -74,6 +74,7 @@ async function check(name, isGroup) {
         (await waitFor('.mobile-bottom-nav [data-mobile-tab="work"]')).click();
         await waitFor('.tide-work .tide-feature');
       }
+      if(name==="theater" || name==="send"){const id=name==="send"?"send-choice":"stage-choice";query("[data-chat-filter="+id+"]").click();await waitFor("#"+id+":not([hidden]) button");}
       if(name==="home"){
         await waitFor('.tide-card.hasLoop');
         const clip=query('.realScene');
@@ -199,6 +200,7 @@ async function check(name, isGroup) {
         water.bottom!=="0px" || buttons.length!==3 || buttons.some(y=>Math.abs(y-innerHeight+safe)>1)){
         send({...metrics,error:"Dock mismatch"});return;
       }
+      if(name==="theater" || name==="send"){const id=name==="send"?"send-choice":"stage-choice";query("[data-chat-filter="+id+"]").click();await waitFor("#"+id+":not([hidden]) button");}
       if(name==="home"){
         const mark=query('.mobile-im-title .tide-word');
         if(!mark || !rect(mark).width || mark.textContent!=="Sharky" || rect(mark).right>rect(query('.tide-contacts')).left)throw Error("Missing or overlapping wordmark");
