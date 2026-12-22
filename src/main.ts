@@ -11750,7 +11750,7 @@ function renderAccountRowHtml(
     ? resolvePoolNodeDisplayName(boundPool,acc.proxyPoolNodeId) || boundPool.name
     : acc.proxyUrl ? t("独立代理") : t("未绑节点");
   const routeBadge=tideMode() && supportsProxy
-    ? `<span class="proxy-pill tz-pill route-source" title="${escapeHtml(nodeLabel)}">${escapeHtml(nodeLabel)}</span>` : "";
+    ? `<span class="proxy-pill route-source" title="${escapeHtml(nodeLabel)}">${escapeHtml(nodeLabel)}</span>` : "";
   const timezoneBadgeHtml = acc.timezone && (!tideMode() || acc.timezone!=="Asia/Shanghai")
     ? `<span class="proxy-pill tz-pill" title="${tHtml("时区：{0}", escapeHtml(acc.timezone))}">${escapeHtml(shortTimezone)}</span>`
     : "";
