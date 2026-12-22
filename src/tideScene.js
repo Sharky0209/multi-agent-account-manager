@@ -7,17 +7,66 @@ function still(){
  const {reduceMotion,perfMode}=document.documentElement.dataset
  return reduced.matches||reduceMotion==='true'||perfMode==='true'
 }
-const cities={'上海':'Asia/Shanghai','东京':'Asia/Tokyo','丹佛':'America/Denver','伦敦':'Europe/London','纽约':'America/New_York'}
-const sceneState={phase:'dusk',weather:'clear',city:'上海'}
-function clockText(){return new Intl.DateTimeFormat('en-GB',{timeZone:cities[sceneState.city],hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())}
+import {invoke} from '@tauri-apps/api/core'
+const sceneState={phase:'day',weather:'clear',city:'本地'}
+let zone, temperature='',preview='',lastUpdate=0,fetching=false,error=''
+function clockText(){return new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())}
+function phase(){
+ const h=Number(clockText().slice(0,2))
+ return h<5||h>=19?'night':h<8?'dawn':h<17?'day':'dusk'
+}
+function refreshScene(){
+ sceneState.phase=phase()
+ const button=retained?.querySelector('.climate')
+ if(!button)return
+ const time=document.createElement('time')
+ time.textContent=clockText()
+ const description=preview?'预览 · '+sceneLabels[preview]:fetching?'定位中…':error||temperature||'定位天气'
+ button.replaceChildren(sceneState.city+' ',time,' · '+description+' ⌄')
+ retained.route?.()
+}
+async function updateWeather(){
+ if(fetching || localStorage.getItem('coast-weather')!=='on')return
+ fetching=true
+ refreshScene()
+ const ctrl=new AbortController()
+ try{
+  const p=await Promise.race([invoke('coast_location'),new Promise((_,reject)=>setTimeout(reject,35000))])
+  if(!Number.isFinite(p.lat)||!Number.isFinite(p.lon))throw Error()
+  if(localStorage.getItem('coast-weather')!=='on')return
+  sceneState.city=p.city||'当前位置'
+  try{new Intl.DateTimeFormat('en-US',{timeZone:p.zone});zone=p.zone}catch{zone=undefined}
+  const timer=setTimeout(()=>ctrl.abort(),12000)
+  const response=await fetch('https://api.open-meteo.com/v1/forecast?latitude='+p.lat.toFixed(2)+'&longitude='+p.lon.toFixed(2)+'&current=temperature_2m,weather_code&timezone=auto',{signal:ctrl.signal,credentials:'omit',referrerPolicy:'no-referrer',redirect:'error'}).finally(()=>clearTimeout(timer))
+  if(!response.ok)throw Error()
+  const data=await response.json()
+  if(localStorage.getItem('coast-weather')!=='on')return
+  const {temperature_2m:t,weather_code:c}=data.current
+  if(!Number.isFinite(t)||!Number.isFinite(c))throw Error()
+  if(data.timezone){new Intl.DateTimeFormat('en-US',{timeZone:data.timezone});zone=data.timezone}
+  sceneState.weather=c>=95?'storm':(c>=71&&c<=77)||c===85||c===86?'snow':c>=51?'rain':c>=45?'fog':'clear'
+  temperature=Math.round(t)+'°C '+({storm:'雷雨',rain:'雨',fog:'雾',snow:'雪',clear:c===0?'晴':c===3?'阴':'多云'})[sceneState.weather]
+  error=''
+ }catch{
+  if(localStorage.getItem('coast-weather')==='on'){
+   error=sceneState.city==='本地'?'定位失败 · 重试':'天气获取失败'
+   temperature='';sceneState.weather='clear'
+  }
+ }finally{fetching=false;lastUpdate=Date.now();refreshScene()}
+}
+function syncClock(){
+ if(document.hidden)return
+ if(Date.now()-lastUpdate>900000)void updateWeather()
+ refreshScene()
+}
 const sceneLabels={dawn:'清晨晴空',day:'白天晴空',dusk:'黄昏晴空',night:'夜晚晴空',rain:'雨夜',storm:'雷雨',snow:'雪',fog:'雾'}
-const loops={dawn:'./tide-media/dawn.mp4',day:'./tide-media/day.mp4',dusk:'./tide-media/dusk.mp4',night:'./tide-media/night.mp4',rain:'./tide-media/rain.mp4',storm:'./tide-media/storm.mp4',snow:'./tide-media/snow.mp4',fog:'./tide-media/fog.mp4'},currentLoop=()=>sceneState.weather==='clear'?sceneState.phase:sceneState.weather
+const loops={dawn:'./tide-media/dawn.mp4',day:'./tide-media/day.mp4',dusk:'./tide-media/dusk.mp4',night:'./tide-media/night.mp4',rain:'./tide-media/rain.mp4',storm:'./tide-media/storm.mp4',snow:'./tide-media/snow.mp4',fog:'./tide-media/fog.mp4'},currentLoop=()=>preview||(sceneState.weather==='clear'?sceneState.phase:sceneState.weather)
 let disposeScene=()=>{}
 function mountPlayer(host){
  let video,fx,timer,slot,src,request,mode,active=true
  const pop=host.querySelector('.pop'),canvas=host.querySelector('.skyline'),ctx=canvas.getContext('2d')
- if(!host.querySelector('.seaGlow'))canvas.insertAdjacentHTML('beforebegin','<canvas class="seaGlow" width="24" height="32"></canvas>')
- const tick=setInterval(()=>{if(!host.isConnected)return;host.querySelector('time').textContent=clockText()},5000)
+ if(!host.querySelector('.seaGlow'))canvas.insertAdjacentHTML('beforebegin','<canvas class="seaGlow" width="240" height="160"></canvas>')
+ const tick=setInterval(syncClock,15000)
  const stop=v=>{if(!v)return;v.onended=v.onerror=v.onplaying=v.onloadeddata=null;v.pause();v.removeAttribute('src');v.load();v.remove()}
  let lens,frameID
  function reset(){cancelAnimationFrame(frameID);lens?.remove();lens=null;clearTimeout(timer);stop(fx);fx=null;host.classList.remove('reacting');pop.textContent='';host.removeAttribute('data-mood')}
@@ -40,7 +89,10 @@ function mountPlayer(host){
  else{
  const width=Math.round(W*h/((end-top)*H)),x=Math.max(w-width,Math.round(.78*w-cx*width)),y=top*H,sh=(end-top)*H
  const bg=host.querySelector('.seaGlow')
- bg.getContext('2d').drawImage(v,0,y,W*.28,sh,0,0,24,32)
+ bg.getContext('2d').drawImage(v,0,y,W*.29,sh,0,0,80,160)
+ const backdrop=bg.getContext("2d")
+ backdrop.save();backdrop.translate(160,0);backdrop.scale(-1,1);backdrop.drawImage(bg,0,0,80,160,0,0,80,160);backdrop.restore()
+ backdrop.drawImage(bg,0,0,80,160,160,0,80,160)
  ctx.clearRect(0,0,w,h)
  ctx.drawImage(v,0,y,W,sh,x,0,width,h)
  const fade=ctx.createLinearGradient(x,0,x+width,0)
@@ -89,7 +141,7 @@ function mountPlayer(host){
  if(video.readyState>=2&&v.readyState>=2&&Math.abs(v.currentTime-last)>.026){
  last=v.currentTime
  const W=video.videoWidth,H=video.videoHeight
- const depth={day:.302,storm:.245,dusk:.45,night:.49,rain:.458,dawn:.522,snow:.55,fog:.53}[slot]
+ const depth=.18
  const sw=Math.min(W,H*depth*240/316)
  panel.drawImage(video,(W-sw)*.5,0,sw,H*depth,0,0,240,316)
  g.drawImage(v,0,0)
@@ -115,7 +167,7 @@ function petEvents(host){
  function react(kind){
    host.reaction(kind)
    const ex={clear:'差一点就赢啦！',rain:'一起躲雨吧',storm:'哇！打雷了',snow:'暖暖手～',fog:'看见你啦！'}
-   pop.textContent=kind===2?'连击 ×2 ★':kind===1?'陪你玩一局 ♥':ex[sceneState.weather]
+   pop.textContent=kind===2?'连击 ×2 ★':kind===1?'陪你玩一局 ♥':ex[preview||sceneState.weather]||ex.clear
    clearTimeout(timeout);timeout=setTimeout(()=>pop.textContent='',2700)
  }
  hit.onpointerdown=e=>{long=false;hit.setPointerCapture(e.pointerId);hold=setTimeout(()=>{long=true;react(1)},520)}
@@ -139,24 +191,30 @@ export function attachTideScene(){
  }
  retained=slot
  const menu=slot.querySelector('.tide-options'),trigger=slot.querySelector('.climate')
- function set(key,city){
-   if(Object.hasOwn(sceneLabels,key)){
-     if(['rain','storm','snow','fog'].includes(key))sceneState.weather=key
-     else {sceneState.weather='clear';sceneState.phase=key}
+ menu.innerHTML='<div>'+Object.keys(sceneLabels).map(k=>'<button type="button" data-choice="'+k+'">'+sceneLabels[k]+'</button>').join('')+'</div><div><button data-choice="auto">实时</button><button data-choice="off">关闭定位</button><button data-choice="coast">海岸观察</button><button data-choice="review">待验收</button><button data-choice="group">群聊</button></div><small>实时天气将约 1 公里精度坐标发给 Open-Meteo。上两行为场景预览。</small>'
+ menu.onclick=e=>{
+   const k=e.target.dataset.choice
+   if(!k)return
+   menu.hidden=true;trigger.setAttribute('aria-expanded','false')
+   if(['coast','review','group'].includes(k)){
+     localStorage.setItem('coast-label',k)
+     window.dispatchEvent(new Event('coast-label'))
+     return
    }
-   if(Object.hasOwn(cities,city))sceneState.city=city
-   trigger.innerHTML=sceneState.city+' <time>'+clockText()+'</time> · '+sceneLabels[currentLoop()]+' ⌄'
-   try{localStorage.setItem('tide-scene',JSON.stringify([currentLoop(),sceneState.city]))}catch{}
-   slot.route?.()
+   preview=Object.hasOwn(sceneLabels,k)?k:''
+   if(k==='auto'){localStorage.setItem('coast-weather','on');void updateWeather()}
+   if(k==='off'){
+     localStorage.removeItem('coast-weather');temperature=error='';zone=undefined
+     sceneState.weather='clear';sceneState.city='本地'
+   }
+   refreshScene()
  }
- try{const choice=JSON.parse(localStorage.getItem('tide-scene')||'[]');set(choice[0],choice[1])}catch{set()}
- menu.innerHTML=[sceneLabels,cities].map((options,j)=>'<div>'+Object.keys(options).map(k=>'<button type="button" data-choice="'+k+'">'+(j?k:options[k])+'</button>').join('')+'</div>').join('')
- menu.onclick=e=>{const k=e.target.dataset.choice;if(k){set(k,k);menu.hidden=true;trigger.setAttribute('aria-expanded','false')}}
+ syncClock()
  trigger.onclick=()=>{menu.hidden=!menu.hidden;trigger.setAttribute('aria-expanded',String(!menu.hidden))}
  petEvents(slot)
  mountPlayer(slot)
 }
 function restart(){if(retained?.isConnected){disposeScene();mountPlayer(retained)}}
-document.addEventListener('visibilitychange',restart)
+document.addEventListener('visibilitychange',()=>{restart();if(retained)syncClock()})
 reduced.addEventListener('change',restart)
 new MutationObserver(restart).observe(document.documentElement,{attributes:true,attributeFilter:['data-reduce-motion','data-perf-mode']})

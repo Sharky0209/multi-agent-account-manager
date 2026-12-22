@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-coast-location"
+description = "Enables the coast_location command without any pre-configured scope."
+commands.allow = ["coast_location"]
+
+[[permission]]
+identifier = "deny-coast-location"
+description = "Denies the coast_location command without any pre-configured scope."
+commands.deny = ["coast_location"]

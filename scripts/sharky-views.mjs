@@ -466,7 +466,7 @@ export async function verifyMobileViews(open, shot, platform) {
           pixel:n.querySelectorAll('[data-mobile-dock-art] > svg[shape-rendering="crispEdges"]').length,
           palette:art.map(svg=>new Set([...svg.querySelectorAll('path')].map(el=>getComputedStyle(el).fill)).size),
           surface:innerHeight-labelBottom-parseFloat(water.height),
-          tide:tide.backgroundImage.includes("tidal-water.svg") && tide.bottom==="0px" &&
+          tide:parseFloat(tide.borderRadius)>=20 && parseFloat(tide.bottom)>=0 &&
             tide.pointerEvents==="none" && water.animationName==="none",
           water:water.backgroundImage.includes("tidal-water.svg") && parseFloat(water.height)>0 &&
             water.bottom === "0px" && water.pointerEvents === "none",
@@ -695,6 +695,7 @@ async function verifyTidalUI(open, shot, platform) {
   const fills=await p.locator(".quota-bar-fill").evaluateAll(items=>items.slice(0,4).map(el=>getComputedStyle(el).backgroundColor));
   assert.deepEqual(fills,bars.map(x=>x[1]));
   await p.locator('[data-mobile-tab="messages"]').click();
+  await p.locator("#coast-search").click();
   await p.locator("#mobile-messages-search").fill("远洋计划");
   await p.locator(".empty-list").waitFor();
   assert.ok(await p.locator(".empty-icon-circle").evaluate(e=>getComputedStyle(e).backgroundImage.includes("tidal-fin.svg")));

@@ -123,7 +123,7 @@
 @media(max-width:380px){
  :root[data-sharky-style="tidal-album"] #app .mobile-shell .wx-mob-header .ocean-swell{display:none!important}
 }
-@container(max-width:95px){
+@container(max-width:111px){
  #app .mobile-shell .mobile-im-title>img{display:none!important}
  #app .mobile-shell .mobile-im-title .tide-word{font-size:min(28px,28cqw)}
 }
@@ -141,3 +141,53 @@
 .relay-note output{display:block;overflow-wrap:anywhere}
 .relay-note button{width:46%;margin:12px 2% 0}
 .relay-note button:first-of-type{background:#214157;color:white}
+/* Coast: preserve the entire safe-area row while drawing a floating capsule. */
+#app .tide-card.reacting .skyline{visibility:hidden}
+#app .tide-card .seaGlow{inset:0;width:100%;height:100%;filter:none;opacity:.83}
+#app .tide-card.reacting .seaGlow{visibility:hidden}
+#app .tide-card .shade{background:linear-gradient(90deg,#061628e8,#08182a70 43%,transparent 68%)}
+#app .tide-card .tide-options{overflow:auto;z-index:9;color:#c8e6f4}
+#app .tide-options div+div{grid-template-columns:repeat(5,1fr)}
+#app .tide-options button{font-size:12px;line-height:32px}
+#app .tide-options small{display:block;font:11px/1.4 system-ui;margin-top:4px}
+#app .tide-card .climate{max-width:86%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#app .tide-card .tide-action{width:59%}
+#app .tide-card .tide-action small{font-size:11px}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title .tide-word{font-size:clamp(17px,calc(28cqw - 14px),34px)!important;letter-spacing:.2px;transform:skewX(-6deg);filter:drop-shadow(0 2px #834616)}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title .tide-word:before{opacity:.36}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title .sharky-mobile-logo{border-radius:12px;box-shadow:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .ocean-swell{display:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions{gap:2px!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions button{background:transparent!important;box-shadow:none!important;border:none!important;border-radius:50%!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn span{display:none}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-header-actions .mobile-sort-btn{width:44px;padding:0!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-filter-pill{border-radius:12px!important;box-shadow:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row{background:transparent!important;border:0!important;border-bottom:1px solid #78cee51f!important;box-shadow:none!important;padding-block:7px!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-chat-avatar{border-radius:50%!important;box-shadow:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-mob-chat-row .wx-brand-tag{opacity:.77;font-size:10px!important;border-radius:10px!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-bottom-nav{padding-inline:14px!important;background:transparent!important;border:0!important;box-shadow:none!important;margin-top:0!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-bottom-nav:before{background-color:#102a40!important;background-image:none!important;inset:0 12px var(--polish-system-bottom)!important;height:auto!important;border-radius:40px!important;border:1px solid #6493af66!important;animation:none!important;transform:none!important;opacity:1!important;z-index:-1!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item{border-radius:40px!important;flex-direction:row!important;display:flex!important;justify-content:center;align-items:center;gap:6px!important;box-shadow:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item.active{background:#36d2e62b!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item.active:before{display:none!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-label{font:500 14px system-ui!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-label.tide-word{font:700 16px/1.25 system-ui!important;letter-spacing:1px;filter:none;color:#ffc365!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item .tide-word:after,.mobile-nav-item .tide-word:before{display:none}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-icon svg{width:19px!important;height:19px!important}
+:root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"]{background:radial-gradient(ellipse at 80% 0%,#103247,transparent 44%),linear-gradient(#071525,#061422 70%,#0c2c40)!important}
+:root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"] .mobile-im-body, :root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"] .mobile-im-scroll, :root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"] .mobile-im-header, :root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"] .wx-chat-filter-bar{background:transparent!important;box-shadow:none!important;border:none!important}
+:root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"][data-screen="messages"] .mobile-im-scroll{background:linear-gradient(#061422d9,#061422db),url(/tide/shark.svg) right 86% / 145px auto no-repeat!important}
+#app .tide-card .seaGlow{width:72%;opacity:.76}
+#app .tide-card.reacting{background:radial-gradient(ellipse at 76% 52%,#224565,#081829 72%)}
+#app .mobile-shell .tide-card .tide-action strong{padding:9px 11px}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-avatar .avatar{overflow:hidden}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-chat-avatar .avatar img{border-radius:50%!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .wx-brand-tag{background:transparent!important}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-label{white-space:nowrap!important}
+@media(max-width:365px){
+ :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item{gap:2px!important;padding:0!important}
+ :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-nav-item .mobile-nav-label.tide-word{font-size:13px!important}
+}
+@container(max-width:111px){
+ :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .mobile-im-title .tide-word{font-size:26cqw!important}
+}

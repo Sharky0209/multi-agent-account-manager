@@ -3451,6 +3451,7 @@ pub fn run() {
       set_desktop_drawer_open,
       set_desktop_left_pane_width,
       set_app_theme,
+      coast_location,
       set_app_language,
       open_official_site,
       resolve_uuid_conflict,
@@ -3592,4 +3593,13 @@ pub fn run() {
       #[cfg(all(not(target_os = "macos"), not(mobile)))]
       let _ = app_handle;
     });
+}
+
+#[tauri::command]
+async fn coast_location(app: AppHandle, webview: tauri::Webview) -> Result<serde_json::Value, String> {
+  if webview.label() != "manager" { return Err("仅限管理页".into()); }
+  #[cfg(mobile)]
+  { crate::platform::mobile::coast_location(&app).await }
+  #[cfg(not(mobile))]
+  { let _ = app; Err("需要手机定位".into()) }
 }

@@ -34,6 +34,7 @@ targets:
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NSCameraUsageDescription: 用于扫描局域网同步二维码，快速导入账号与登录态
+        NSLocationWhenInUseUsageDescription: 用于海岸观察显示所在城市和当地天气，向 Open-Meteo 发送约一公里精度的坐标。
         NSLocalNetworkUsageDescription: 用于局域网多端加密同步账号与登录态
         NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话
         UILaunchScreen: {}

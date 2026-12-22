@@ -664,3 +664,10 @@ pub async fn probe_portrait(
       .map(str::to_string),
   )
 }
+
+#[cfg(mobile)]
+pub async fn coast_location(app: &AppHandle) -> Result<serde_json::Value, String> {
+  app.state::<MobileSessionBridge<tauri::Wry>>().0
+    .run_mobile_plugin_async::<serde_json::Value>("coastLocation", serde_json::json!({}))
+    .await.map_err(|e| e.to_string())
+}

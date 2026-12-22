@@ -1,3 +1,4 @@
+import CoreLocation
 import AuthenticationServices
 import Foundation
 import Security
@@ -187,6 +188,8 @@ func initPlugin() -> Plugin {
 }
 
 public class AccountSessionPlugin: Plugin {
+  private let coast = CoastLocator()
+  @objc public func coastLocation(_ invoke: Invoke) { DispatchQueue.main.async { self.coast.start(invoke) } }
   private weak var hostWebView: WKWebView?
   private var shellPalette = SharkyShellPalette(mode: "system", effectiveDark: true)
   private weak var hostWebViewSuperview: UIView?
@@ -1387,6 +1390,54 @@ private final class HttpsOnlyRedirectDelegate: NSObject, URLSessionTaskDelegate 
       completionHandler(request)
     } else {
       completionHandler(nil)
+    }
+  }
+}
+
+private final class CoastLocator: NSObject, CLLocationManagerDelegate {
+  struct Place: Encodable { let lat: Double; let lon: Double; let city: String; let zone: String }
+  private var manager: CLLocationManager?
+  private var pending: Invoke?
+  private let geocoder = CLGeocoder()
+  func start(_ request: Invoke) {
+    guard pending == nil else { request.reject("正在定位"); return }
+    let m = CLLocationManager()
+    manager = m
+    pending = request
+    m.desiredAccuracy = kCLLocationAccuracyKilometer
+    m.delegate = self
+    if m.authorizationStatus == .notDetermined { m.requestWhenInUseAuthorization() }
+    DispatchQueue.main.asyncAfter(deadline: .now()+30) { [weak self] in
+      if self?.manager === m { self?.fail("定位超时") }
+    }
+  }
+  private func fail(_ reason: String) {
+    pending?.reject(reason)
+    pending = nil
+    manager = nil
+    geocoder.cancelGeocode()
+  }
+  func locationManagerDidChangeAuthorization(_ m: CLLocationManager) {
+    guard manager === m else { return }
+    switch m.authorizationStatus {
+    case .authorizedAlways, .authorizedWhenInUse: m.requestLocation()
+    case .denied, .restricted: fail("请在系统设置允许定位")
+    default: break
+    }
+  }
+  func locationManager(_ m: CLLocationManager, didFailWithError error: Error) {
+    if manager === m { fail("定位失败") }
+  }
+  func locationManager(_ m: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+    guard manager === m, let point = locations.last else { return }
+    geocoder.reverseGeocodeLocation(point) { [weak self] places, _ in
+      guard let self = self, self.manager === m else { return }
+      let p = places?.first
+      self.pending?.resolve(Place(lat: point.coordinate.latitude, lon: point.coordinate.longitude,
+        city: p?.locality ?? p?.subAdministrativeArea ?? p?.administrativeArea ?? "当前位置",
+        zone: p?.timeZone?.identifier ?? TimeZone.current.identifier))
+      self.pending = nil
+      self.manager = nil
     }
   }
 }

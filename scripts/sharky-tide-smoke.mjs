@@ -35,6 +35,7 @@ try{
     await shot(k,card);
     await p.locator('.petHit').tap();
     await p.waitForSelector('.reacting .waveClip');
+    for(const layer of [".skyline",".seaGlow"]) assert.equal(await card.locator(layer).evaluate(el=>getComputedStyle(el).visibility),"hidden");
     await p.waitForTimeout(900);
     await shot(k+'-wave',card);
     console.log(k,'played, looped, reacted');

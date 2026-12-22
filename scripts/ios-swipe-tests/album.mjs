@@ -189,7 +189,7 @@ async function check(name, isGroup) {
         new Set([...svg.querySelectorAll("path")].map(p=>getComputedStyle(p).fill)).size);
       const labelBottom=Math.max(...[...bar.querySelectorAll(".mobile-nav-label")].map(el=>rect(el).bottom));
       Object.assign(metrics,{palette,labelBottom});
-      if(palette.some(n=>n<3) || !tide.backgroundImage.includes("tidal-water.svg") ||
+      if(palette.some(n=>n<3) || parseFloat(tide.borderRadius)<20 ||
          water.animationName!=="none" || innerHeight-labelBottom<parseFloat(water.height)){
         send({...metrics,error:"Missing dock layers or overlapping label"});return;
       }
@@ -375,5 +375,5 @@ async function check(name, isGroup) {
 const mode=["light","routes","filtered","imported"].includes(scene)?"light":scene==="system"?"system":"dark";
 const preferences='try{localStorage.setItem("maam_language","'+(["routes","filtered","imported"].includes(scene)?"en":"zh-CN")+'");'+
   'localStorage.removeItem("sharky_appearance_v1");'+
-  'localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
+  'localStorage.setItem("coast-theme-v1","1");localStorage.setItem("sharky_theme_mode","'+mode+'");}catch{}\n';
 writeFileSync(output,preferences+'('+fixture.toString()+')('+JSON.stringify(args)+');\n('+check.toString()+')('+JSON.stringify(scene)+','+args.group+');\n');

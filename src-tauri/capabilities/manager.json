@@ -72,6 +72,7 @@
     "allow-set-desktop-drawer-open",
     "allow-set-desktop-left-pane-width",
     "allow-set-app-theme",
+    "allow-coast-location",
     "allow-set-app-language",
     "allow-open-official-site",
     "allow-resolve-uuid-conflict",

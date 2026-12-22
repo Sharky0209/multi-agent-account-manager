@@ -2561,6 +2561,7 @@ let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
+let showInboxSearch=false;
 let inboxTool = "";
 let creatingPair = false;
 let mobileGroupToolsOpen = false;
@@ -11941,19 +11942,21 @@ function messageShortcuts(state: ManagerSnapshot) {
 
 }
 
+window.addEventListener("coast-label",()=>{if(snapshot)render()});
 function tideHero(state: ManagerSnapshot) {
   const reviews=tideCards(state).filter(row=>row.review);
-  const group=reviews[0]?.group ?? state.groupChats.find(g=>desktopPinnedIds.has("group:"+g.id)) ?? state.groupChats[0];
-  const latest=group?.messages.at(-1);
-  const label=reviews.length ? reviews[0].card.title : latest?.content || (group?"进入群聊":"从联系人中添加成员");
+  const mode=localStorage.getItem("coast-label");
+  const group=mode==="group" ? state.groupChats.find(g=>desktopPinnedIds.has("group:"+g.id)) ?? state.groupChats[0] : undefined;
+  const task=reviews[0]?.card ?? (mode==="review"?undefined:tideCards(state).find(x=>x.card.status!=="done")?.card);
+  const label=group?.messages.at(-1)?.content || (group?"暂无消息":task?.title || "暂无待验收任务");
   return `<section class="tide-card console-scene">
     <canvas class="skyline" aria-hidden="true"></canvas><div class="shade"></div>
     <button type="button" class="petHit" aria-label="与 Sharky 互动"></button><output class="pop"></output>
-    <button type="button" class="climate" aria-label="切换场景与城市" aria-expanded="false"></button>
+    <button type="button" class="climate" aria-label="天气、场景与卡片内容" aria-expanded="false"></button>
     <div class="tide-options" hidden></div>
-    <button type="button" class="tide-action" ${reviews.length?'data-tide-open="work"':group?`data-select-group-id="${escapeHtml(group.id)}"`:'data-tide-open="contacts"'}>
-      <b>${escapeHtml(group?.name || "海岸观察")}</b><span>${escapeHtml(label.slice(0,90))}</span>
-      <strong>${reviews.length?'去验收':group?'进入群聊':'联系人'}</strong>${reviews.length?`<small>${reviews.length} 项待验收</small>`:""}
+    <button type="button" class="tide-action" ${group?`data-select-group-id="${escapeHtml(group.id)}"`:'data-tide-open="work"'}>
+      <b>${escapeHtml(group?.name || (mode==="review"?"待验收任务":"海岸观察"))}</b><span>${escapeHtml(label.slice(0,90))}</span>
+      <strong>${group?'进入群聊':reviews.length?'去验收':'查看 WORK'}</strong>${!group&&reviews.length?`<small>${reviews.length} 项待验收</small>`:""}
     </button></section>`;
 }
 
@@ -12335,16 +12338,16 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
+      <div class="mobile-im-title">${tideMode()?'<img src="/tide/brand.svg" width="36" height="36" alt="">':renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
-        ${tideMode()?`<button class="tide-contacts" data-mobile-tab="contacts" type="button" aria-label="联系人">${ICON_CONTACTS}</button>`:""}
+        ${tideMode()?`<button type="button" class="tide-contacts" id="coast-search" aria-label="搜索" aria-expanded="${showInboxSearch}">${ICON_SEARCH}</button><button class="tide-contacts" data-mobile-tab="contacts" type="button" aria-label="联系人">${ICON_CONTACTS}</button>`:""}
         <button id="mobile-chat-sort-toggle-btn" class="ghost-icon-btn mobile-sort-btn ${desktopChatSortMode === "recent" ? "active" : ""}" data-chat-sort-toggle="1" type="button" title="${desktopChatSortMode === "recent" ? tHtml("当前：新消息置前（点击切回固定顺序）") : tHtml("当前：固定顺序，可拖动排序（点击切为新消息置前）")}" aria-label="${tHtml("消息列表排序")}">${ICON_SORT}${TIDAL_SORT}<span>${desktopChatSortMode === "recent" ? tHtml("最近") : tHtml("固定")}</span></button>
         <button id="mobile-quick-menu-btn" aria-expanded="${mobileQuickMenuOpen}" ${mobileQuickMenuOpen ? 'aria-controls="account-actions"' : ""} class="ghost-icon-btn mobile-plus-btn" type="button" title="${tHtml("快捷菜单")}" aria-label="${tHtml("快捷菜单")}">${ICON_PLUS}${TIDAL_PLUS}</button>
       </div>
       ${renderMobileQuickMenu(state)}
     </div>
-    <div class="mobile-search-bar wx-mob-search-bar">
+    <div class="mobile-search-bar wx-mob-search-bar" ${tideMode()&&!showInboxSearch&&!q?'style="display:none!important"':""}>
       <span class="mobile-search-icon">${ICON_SEARCH}</span>
       <input id="mobile-messages-search" class="mobile-search-input" type="search" placeholder="${tHtml("搜索对话、账号或群聊")}" value="${escapeHtml(mobileMessagesQuery)}" />
       ${mobileMessagesQuery ? `<button id="mobile-messages-search-clear" class="mini-link-btn" type="button">${tHtml("清空")}</button>` : ""}
@@ -15859,7 +15862,7 @@ function mobileNavHtml(state: ManagerSnapshot, tab: MobileTab): string {
               <span class="mobile-nav-icon" data-mobile-dock-art="messages">${mobileDockArtwork("messages", effectiveSharkyStyle())}${unreadTotal > 0 ? renderUnreadBadgeHtml(unreadTotal, "wx-unread-badge mobile-nav-badge") : anyGroupNeedsAuth ? `<span class="warn-dot" aria-hidden="true"></span>` : ""}</span>
               <span class="mobile-nav-label">${tHtml("消息")}</span>
             </button>
-${tideMode()?`<button class="mobile-nav-item ${tab==="work"?"active":""}" data-mobile-tab="work" aria-current="${tab==="work"?"page":"false"}" type="button"><span class="mobile-nav-icon" data-mobile-dock-art="contacts">${mobileDockArtwork("contacts","tidal-album")}</span><span class="mobile-nav-label tide-word" data-logo="WORK">WORK</span></button>`:`            <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
+${tideMode()?`<button class="mobile-nav-item ${tab==="work"?"active":""}" data-mobile-tab="work" aria-current="${tab==="work"?"page":"false"}" type="button"><span class="mobile-nav-icon" data-mobile-dock-art="work"><svg viewBox="0 0 20 20" width="18" height="18" shape-rendering="crispEdges"><path fill="#ffd28a" d="M2 2h6v6H2z"/><path fill="#ffb24d" d="M11 2h6v6h-6zM2 11h6v6H2z"/><path fill="#ff932e" d="M11 11h6v6h-6z"/></svg></span><span class="mobile-nav-label tide-word" data-logo="WORK">WORK</span></button>`:`            <button aria-current="${tab === "contacts" ? "page" : "false"}" class="mobile-nav-item ${tab === "contacts" ? "active" : ""}" data-mobile-tab="contacts" type="button">
               <span class="mobile-nav-icon" data-mobile-dock-art="contacts">${mobileDockArtwork("contacts", effectiveSharkyStyle())}</span>
               <span class="mobile-nav-label">${tHtml("联系人")}</span>
             </button>
@@ -17094,6 +17097,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector("#coast-search")?.addEventListener("click",()=>{
+    showInboxSearch=!showInboxSearch;
+    if(!showInboxSearch)mobileMessagesQuery="";
+    render();
+    if(showInboxSearch)document.querySelector<HTMLInputElement>("#mobile-messages-search")?.focus();
+  });
   const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
   mobileMsgSearchInput?.addEventListener("input", () => {
     inboxTool=""; mobileMessagesQuery = mobileMsgSearchInput.value;
@@ -27785,6 +27794,12 @@ async function bootstrap(): Promise<void> {
       });
     }
     return;
+  }
+  if(tideMode() && !localStorage.getItem("coast-theme-v1")){
+    localStorage.setItem("coast-theme-v1","1");
+    themeMode="dark";
+    localStorage.setItem(THEME_STORAGE_KEY,themeMode);
+    applyTheme();
   }
   document.documentElement.dataset.platform = snapshot.platform;
   syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));

@@ -235,8 +235,56 @@ class DownloadApkArgs {
     var userAgent: String = ""
 }
 
-@TauriPlugin
+@TauriPlugin(permissions = [app.tauri.annotation.Permission(strings = [android.Manifest.permission.ACCESS_COARSE_LOCATION], alias = "coast")])
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
+    @Command
+    fun coastLocation(invoke: Invoke) {
+        activity.runOnUiThread {
+            if (activity.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == 0)
+                locateCoast(invoke)
+            else requestPermissionForAlias("coast", invoke, "locateCoast")
+        }
+    }
+
+    @app.tauri.annotation.PermissionCallback
+    fun locateCoast(invoke: Invoke) {
+        if (activity.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != 0) {
+            invoke.reject("请在系统设置允许定位")
+            return
+        }
+        val service = activity.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
+        val provider = listOf("fused","network").firstOrNull { service.isProviderEnabled(it) }
+        if (provider == null) { invoke.reject("请开启网络定位"); return }
+        val done = java.util.concurrent.atomic.AtomicBoolean()
+        val listener = object: android.location.LocationListener {
+            override fun onLocationChanged(p: android.location.Location) {
+                if (!done.compareAndSet(false,true)) return
+                service.removeUpdates(this)
+                Thread {
+                    val place = runCatching {
+                        android.location.Geocoder(activity).getFromLocation(p.latitude,p.longitude,1)?.firstOrNull()
+                    }.getOrNull()
+                    invoke.resolve(JSObject().apply {
+                        put("lat",p.latitude); put("lon",p.longitude)
+                        put("city",place?.locality ?: place?.adminArea ?: "当前位置")
+                        put("zone",java.util.TimeZone.getDefault().id)
+                    })
+                }.start()
+            }
+            override fun onProviderEnabled(provider: String) {}
+            override fun onProviderDisabled(provider: String) {}
+            override fun onStatusChanged(provider: String, status: Int, extras: android.os.Bundle?) {}
+        }
+        try {
+            service.requestLocationUpdates(provider,0L,0f,listener,android.os.Looper.getMainLooper())
+            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                if (done.compareAndSet(false,true)) {
+                    service.removeUpdates(listener)
+                    invoke.reject("定位超时")
+                }
+            },25000)
+        } catch (_: Exception) { invoke.reject("定位不可用") }
+    }
     init {
         AccountSessionLanguage.init(activity)
     }
