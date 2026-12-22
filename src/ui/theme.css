@@ -1,0 +1,55 @@
+/* Shared mobile palette. Keep semantic roles local to the tidal shell. */
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  --ui-face: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
+  --ui-display: Zpix, monospace;
+  --ui-space: 4px;
+  --ui-radius: 20px;
+  --ui-pill: 999px;
+  --ui-hit: 44px;
+  --ui-press: 160ms cubic-bezier(.22,1,.36,1);
+  --ui-signal: linear-gradient(120deg,#ff9a3c,#ff6b1a);
+  --ui-on-signal: #151e26;
+  --ui-bg: radial-gradient(ellipse 75% 43% at 85% 0%,#08667852,transparent),
+    radial-gradient(ellipse 55% 25% at 5% 0%,#ff9a3c10,transparent),
+    linear-gradient(#050e17,#0a1a2a);
+  --ui-ink: #effaff;
+  --ui-muted: #a1bbcd;
+  --ui-hud: #38e8ff;
+  --ui-led: #22d3ee;
+  --ui-link: #7ce9fa;
+  --ui-focus: #ffac59;
+  --ui-glass: rgba(13,33,52,.62);
+  --ui-hero: linear-gradient(114deg,#16364a75,#0f5e7352);
+  --ui-frost: blur(20px) saturate(150%);
+  --ui-rim: rgba(56,232,255,.22);
+  --ui-edge: rgba(255,255,255,.06);
+  --ui-shadow: inset 0 1px 0 rgba(255,255,255,.12),0 8px 24px #020a152e;
+  --ui-rule: #94d9f225;
+  --ui-selected: #38e8ff24;
+  --ui-art: url(/tide/fin.svg);
+  --tide-aqua: var(--ui-link);
+  --tide-amber: var(--ui-focus);
+  --tide-edge: var(--ui-edge);
+  --tide-glass: var(--ui-glass);
+  --tide-shadow: var(--ui-shadow);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  --ui-bg: radial-gradient(ellipse 65% 32% at 97% 0%,#fff1cc94,transparent),
+    radial-gradient(ellipse 85% 55% at 0 40%,#acf0f445,transparent),
+    linear-gradient(#f2f8fb,#e4f2f7);
+  --ui-ink: #0c2636;
+  --ui-muted: #537385;
+  --ui-hud: #0891b2;
+  --ui-led: #08b5cd;
+  --ui-link: #056681;
+  --ui-focus: #f97316;
+  --ui-glass: rgba(255,255,255,.80);
+  --ui-hero: linear-gradient(110deg,#ffffffbf,#b9f1fbad);
+  --ui-frost: blur(20px);
+  --ui-rim: rgba(14,116,144,.14);
+  --ui-edge: var(--ui-rim);
+  --ui-shadow: inset 0 1px 0 white,0 9px 24px #15547312,0 2px 5px #15547308;
+  --ui-rule: #0e74901e;
+  --ui-selected: #b9f0f6;
+  --ui-art: url(/tide/fin-day.svg);
+}

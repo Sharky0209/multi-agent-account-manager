@@ -32,6 +32,8 @@ import "./sharky-tidal-dashboard.css";
 import "./sharky-tidal-accounts.css";
 import "./sharky-tidal-members.css";
 import "./tide.css";
+import "./ui/theme.css";
+import "./ui/glass.css";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
 
@@ -11962,7 +11964,7 @@ function tideHero(state: ManagerSnapshot) {
 
 function tideWork(state:ManagerSnapshot) {
   const cards=tideCards(state);
-  const list=(title:string,items:typeof cards,feature=false)=>`<section class="tide-section ${feature?'tide-feature':''}"><h3>${title} <i></i> ${items.length}</h3>
+  const list=(title:string,items:typeof cards,feature=false)=>`<section class="tide-section ${feature?'tide-feature hud-glass hud-hero':''}"><h3>${title} <i></i> ${items.length}</h3>
     ${items.map(({group,card,review})=>`<button class="tide-row" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}" type="button">
       ${card.currentOwner ? renderMemberAvatarNode(state,state.accounts.find(a=>isSameKey(card.currentOwner!,a)),card.currentOwnerName):""}
       <span><b>${escapeHtml(card.title)}</b><small>${escapeHtml([group.name,card.currentOwnerName,card.stepLabel].filter(Boolean).join(' · '))}</small></span>
@@ -11974,7 +11976,7 @@ function tideWork(state:ManagerSnapshot) {
     ${list("执行中",cards.filter(c=>!c.review&&c.card.status==="in_progress"))}
     ${list("我的待办",cards.filter(c=>!c.review&&["blocked","todo"].includes(c.card.status)))}
     <details><summary>已完成 · ${cards.filter(c=>c.card.status==="done").length}</summary>${list("已完成",cards.filter(c=>c.card.status==="done"))}</details>
-    <section class="tide-section"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
+    <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
 
 const tideTimeKey=(a:AccountRecord)=>"sharky:portrait:"+a.providerId+":"+a.uuid;
@@ -11985,7 +11987,7 @@ function tideFleet(state:ManagerSnapshot){
   const relay=state.groupChats.filter(g=>g.members.filter(m=>m.providerId==="muse").length>=2);
   const cards=tideCards(state);
   return `<section class="tide-fleet">
-   <div class="tide-section"><button type="button" class="tide-row" id="tide-dash"><b>我的舰队</b><strong>${rows.filter(x=>x.p.state==='online').length} 在线 · 全部 ${rows.length} ›</strong></button>
+   <div class="tide-section hud-glass"><button type="button" class="tide-row" id="tide-dash"><b>我的舰队</b><strong>${rows.filter(x=>x.p.state==='online').length} 在线 · 全部 ${rows.length} ›</strong></button>
    <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}">${renderListAvatar(a)}<i class="${p.state}"></i></button>`).join('')}</div>
    <details id="fleet-list"><summary>账号状态与头像同步</summary>${rows.map(({a,p},i)=>{
      const time=Number(localStorage.getItem(tideTimeKey(a)));
@@ -11994,7 +11996,7 @@ function tideFleet(state:ManagerSnapshot){
    }).join('')}</details>
    <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
    <h3>设备与同步 <i></i></h3><details><summary>SharkyDesk · DevSpace　未连接</summary><p>本机尚未配对电脑。群聊与任务显示本机数据。</p></details>
-   <h3>我的状态 <i></i></h3><details class="tide-section"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
+   <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
    <button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
    <button type="button" class="tide-row" data-tide-open="messages">Sharky 陪伴<strong>海岸观察 ›</strong></button>
    <button type="button" class="tide-row" data-tide-open="work">目标与成果<strong>${cards.filter(c=>c.card.status==='done').length} / ${cards.length} 已完成 ›</strong></button>
