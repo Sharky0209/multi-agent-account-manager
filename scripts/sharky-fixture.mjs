@@ -94,7 +94,7 @@ export function fixture({ platform, group, review, version }) {
       "Muse F · Everest", "Hark · 群岛", "GPT · 北极星", "GPT · 鲸歌", "GPT · 帆影"];
     accounts.forEach((a,i) => { a.alias = names[i]; a.lightweightChat = i >= 7; });
     groupChats.splice(1);
-    groupChats[0].members = [keys[0], keys[7], keys[8], keys[9]];
+    groupChats[0].members = [keys[0], keys[1], keys[7], keys[8], keys[9]];
     messages.splice(0, messages.length,
       message(0, -1, "明天的观测，几点集合？"),
       message(1, 0, "建议七点在灯塔下集合。退潮时走北岸，午后风大，改走栈道。"),
