@@ -31,11 +31,10 @@
 .tide-options div+div{grid-template-columns:repeat(5,1fr);margin-top:6px}
 #app .tide-options button{color:#d5faff;border-radius:10px;background:#37617b66;font-size:13px;line-height:36px;text-align:center}
 #app .tide-options button:active{background:#339fb2}
-#app .tide-card .petHit{position:absolute;right:8%;top:19%;width:28%;height:80%;touch-action:manipulation;z-index:3;-webkit-touch-callout:none}
+#app .tide-card .petHit{position:absolute;right:0;top:19%;width:37%;height:80%;touch-action:manipulation;z-index:3;-webkit-touch-callout:none}
 .tide-card .pop{position:absolute;right:33%;top:19%;font-size:12px;font-weight:700;background:#fff2cb;color:#412406;z-index:4;border-radius:12px 12px 2px 12px;padding:6px 10px;pointer-events:none}
 .tide-card .pop:empty{display:none}
 .realScene,.waveClip{position:absolute;pointer-events:none;opacity:0;transition:opacity .14s;object-fit:cover;inset:0;width:100%;height:100%}
-.realScene.vertical{width:45%;left:auto;object-fit:contain;background:#081423;mask-image:linear-gradient(90deg,transparent,black 18% 82%,transparent)}
 .hasLoop .realScene{opacity:1}
 .hasLoop .console-boy{visibility:hidden}
 .waveClip{left:auto;right:calc(22.3% - 56px);top:13%;height:85%;width:112px;object-position:50% 36%;border:2px solid #ffe1a3;border-radius:48% 48% 45% 45%;box-shadow:0 0 0 4px #05243c99,0 0 18px #ffc95866;transform:scale(.75);transition:transform .18s ease-out,opacity .12s;z-index:2}
@@ -45,12 +44,12 @@
 .tide-card .pop{max-width:40%;white-space:nowrap}
 .hasLoop .realScene,.realScene{opacity:0;width:1px;height:1px}
 .console-scene .skyline{image-rendering:auto;display:block;width:100%;height:100%}
-.console-scene .shade{background:linear-gradient(90deg,#061528f8 0%,#07192de8 25%,#07192d94 47%,transparent 67%,transparent 91%,#06112255)}
+.console-scene .shade{background:linear-gradient(90deg,#061528f8 0%,#07192de8 25%,#07192d94 47%,transparent 67%)}
 .console-scene[data-mood="2"] .waveClip{border-color:var(--tide-aqua)}
 .console-scene[data-mood="1"] .waveClip{border-color:#ffa6a1}
 .tide-card .seaGlow{position:absolute;inset:-6%;width:112%;height:112%;filter:blur(11px);opacity:.76}
 .console-scene .skyline{background:none;position:absolute;inset:0}
-.console-scene .shade{background:linear-gradient(90deg,#061528fc 0%,#07192de6 26%,#07192d77 50%,transparent 70%,transparent 91%,#06112255)}
+.console-scene .shade{background:linear-gradient(90deg,#061528fc 0%,#07192de6 26%,#07192d77 50%,transparent 70%)}
 .gestureSource{position:absolute;opacity:0;width:1px;height:1px;pointer-events:none}
 .console-scene .waveClip{width:116px;right:calc(22% - 58px);height:84%;top:14%}
 #app .tide-work,#app .tide-fleet{padding:10px 17px 20px;font:15px/1.5 system-ui;color:var(--polish-ink,#dfedfc)}
@@ -129,11 +128,16 @@
  #app .mobile-shell .mobile-im-title .tide-word{font-size:min(28px,28cqw)}
 }
 #app .message-shortcuts{margin:8px 14px;color:inherit}
-#app .message-shortcuts>div{display:flex;gap:8px}
-#app .message-shortcuts button{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 10px;min-height:48px;color:inherit;font:600 14px system-ui;background:#50bbde12;border:1px solid #71c9ee42;border-radius:12px;flex:1}
-#app .message-shortcuts svg{width:20px;fill:none;stroke:var(--tide-aqua,currentColor);stroke-linejoin:round;stroke-width:1.7}
-#app .message-shortcuts button:first-child svg{stroke:var(--tide-amber,currentColor)}
-#app .message-shortcuts button:is(:active,[aria-expanded=true]){background:#42d2e930;border-color:#42d2e9}
-#app .message-shortcuts aside{font-size:12px;padding:12px 5px 0;max-height:32vh;overflow:auto}
-#app .message-shortcuts aside button{width:100%;justify-content:space-between;border:0;border-bottom:1px solid #72b5dc33;border-radius:0;background:none;text-align:left;overflow-wrap:anywhere}
-#app .message-shortcuts aside span{font-size:12px;opacity:.78;white-space:nowrap}
+#app .message-shortcuts h3{font-size:14px;margin:16px 0;color:inherit}
+#app .message-shortcuts button{display:flex;align-items:center;gap:10px;width:100%;min-height:54px;border:0;border-bottom:1px solid #72b5dc33;background:none;color:inherit;font:500 15px system-ui;text-align:left;overflow-wrap:anywhere}
+#app .message-shortcuts button>img{width:34px;height:34px;border-radius:10px}
+#app .message-shortcuts button>span:last-child{margin-left:auto;font-size:13px;white-space:nowrap}
+#app .message-shortcuts button[aria-pressed=true],#app .message-shortcuts button:active{background:#3af2d91a}
+#app #start-pair,.relay-note button{justify-content:center;background:#78e4ed;color:#071927;border-radius:12px;border:0;margin:12px 0;font-weight:600;min-height:44px}
+#app #start-pair:disabled{opacity:.45}
+.relay-note{box-sizing:border-box;width:min(90vw,410px);background:#0d2337;color:#defaff;padding:20px;border:1px solid #72b5dc55;border-radius:18px}
+.relay-note::backdrop{background:#02091999}
+.relay-note textarea{box-sizing:border-box;display:block;width:100%;margin:16px 0;background:#071627;color:white;padding:12px;border-radius:10px;border:1px solid #72b5dc55;font:16px system-ui;height:120px}
+.relay-note output{display:block;overflow-wrap:anywhere}
+.relay-note button{width:46%;margin:12px 2% 0}
+.relay-note button:first-of-type{background:#214157;color:white}

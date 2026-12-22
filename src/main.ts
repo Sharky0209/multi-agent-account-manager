@@ -2561,6 +2561,8 @@ let mobileTab: MobileTab = "messages";
 let mobileQuickMenuOpen = false;
 let mobileContactQuery = "";
 let mobileMessagesQuery = "";
+let inboxTool = "";
+let creatingPair = false;
 let mobileGroupToolsOpen = false;
 const MOBILE_COLLAPSED_GROUPS_KEY = "maam.mobile.collapsedGroups";
 const DESKTOP_COLLAPSED_GROUPS_KEY = "maam.desktop.collapsedGroups";
@@ -4770,15 +4772,22 @@ function showMobileCategory(previous: DOMRect | undefined): void {
 
 function renderChatPlatformFilterBar(state: ManagerSnapshot, variant: "desktop" | "mobile"): string {
   const allPills = buildAllChatPlatformFilterPills(state);
-  if (allPills.length <= 2) return "";
+  if (allPills.length <= 2 && variant === "desktop") return "";
   const rawPills = buildChatPlatformFilterPills(state);
   const pills = variant === "mobile" ? rawPills.filter((p) => !isUnsupportedProviderId(p.id, state)) : rawPills;
-  const activeId = resolveEffectiveChatFilter(pills);
+  const tool = variant === "mobile" && inboxTool;
+  const activeId = tool || resolveEffectiveChatFilter(pills);
+  if (variant === "mobile") {
+    const running = state.groupChats.some(g=>g.workflowMode==="a2a_relay" && g.messages.some(m=>["queued","sending","streaming"].includes(m.status)));
+    pills.splice(pills.some(p=>p.id==="group") ? 2 : 1,0,
+      {id:"stage-choice",label:"剧场",hasUnread:running,hasAlert:false,count:0},
+      {id:"send-choice",label:"传话",hasUnread:cueDirectSends.size>0,hasAlert:false,count:0});
+  }
   return `
     <div class="wx-chat-filter-bar ${variant === "mobile" ? "is-mobile" : ""}" ${variant === "mobile" ? `data-lg-lens-axis="x"` : ""} role="tablist">
       ${pills
         .map((p) => {
-          const unsupported = isUnsupportedProviderId(p.id, state);
+          const unsupported = !p.id.endsWith("-choice") && isUnsupportedProviderId(p.id, state);
           const active = !unsupported && p.id === activeId;
           const dotHtml =
             !active && !unsupported && p.hasUnread
@@ -11920,17 +11929,16 @@ function messageShortcuts(state: ManagerSnapshot) {
   const relay = state.groupChats.filter(g => g.members.filter(m => m.providerId === "muse").length >= 2);
   const groupButton = (g: ManagerSnapshot["groupChats"][number], theater: boolean) =>
     `<button type="button" data-shortcut-group="${escapeHtml(g.id)}" ${theater ? "data-tide-relay" : ""}>${escapeHtml(g.name)}<span>${theater ? "进入接力" : "打开群聊"} ›</span></button>`;
-  return `<section class="message-shortcuts">
-    <div><button type="button" aria-expanded="false" aria-controls="stage-choice"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>互动剧场</button>
-    <button type="button" aria-expanded="false" aria-controls="send-choice"><svg viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8zM11 13 21 3"/></svg>传话</button></div>
-    <aside hidden id="stage-choice">双 Muse 接力 · 选择群聊
-      ${relay.map(g=>groupButton(g,true)).join("") || '<button type="button" id="stage-new-pair">创建群聊，加入两个 Muse 账号 ›</button>'}
-    </aside>
-    <aside hidden id="send-choice">选择群聊或账号，再输入消息
-      ${state.groupChats.map(g=>groupButton(g,false)).join("")}
-      ${state.accounts.map((a,i)=>`<button type="button" data-recipient="${i}">${escapeHtml(localizeAccountAlias(a.alias))}<span>打开对话 ›</span></button>`).join("")}
-      ${!state.accounts.length && !state.groupChats.length ? '<button data-tide-open="contacts">先添加账号 ›</button>' : ""}
+  const stage=inboxTool==="stage-choice";
+  const names=state.accounts.map((a,i)=>({a,i})).filter(({a})=>stage?a.providerId==="muse":["muse","dot","cue","hark","gemini","xiaodou"].includes(a.providerId));
+  return `<section class="message-shortcuts"><aside id="${inboxTool}">
+    <h3>${stage?"互动剧场 · 选择两位 Muse":"传话 · 选择收件人"}</h3>
+    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}${escapeHtml(localizeAccountAlias(a.alias))}<span>${stage?"选择":"写传话 ›"}</span></button>`).join("")}
+    ${names.length<(stage?2:1)?'<button data-tide-open="contacts">前往联系人添加账号 ›</button>':""}
+    ${stage?'<button type="button" id="start-pair" disabled>开始接力</button>':""}
+    ${stage?relay.map(g=>groupButton(g,true)).join(""):state.groupChats.map(g=>groupButton(g,false)).join("")}
     </aside></section>`;
+
 }
 
 function tideHero(state: ManagerSnapshot) {
@@ -12343,7 +12351,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${!q&&effectiveFilter==="all"?messageShortcuts(state)+(tideMode()?tideHero(state):""):""}${bodyHtml}</div>
+    <div class="mobile-im-scroll">${inboxTool ? messageShortcuts(state) : (!q&&effectiveFilter==="all"&&tideMode()?tideHero(state):"")+bodyHtml}</div>
   `;
 }
 
@@ -16988,7 +16996,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || mobileTab === next) return;
       const tabs: MobileTab[] = ["messages", "contacts", "work", "me"];
       const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
-      mobileTab = next;
+      inboxTool=""; mobileTab = next;
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
       mobileGroupListOpen = true;
@@ -17088,7 +17096,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   const mobileMsgSearchInput = document.querySelector<HTMLInputElement>("#mobile-messages-search");
   mobileMsgSearchInput?.addEventListener("input", () => {
-    mobileMessagesQuery = mobileMsgSearchInput.value;
+    inboxTool=""; mobileMessagesQuery = mobileMsgSearchInput.value;
     rerenderPreservingScroll();
   });
 
@@ -17320,7 +17328,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelectorAll<HTMLElement>("[data-chat-filter]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = btn.dataset.chatFilter;
+      if (next==="stage-choice" || next==="send-choice") {
+        inboxTool=next;
+        mobileMessagesQuery="";
+        render();
+        return;
+      }
       if (!next || isUnsupportedProviderId(next, snapshot)) return;
+      const leavingTool=!!inboxTool;
+      inboxTool="";
       const isDesktop = Boolean(snapshot && !isMobilePlatform(snapshot.platform));
       const leftWasCollapsed = isDesktop && !isDesktopSplitLeftVisible();
       const listWasCollapsed = isDesktop && !desktopSidebarLayout.listVisible;
@@ -17377,7 +17393,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
       const targetSwitch = resolveTargetSwitch();
       if (
-        chatPlatformFilter === next &&
+        !leavingTool && chatPlatformFilter === next &&
         !needSwitchFromOtherTab &&
         !leftWasCollapsed &&
         !listWasCollapsed &&
@@ -18235,19 +18251,58 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     await openCreateGroupModal(state);
   };
-  document.querySelector("#stage-new-pair")?.addEventListener("click", handleOpenCreateGroup);
-  const shortcuts = document.querySelectorAll<HTMLButtonElement>(".message-shortcuts [aria-controls]");
-  shortcuts.forEach(button => button.onclick = () => {
-    const open = button.getAttribute("aria-expanded") !== "true";
-    shortcuts.forEach(b => {
-      const selected = open && b === button;
-      b.setAttribute("aria-expanded", String(selected));
-      document.getElementById(b.getAttribute("aria-controls")!)!.hidden = !selected;
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-recipient]").forEach(b => b.onclick = () => {
-    const a = state.accounts[Number(b.dataset.recipient)];
-    document.querySelector<HTMLElement>(`.wx-mob-chat-row[data-provider-id="${CSS.escape(a.providerId)}"][data-switch-uuid="${CSS.escape(a.uuid)}"]`)?.click();
+  const pairButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-pair]"));
+  const pairStart = document.querySelector<HTMLButtonElement>("#start-pair");
+  const chosen = () => pairButtons.filter(b=>b.getAttribute("aria-pressed")==="true");
+  if(pairStart){
+    for(const b of pairButtons) b.onclick=()=>{
+      const selected=b.getAttribute("aria-pressed")==="true";
+      if(!selected && chosen().length===2)return;
+      b.setAttribute("aria-pressed",String(!selected));
+      b.querySelector("span:last-child")!.textContent=selected?"选择":"已选 ✓";
+      pairStart.disabled=chosen().length!==2 || creatingPair;
+    };
+    pairStart.onclick=async()=>{
+      const pair=chosen().map(b=>state.accounts[Number(b.dataset.pair)]);
+      if(pair.length!==2 || creatingPair)return;
+      const members=pair.map(({providerId,uuid})=>({providerId,uuid}));
+      const existing=state.groupChats.find(g=>g.name.startsWith("剧场 · ") && g.members.length===2 && members.every(a=>g.members.some(m=>a.uuid===m.uuid && m.providerId==="muse")));
+      creatingPair=true;
+      pairStart.disabled=true;
+      try {
+        const ok=existing?await callCommand("select_group_chat",{groupId:existing.id}):
+          await callCommand("create_group_chat",{name:"剧场 · "+pair.map(a=>localizeAccountAlias(a.alias)).join(" × "),members});
+        const g=snapshot?.groupChats.find(g=>g.id===snapshot?.activeGroupId);
+        if(!ok || !g || !members.every(a=>g.members.some(m=>a.uuid===m.uuid && m.providerId==="muse")))return;
+        inboxTool="";viewMode="groups";mobileGroupListOpen=false;render();
+        document.querySelector<HTMLButtonElement>('[data-workflow-mode="a2a_relay"]')?.click();
+      }finally{creatingPair=false;pairStart.disabled=false}
+    };
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-recipient]").forEach(b=>b.onclick=()=>{
+    const a=state.accounts[Number(b.dataset.recipient)];
+    const key=a.providerId+":"+a.uuid;
+    const d=document.createElement("dialog");
+    d.className="relay-note";
+    d.innerHTML=`<b>传话给 ${escapeHtml(localizeAccountAlias(a.alias))}</b><textarea maxlength="60000" placeholder="输入传话内容"></textarea><output></output><button>取消</button><button>发送</button>`;
+    document.body.append(d);
+    const [cancel,send]=d.querySelectorAll("button"),field=d.querySelector("textarea")!,result=d.querySelector("output")!;
+    d.onclose=()=>d.remove();
+    cancel.onclick=()=>d.close();
+    d.oncancel=e=>{if(send.disabled)e.preventDefault()};
+    send.onclick=async()=>{
+      if(!field.value.trim() || cueDirectSends.has(key)){result.textContent=field.value.trim()?"该账号正在发送":"请输入消息";return}
+      const owner=beginDirectSend(key);
+      field.disabled=send.disabled=cancel.disabled=true;
+      result.textContent="正在发送…";
+      try{
+        await invoke("send_direct_message",{providerId:a.providerId,uuid:a.uuid,content:field.value.trim()});
+        result.textContent="已提交给 "+localizeAccountAlias(a.alias);
+        send.hidden=true;cancel.textContent="完成";
+      }catch(e){result.textContent=String(e);field.disabled=send.disabled=false}
+      finally{cancel.disabled=false;finishDirectSend(owner)}
+    };
+    d.showModal();field.focus();
   });
   document.querySelector("#create-group-btn")?.addEventListener("click", handleOpenCreateGroup);
   document.querySelector("#stage-create-group-btn")?.addEventListener("click", handleOpenCreateGroup);

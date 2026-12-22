@@ -38,13 +38,13 @@ function mountPlayer(host){
  const [cx,top,end]=({night:[.69,.31,.94],fog:[.78,.34,.925],snow:[.68,.34,.98],dawn:[.70,.38,.934],day:[.64,.16,.925],rain:[.62,.305,.935],storm:[.45,.1,1]})[slot]||[.666,.28,.95]
  if(W/H>1.1)ctx.drawImage(v,0,0,w,h)
  else{
- const width=Math.round(W*h/((end-top)*H)),x=Math.round(.78*w-cx*width),y=top*H,sh=(end-top)*H
+ const width=Math.round(W*h/((end-top)*H)),x=Math.max(w-width,Math.round(.78*w-cx*width)),y=top*H,sh=(end-top)*H
  const bg=host.querySelector('.seaGlow')
  bg.getContext('2d').drawImage(v,0,y,W*.28,sh,0,0,24,32)
  ctx.clearRect(0,0,w,h)
  ctx.drawImage(v,0,y,W,sh,x,0,width,h)
  const fade=ctx.createLinearGradient(x,0,x+width,0)
- fade.addColorStop(0,'transparent');fade.addColorStop(.29,'black');fade.addColorStop(.91,'black');fade.addColorStop(1,'transparent')
+ fade.addColorStop(0,'transparent');fade.addColorStop(.29,'black');fade.addColorStop(1,"black")
  ctx.globalCompositeOperation='destination-in';ctx.fillStyle=fade;ctx.fillRect(x,0,width,h);ctx.globalCompositeOperation='source-over'
  }
  }
