@@ -11995,7 +11995,14 @@ function tideFleet(state:ManagerSnapshot){
      return `<div class="tide-row" id="fleet-${i}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
    }).join('')}</details>
    <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
-   <h3>设备与同步 <i></i></h3><details><summary>SharkyDesk · DevSpace　未连接</summary><p>本机尚未配对电脑。群聊与任务显示本机数据。</p></details>
+   <h3>设备与同步 <i></i></h3><button type="button" class="hud-glass tide-device" aria-label="SharkyDesk · DevSpace 未连接，公网配对" aria-haspopup="dialog" aria-controls="link-sheet">
+     <span>SharkyDesk · DevSpace</span><strong>公网配对 ›</strong>
+   </button>
+   <dialog id="link-sheet" aria-labelledby="link-title">
+     <form method="dialog"><b id="link-title">SharkyLink · 公网配对</b><button aria-label="关闭">×</button></form>
+     <p>公网中继尚未接入，暂时无法配对。</p>
+     <small>本机尚未连接 SharkyDesk。群聊与任务仅显示本机数据。</small>
+   </dialog>
    <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
    <button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
    <button type="button" class="tide-row" data-tide-open="messages">Sharky 陪伴<strong>海岸观察 ›</strong></button>
@@ -16988,6 +16995,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
+  const linkSheet = document.querySelector<HTMLDialogElement>("#link-sheet");
+  document.querySelector(".tide-device")?.addEventListener("click", () => linkSheet?.showModal());
+  linkSheet?.addEventListener("click", e => {
+    if (e.target === linkSheet && e.clientY < linkSheet.getBoundingClientRect().top) linkSheet.close();
+  });
   document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
   document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
     const list=document.querySelector<HTMLDetailsElement>("#fleet-list");
@@ -17001,6 +17013,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (!next || mobileTab === next) return;
       const tabs: MobileTab[] = ["messages", "contacts", "work", "me"];
       const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
+      const previous = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active")?.getBoundingClientRect();
       inboxTool=""; mobileTab = next;
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
@@ -17013,6 +17026,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
           { opacity: 1, transform: "none" },
         ], { duration: 190, easing: "cubic-bezier(.2,.74,.2,1)" });
+        const active = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active");
+        if (previous && active && tideMode() && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+          const offset = previous.left - active.getBoundingClientRect().left;
+          active.animate?.([{transform:"translateX("+offset+"px)",opacity:.55},{transform:"none",opacity:1}],
+            {pseudoElement:"::before", duration:240, easing:"cubic-bezier(.22,1,.36,1)"});
+        }
         document.querySelector(".mobile-nav-item.active .mobile-nav-icon")?.animate?.([
           { transform: "translateY(2px) scale(.93)" }, { transform: "translateY(-2px) scale(1.06)" },
           { transform: "none" },

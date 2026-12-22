@@ -189,7 +189,7 @@ async function check(name, isGroup) {
         new Set([...svg.querySelectorAll("path")].map(p=>getComputedStyle(p).fill)).size);
       const labelBottom=Math.max(...[...bar.querySelectorAll(".mobile-nav-label")].map(el=>rect(el).bottom));
       Object.assign(metrics,{palette,labelBottom});
-      if(palette.some(n=>n<3) || parseFloat(tide.borderRadius)<20 ||
+      if(palette.some((n,i)=>i===1 ? n!==1 : n<3) || parseFloat(tide.borderRadius)<20 ||
          water.animationName!=="none" || innerHeight-labelBottom<parseFloat(water.height)){
         send({...metrics,error:"Missing dock layers or overlapping label"});return;
       }

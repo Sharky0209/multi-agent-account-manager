@@ -53,3 +53,26 @@
   --ui-selected: #b9f0f6;
   --ui-art: url(/tide/fin-day.svg);
 }
+
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  --work-ink: #ff9a3c;
+  --work-wash: rgba(255,138,43,.16);
+  --work-rim: rgba(255,154,60,.38);
+  --hud-depth: linear-gradient(140deg,#a4edff0d,transparent 58%,#1f82990a);
+  --hud-refraction: inset 0 1px 0 rgba(180,240,255,.14);
+  --hud-glint: #b4f0ff42;
+  --hud-corner: #38e8ff65;
+  --hud-idle: #efaf5e;
+  --hud-sheet: #102839;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  --work-ink: #ea580c;
+  --work-wash: rgba(249,115,22,.14);
+  --work-rim: rgba(234,88,12,.28);
+  --hud-depth: linear-gradient(white,transparent 32%);
+  --hud-refraction: inset 0 1px 0 white;
+  --hud-glint: white;
+  --hud-corner: #0891b273;
+  --hud-idle: #be771d;
+  --hud-sheet: #f4fbfe;
+}

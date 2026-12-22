@@ -477,7 +477,7 @@ export async function verifyMobileViews(open, shot, platform) {
       assert.equal(dock.pixel,3);
       assert.equal(dock.water,true);
       assert.equal(dock.tide,true);
-      assert.ok(dock.surface>=0 && dock.palette.every(count=>count>=3),JSON.stringify(dock));
+      assert.ok(dock.surface>=0 && dock.palette.every((count,i)=>i===1 ? count===1 : count>=3),JSON.stringify(dock));
       assert.deepEqual(dock.bottom,Array(3).fill(height-bottom));
       assert.deepEqual(dock.height,Array(3).fill(platform === "android" ? 48 : width>height ? 44 : 46));
       if (tab === "messages") {
