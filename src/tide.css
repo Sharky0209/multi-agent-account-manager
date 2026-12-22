@@ -128,3 +128,12 @@
  #app .mobile-shell .mobile-im-title>img{display:none!important}
  #app .mobile-shell .mobile-im-title .tide-word{font-size:min(28px,28cqw)}
 }
+#app .message-shortcuts{margin:8px 14px;color:inherit}
+#app .message-shortcuts>div{display:flex;gap:8px}
+#app .message-shortcuts button{display:flex;align-items:center;justify-content:center;gap:8px;padding:0 10px;min-height:48px;color:inherit;font:600 14px system-ui;background:#50bbde12;border:1px solid #71c9ee42;border-radius:12px;flex:1}
+#app .message-shortcuts svg{width:20px;fill:none;stroke:var(--tide-aqua,currentColor);stroke-linejoin:round;stroke-width:1.7}
+#app .message-shortcuts button:first-child svg{stroke:var(--tide-amber,currentColor)}
+#app .message-shortcuts button:is(:active,[aria-expanded=true]){background:#42d2e930;border-color:#42d2e9}
+#app .message-shortcuts aside{font-size:12px;padding:12px 5px 0;max-height:32vh;overflow:auto}
+#app .message-shortcuts aside button{width:100%;justify-content:space-between;border:0;border-bottom:1px solid #72b5dc33;border-radius:0;background:none;text-align:left;overflow-wrap:anywhere}
+#app .message-shortcuts aside span{font-size:12px;opacity:.78;white-space:nowrap}
