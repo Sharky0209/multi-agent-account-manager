@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-desk-request"
+description = "Enables the desk_request command without any pre-configured scope."
+commands.allow = ["desk_request"]
+
+[[permission]]
+identifier = "deny-desk-request"
+description = "Denies the desk_request command without any pre-configured scope."
+commands.deny = ["desk_request"]

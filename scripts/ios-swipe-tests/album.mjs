@@ -222,10 +222,10 @@ async function check(name, isGroup) {
          !zone.closest(".account-row").textContent.includes("Set up route")))throw Error("Route not visible");
     }
     if(name==="me"){
-      const card=query("#open-account-btn");
+      const card=query(".tide-device");
       const actions=[card,...document.querySelectorAll(".me-cell")];
       metrics.profile=[actions.length,Math.min(...actions.map(el=>Math.round(rect(el).height)))];
-      if(metrics.profile[1]<44 || !card.querySelector(".me-counts") ||
+      if(metrics.profile[1]<44 || !card.querySelector("strong") ||
          actions.some(el=>el.scrollWidth>el.clientWidth+1))throw Error("Clipped profile controls");
     }
     if(name==="quota"){

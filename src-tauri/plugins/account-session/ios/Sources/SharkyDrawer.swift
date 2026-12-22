@@ -114,7 +114,10 @@ private let museSidebarProbe = #"""
   }
 
   private var closePan: UIPanGestureRecognizer!
-  private var progress: CGFloat = 0
+  var onDrawerProgress: ((CGFloat)->Void)?
+  private var progress: CGFloat = 0 {
+    didSet { onDrawerProgress?(mode == "accounts" ? progress : 0) }
+  }
   private var mode = ""
   private var body: [String: Any]?
   private var requestId: UInt64 = 0

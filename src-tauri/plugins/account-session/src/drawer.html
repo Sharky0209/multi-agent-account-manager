@@ -90,7 +90,7 @@ body.accounts::after{left:0;right:auto;background:#2b596b}
   border:0;background:none;box-shadow:none;isolation:isolate;color:var(--ice);border-radius:8px;
   width:var(--touch);height:var(--touch);margin-left:-2px;
 }
-.accounts .tools:last-child{margin-right:-6px}
+.accounts .tools:last-child{margin-right:0}
 .accounts .tools::before{
   content:"";position:absolute;z-index:-1;inset:6px;border-radius:8px;
   background:linear-gradient(#16384d,#102c41);box-shadow:inset 0 0 0 1px #4b82965c,0 2px 0 #020d1b66;
@@ -170,6 +170,35 @@ body.accounts::after{left:0;right:auto;background:#2b596b}
 }
 #account-search:empty{display:none}
 @media(prefers-reduced-motion:reduce){*,*::after{animation:none!important}}
+.accounts{--pane:#0d2134bb;--trim:#38e8ff30;--hot:#ffae68;--current:#143948;--accent:#38e8ff;--sub:#adc2d4;--meter:#34526a}
+body.accounts.day{color-scheme:light;--pane:#ffffffce;--trim:#0e749023;--hot:#a4420a;--current:#d4f5fc;--ink:#0c2636;--sub:#537385;--accent:#026885;--meter:#c8dfe9;--ice:#04758d;background:radial-gradient(ellipse at 94% 0,#fff1d580,transparent 40%),linear-gradient(#f2f8fb,#e4f2f7);color:var(--ink)}
+.accounts header{min-height:78px;border:0;padding-top:8px}
+.accounts header:before{content:'';position:absolute;top:6px;left:45%;width:10%;height:4px;border-radius:5px;background:var(--sub);opacity:.4}
+.accounts header h1{font:bold 21px/1.1 var(--pixel);color:var(--hot);letter-spacing:.06em}
+.accounts h1:after{content:'舰队切号   /////';display:block;font:600 11px/1.6 system-ui;color:var(--accent);letter-spacing:1px}
+.accounts .count{flex:0 1 auto;margin-left:auto;border-radius:30px;color:var(--accent);padding:5px 8px;font-size:11px;background:var(--pane);border:1px solid var(--trim);white-space:nowrap}
+.accounts .count:before{content:'● ';color:var(--accent)}
+.accounts .tools:before,.accounts .filter{background:var(--pane);border:1px solid var(--trim);border-radius:14px;box-shadow:none}
+.accounts #account-search{padding-top:0}
+.accounts .facets{display:flex;gap:4px;margin:5px 0}
+.facets button{flex:1;min-height:44px;color:var(--sub);font:600 13px system-ui}
+.facets button[aria-pressed=true]{background:var(--current);border-radius:16px;color:var(--accent);box-shadow:inset 0 0 0 1px var(--trim)}
+.accounts .row,.accounts .row.active{padding:11px 12px;gap:10px;min-height:78px;margin:0 0 8px;border-radius:17px;background:var(--pane);border:1px solid var(--trim);box-shadow:inset 0 1px #c1faff18,0 4px 10px #08243608}
+.accounts .row:not(.active):after{display:none}
+.accounts .row.active{background:linear-gradient(#ffa653 50%,#25daed 50%) left center/3px 56% no-repeat,var(--current);box-shadow:inset 0 0 12px #38e8ff20;border-color:#23c8dd80}
+.accounts .row .name{color:var(--ink)}
+.accounts .row .meta,.accounts .row .tag{color:var(--sub)}
+.accounts.day .row .meta :is(b,.provider){color:var(--accent)}
+.accounts .row .tag.current,.accounts .row .repair{background:#fa8b2522;color:var(--hot);padding:6px 9px;border-radius:25px}
+.accounts .row .tag.current:before{content:'ACTIVE';clip-path:none;background:none;width:auto;height:auto;display:block;font:800 10px monospace;margin:0}
+.accounts .meter{font:11px/1.4 system-ui;color:var(--sub);display:flex;align-items:center;gap:6px;margin-top:4px}
+.meter i{height:5px;width:64px;max-width:38%;background:linear-gradient(90deg,var(--accent) var(--used),var(--meter) 0);-webkit-mask:repeating-linear-gradient(90deg,black 0 8%,transparent 8% 10%)}
+@media(max-width:365px){
+.accounts header{gap:1px}.accounts header h1{font-size:16px}.accounts h1:after{letter-spacing:0}
+.accounts .count{padding:4px;font-size:10px}.accounts #account-mark{width:25px}
+.accounts .row{gap:6px;padding:9px 7px}.accounts .row .tag{font-size:10px;padding:5px}
+.accounts .row .meta{gap:3px}.accounts .row .provider{padding:0 2px}
+}
 </style>
 </head>
 <body>
@@ -290,12 +319,19 @@ function entry(row,index,accounts) {
     meta.textContent=row.when||'';
   }
   if (accounts || row.when) name.append(meta);
+  if(accounts && Number.isFinite(row.used)){
+    const meter=node('span','meter'),fill=node('i','');
+    fill.style.setProperty('--used',Math.max(0,Math.min(100,row.used))+'%');
+    meter.append(fill,'已用 '+row.used+'%'+(Number.isFinite(row.extra)?' · 额外 '+row.extra+'%':''));
+    name.append(meter);
+  }
   b.append(a,name);
   if(row.pinned){
     const pin=icon('pin');pin.setAttribute('aria-label','置顶');b.append(pin);
   }
   if(row.current) b.setAttribute("aria-current","true");
   if(row.current) b.append(node('span','tag current','当前'));
+  else if(accounts && ['auth','error'].includes(row.state)) b.append(node('span','tag repair',row.state==='auth'?'登录 ›':row.label==='需绑定节点'?'配置 ›':'重试 ›'));
   else if(row.warm) b.append(node('span','tag','已预热'));
   if(row.unread) {
     const dot=node('span','unread');dot.setAttribute('aria-label','未读');b.append(dot);
@@ -312,13 +348,23 @@ function list(items,accounts) {
   search.setAttribute('aria-label',search.placeholder);
   filter.append(icon('search'),search);
   (accounts?$('#account-search'):host).append(filter);
+  let facet='all';
+  const tabs=node('div','facets');
+  if(accounts){
+    for(const [id,label] of Object.entries({all:'全部',muse:'Muse',dot:'GPT',hark:'Hark',issues:'待处理'})){
+      const t=node('button','',label);t.dataset.key=id;t.onclick=()=>{facet=id;render()};tabs.append(t);
+    }
+    $('#account-search').append(tabs);
+  }
   const results=node('div','');
   host.append(results);
   function render() {
     const q=search.value.trim().toLowerCase();
     results.replaceChildren();
+    for(const t of tabs.children)t.setAttribute('aria-pressed',String(t.dataset.key===facet));
     let sides=false;
     items.forEach((row,i)=>{
+      if(facet!=='all' && (facet==='issues'?row.state==='online':row.providerId!==facet))return;
       if(q && !(row.title+' '+row.detail).toLowerCase().includes(q)) return;
       if(!accounts && !row.main && !sides) {
         results.append(node('div','section','旁聊')); sides=true;
@@ -326,14 +372,14 @@ function list(items,accounts) {
       results.append(entry(row,i,accounts));
     });
     if(accounts) {
-      $('.count').textContent=q?results.childElementCount+' / '+items.length:String(items.length);
+      $('.count').textContent=q||facet!=='all'?results.childElementCount+' / '+items.length:items.filter(r=>r.state==='online').length+'/'+items.length+' 在线';
       host.scrollTop=0;
     }
     if(!results.childElementCount) {
       const empty=node('div','hint','没有匹配项');
       if(accounts) {
         const reset=node('button','','清除搜索');
-        reset.onclick=()=>{search.value='';render();search.focus();};
+        reset.onclick=()=>{search.value='';facet='all';render();search.focus();};
         empty.append(reset);
       }
       results.append(empty);
@@ -342,12 +388,19 @@ function list(items,accounts) {
   search.oninput=render;
   render();
 }
+let start=null;
+const head=$('header');
+head.style.touchAction='none';
+head.onpointerdown=e=>{if(!e.target.closest('button')&&document.body.classList.contains('accounts')){start=e.clientY;head.setPointerCapture(e.pointerId)}};
+head.onpointermove=e=>{if(start!==null)document.body.style.transform='translateY('+Math.max(0,e.clientY-start)+'px)'};
+head.onlostpointercapture=()=>{start=null;document.body.style.transform=''};
+head.onpointerup=e=>{if(start!==null&&e.clientY-start>80)emit('close')};
 window.drawSharkyPanel=(mode,requestId,data)=>{
   epoch=requestId;
   const accounts=mode==='accounts';
   if(accounts) $(".shoal").setAttribute("preserveAspectRatio","none");else $(".shoal").removeAttribute("preserveAspectRatio");
-  document.body.className=mode;
-  $('h1').textContent=accounts?'切号':'对话';
+  document.body.className=mode+(accounts&&data?.dark===false?' day':'');
+  $('h1').textContent=accounts?'SWITCH':'对话';
   $('.count').textContent='';
   $('#account-search').replaceChildren();
   host.replaceChildren();

@@ -82,8 +82,8 @@
     & :is(.mobile-nav-label,.mobile-nav-icon) {color:var(--ui-muted)!important;opacity:1!important}
     &.active :is(.mobile-nav-label,.mobile-nav-icon) {color:var(--ui-link)!important}
   }
-  & .wx-quota-bar:not(.warning,.danger) i {
-    background:linear-gradient(90deg,var(--ui-led),var(--ui-hud))!important;
+  & .wx-quota-bar.normal i {
+    background-image:linear-gradient(90deg,var(--ui-led),var(--ui-hud))!important;
     box-shadow:inset -2px 0 1px #ffffff99;
   }
   & :is(.hud-glass button,.tide-action,.tide-link,.hud-primary,.mobile-nav-item) {
@@ -114,7 +114,7 @@
       background:linear-gradient(90deg,transparent,var(--hud-glint) 32%,transparent);
     }
   }
-  & .tide-feature .tide-row strong {
+  & :is(.tide-feature .tide-row,.tide-action) strong {
     position:relative; overflow:hidden; vertical-align:middle;
     box-shadow:inset 0 1px 0 #fff9,0 4px 16px rgba(255,122,26,.35);
     &::after {
@@ -150,7 +150,55 @@
   100% {transform:translateX(110%)}
 }
 @media(prefers-reduced-motion:no-preference){
-  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .tide-feature .tide-row strong::after {
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app :is(.tide-feature .tide-row,.tide-action) strong::after {
     animation:hud-specular 5.6s ease-in-out infinite;
+  }
+}
+
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] {
+  & :is(.tide-device,details.hud-glass)::after {display:none}
+  & .tide-work .tide-row strong.blocked {color:var(--ui-alert)!important}
+  & .tide-device.linked span::before {background:var(--ui-led);box-shadow:0 0 7px var(--ui-led)}
+  & #link-sheet {
+    max-height:88dvh;overflow-y:auto;overscroll-behavior:contain;
+    & output {display:block;color:var(--ui-link);margin:8px 0 18px;font-size:13px;overflow-wrap:anywhere}
+    & output::before {content:'●';color:var(--hud-idle);margin-right:7px}
+    & button[type=button],& summary {min-height:44px;font:600 14px var(--ui-face);color:var(--ui-link);width:100%;border-radius:24px}
+    & #recheck {background:var(--ui-signal);color:var(--ui-on-signal)}
+    & button[hidden]{display:none}
+    & summary {padding:14px 0;border-top:1px solid var(--ui-rule)}
+  }
+  & .tide-card .shade {background:linear-gradient(90deg,rgba(6,18,30,.86),rgba(6,18,30,.48) 48%,rgba(6,18,30,.12) 72%,transparent)}
+  & .tide-card .climate {background:var(--ui-glass);color:var(--ui-ink);backdrop-filter:var(--ui-frost);border:1px solid var(--ui-rim);padding:1px 10px}
+  & .tide-card time {color:var(--ui-link)}
+  & .tide-card {box-shadow:var(--ui-shadow);border:1px solid var(--ui-rim)}
+  & .wx-chat-filter-bar {font-family:var(--ui-face)}
+  & .wx-quota-strip {font-variant-numeric:tabular-nums}
+}
+:root[data-sharky-style="tidal-album"] {--ui-alert:#ffc17b}
+:root[data-theme="light"][data-sharky-style="tidal-album"] {
+  --ui-alert:#ab520c;
+  & #app .mobile-im-shell[data-skin="sharky-v92"] {
+    & .tide-card:not(.reacting) .shade {background:linear-gradient(90deg,#f4fbfffa,#e5f6fee0 32%,#e5f6fe95 49%,transparent 75%)}
+    & .tide-card:not(.reacting) .tide-action :is(b,span,small){color:var(--ui-ink);text-shadow:0 1px 5px white}
+    & .tide-card .climate {background:#ffffffeb}
+    & .tide-card .tide-options {background:var(--hud-sheet);box-shadow:var(--ui-shadow);color:var(--ui-muted)}
+    & .tide-options button {background:var(--ui-selected);color:var(--ui-link)}
+    & .tide-options small {color:var(--ui-muted)}
+    & .mobile-im-body:has(.tide-card) .mobile-im-scroll {background:transparent!important}
+  }
+}
+
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .tide-fleet .hud-glass.tide-device span {display:grid;grid-template-columns:8px auto;text-align:left;row-gap:1px}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .tide-fleet .hud-glass.tide-device small {grid-column:2;margin:0;font-size:11px;font-weight:400}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .tide-device.linked + #link-sheet output::before {color:var(--ui-led)}
+#app #link-sheet p {margin:14px 0}
+@media(max-width:360px){#app .tide-device strong{white-space:normal}}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .tide-fleet .tide-device {
+  & small {font-variant-numeric:tabular-nums}
+  & strong {flex:none}
+  @media(max-width:360px) {
+    & strong {font-size:11px}
+    & small {font-size:10px}
   }
 }

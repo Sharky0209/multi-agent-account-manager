@@ -65,7 +65,6 @@ let disposeScene=()=>{}
 function mountPlayer(host){
  let video,fx,timer,slot,src,request,mode,active=true
  const pop=host.querySelector('.pop'),canvas=host.querySelector('.skyline'),ctx=canvas.getContext('2d')
- if(!host.querySelector('.seaGlow'))canvas.insertAdjacentHTML('beforebegin','<canvas class="seaGlow" width="240" height="160"></canvas>')
  const tick=setInterval(syncClock,15000)
  const stop=v=>{if(!v)return;v.onended=v.onerror=v.onplaying=v.onloadeddata=null;v.pause();v.removeAttribute('src');v.load();v.remove()}
  let lens,frameID
@@ -88,16 +87,16 @@ function mountPlayer(host){
  if(W/H>1.1)ctx.drawImage(v,0,0,w,h)
  else{
  const width=Math.round(W*h/((end-top)*H)),x=Math.max(w-width,Math.round(.78*w-cx*width)),y=top*H,sh=(end-top)*H
- const bg=host.querySelector('.seaGlow')
- bg.getContext('2d').drawImage(v,0,y,W*.29,sh,0,0,80,160)
- const backdrop=bg.getContext("2d")
- backdrop.save();backdrop.translate(160,0);backdrop.scale(-1,1);backdrop.drawImage(bg,0,0,80,160,0,0,80,160);backdrop.restore()
- backdrop.drawImage(bg,0,0,80,160,160,0,80,160)
- ctx.clearRect(0,0,w,h)
+ // Reflect only unoccupied skyline, meeting the original at its exact boundary.
+ const strip=Math.max(1,Math.round(width*.24))
  ctx.drawImage(v,0,y,W,sh,x,0,width,h)
- const fade=ctx.createLinearGradient(x,0,x+width,0)
- fade.addColorStop(0,'transparent');fade.addColorStop(.29,'black');fade.addColorStop(1,"black")
- ctx.globalCompositeOperation='destination-in';ctx.fillStyle=fade;ctx.fillRect(x,0,width,h);ctx.globalCompositeOperation='source-over'
+ for(let right=x,i=0;right>0;right-=strip,i++){
+   ctx.save()
+   ctx.translate(i%2?right-strip:right,0)
+   if(i%2===0)ctx.scale(-1,1)
+   ctx.drawImage(v,0,y,W*strip/width,sh,0,0,strip,h)
+   ctx.restore()
+ }
  }
  }
  function frame(v){

@@ -118,7 +118,8 @@ export async function verifyDrawers(open, shot, platform) {
   assert.equal(await sheet.locator(".row").count(),rows.length);
   assert.equal(await sheet.locator(".avatar img").count(),rows.length);
   assert.equal(await sheet.locator(".active").count(),1);
-  assert.equal(await sheet.locator(".warm,.tag:not(.current)").count(),2);
+  assert.equal(await sheet.locator(".warm,.tag:not(.current,.repair)").count(),2);
+  assert.equal(await sheet.locator(".tag.repair").count(),rows.filter(r=>!r.current && ["error","auth"].includes(r.state)).length);
   const labels=await sheet.locator(".row").evaluateAll(items=>items.map(item=>item.getAttribute("aria-label")));
   for(const [i,row] of rows.entries()){
     assert.ok(labels[i].includes(row.title) && labels[i].includes(row.label || "待核验"));

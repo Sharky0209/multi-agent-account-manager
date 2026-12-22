@@ -65,6 +65,7 @@ const APP_COMMANDS: &[&str] = &[
   "set_desktop_left_pane_width",
   "set_app_theme",
   "coast_location",
+  "desk_request",
   "set_app_language",
   "open_official_site",
   "resolve_uuid_conflict",

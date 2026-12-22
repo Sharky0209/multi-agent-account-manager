@@ -1,6 +1,8 @@
 //! One recency order for both native implementations. Oldest eligible page
 //! leaves first. Pinned pages and the visible page survive a capacity change.
 use super::*;
+#[cfg(mobile)]
+pub(super) static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
 #[derive(Clone, Default)]
 pub(super) struct MobilePool {
@@ -250,6 +252,8 @@ impl SessionManager {
             "id":a.uuid, "providerId":a.provider_id.as_str(), "title":a.alias,
             "initial":name.chars().next().map(|c|c.to_uppercase().to_string()),
             "detail":spec.info.short_name, "state":state, "label":label,
+            "used":a.quota_detail.as_ref().and_then(|d|d.plan_used_percent).or_else(||a.quota_percent.map(|p|100u8.saturating_sub(p))),
+            "extra":a.quota_detail.as_ref().and_then(|d|d.extra_used_percent),
             "current":k==key, "warm":locked.mobile_pool.recent.contains(&k),
             "pinned":locked.mobile_pool.pinned.contains(&a.uuid),
             "avatar":a.avatar_url.as_deref().filter(|s|s.starts_with("data:image/"))
@@ -306,6 +310,7 @@ impl SessionManager {
       Ok(items) => serde_json::json!({"requestId":request_id,"items":items}),
       Err(err) => serde_json::json!({"requestId":request_id,"error":err}),
     };
+    data["dark"] = DARK.load(Ordering::Relaxed).into();
     if panel == "sessions" && data["items"].is_array() {
       data["jump"] = include_str!("session_jump.js").into();
     }
@@ -342,6 +347,18 @@ impl SessionManager {
           .iter()
           .any(|a| a.uuid == uuid && a.provider_id.as_str() == provider)
       {
+        return;
+      }
+    }
+    {
+      let mut locked=self.inner.lock().await;
+      let needs_route=locked.store.accounts.iter().any(|a| a.uuid==uuid && a.provider_id.as_str()==provider
+        && a.check_configured_route(&locked.store.proxy_pools).is_err());
+      if needs_route {
+        if self.current_seq.compare_exchange(seq,seq+1,Ordering::SeqCst,Ordering::SeqCst).is_err(){return;}
+        self.hide_foreground_slot(app,seq+1,&mut locked).await;
+        self.emit_snapshot(app,&Self::snapshot_from_locked(&locked));
+        let _=app.emit_to("manager","sharky-fix-route",serde_json::json!({"providerId":provider,"uuid":uuid}));
         return;
       }
     }

@@ -34,6 +34,7 @@ import "./sharky-tidal-members.css";
 import "./tide.css";
 import "./ui/theme.css";
 import "./ui/glass.css";
+import {linkPanel,bindLink} from "./ui/link";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
 
@@ -11968,7 +11969,7 @@ function tideWork(state:ManagerSnapshot) {
     ${items.map(({group,card,review})=>`<button class="tide-row" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}" type="button">
       ${card.currentOwner ? renderMemberAvatarNode(state,state.accounts.find(a=>isSameKey(card.currentOwner!,a)),card.currentOwnerName):""}
       <span><b>${escapeHtml(card.title)}</b><small>${escapeHtml([group.name,card.currentOwnerName,card.stepLabel].filter(Boolean).join(' · '))}</small></span>
-      <strong>${review?'去验收':card.status==='blocked'?'卡住':'查看'} ›</strong></button>`).join('')||'<p>暂无'+title+'任务</p>'}</section>`;
+      <strong class="${!review&&card.status==='blocked'?'blocked':''}">${review?'去验收':card.status==='blocked'?'卡住':'查看'} ›</strong></button>`).join('')||'<p>暂无'+title+'任务</p>'}</section>`;
   return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div><i class="tide-sound"></i>
     <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div>
     <div class="mobile-im-scroll tide-work">
@@ -11995,14 +11996,7 @@ function tideFleet(state:ManagerSnapshot){
      return `<div class="tide-row" id="fleet-${i}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
    }).join('')}</details>
    <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
-   <h3>设备与同步 <i></i></h3><button type="button" class="hud-glass tide-device" aria-label="SharkyDesk · DevSpace 未连接，公网配对" aria-haspopup="dialog" aria-controls="link-sheet">
-     <span>SharkyDesk · DevSpace</span><strong>公网配对 ›</strong>
-   </button>
-   <dialog id="link-sheet" aria-labelledby="link-title">
-     <form method="dialog"><b id="link-title">SharkyLink · 公网配对</b><button aria-label="关闭">×</button></form>
-     <p>公网中继尚未接入，暂时无法配对。</p>
-     <small>本机尚未连接 SharkyDesk。群聊与任务仅显示本机数据。</small>
-   </dialog>
+   <h3>设备与同步 <i></i></h3>${linkPanel}
    <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
    <button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
    <button type="button" class="tide-row" data-tide-open="messages">Sharky 陪伴<strong>海岸观察 ›</strong></button>
@@ -12599,6 +12593,7 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
       <div class="me-scroll-content">
         ${tideMode()?tideFleet(state):""}
         ${(() => {
+          if(tideMode()&&!state.cloudAccount?.loggedIn)return "";
           const acct = state.cloudAccount;
           const loggedIn = Boolean(acct?.loggedIn);
           const acctName = acct?.username?.trim() || "";
@@ -16995,11 +16990,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  const linkSheet = document.querySelector<HTMLDialogElement>("#link-sheet");
-  document.querySelector(".tide-device")?.addEventListener("click", () => linkSheet?.showModal());
-  linkSheet?.addEventListener("click", e => {
-    if (e.target === linkSheet && e.clientY < linkSheet.getBoundingClientRect().top) linkSheet.close();
-  });
+  if(tideMode())bindLink();
   document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
   document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
     const list=document.querySelector<HTMLDetailsElement>("#fleet-list");
@@ -27301,6 +27292,23 @@ async function bootstrap(): Promise<void> {
     if (atBottom) setChatScrollTopProgrammatically(container, container.scrollHeight, true);
   }, { target: "manager" });
 
+  await listen<AccountKey>("sharky-fix-route",async ({payload})=>{
+    const acc=snapshot?.accounts.find(a=>a.providerId===payload.providerId && a.uuid===payload.uuid);
+    if(acc){
+        await setModal({
+          kind: "rename",
+          account: acc,
+          draft: acc.autoAlias ? "" : acc.alias,
+          proxyDraft: acc.proxyUrl ?? "",
+          proxyViaRelayDraft: !acc.dedicatedProxyRequired && Boolean(acc.proxyViaRelay),
+          proxyPoolIdDraft: acc.proxyPoolId ?? "",
+          proxyPoolNodeIdDraft: acc.proxyPoolNodeId ?? "",
+          timezoneDraft: acc.timezone ?? "",
+          cookieDraft: "",
+          lightweightChat: Boolean(acc.lightweightChat),
+        });
+    }
+  });
   await listen<AccountKey>("sharky-open-direct", async ({ payload }) => {
     if (!snapshot || !isMobilePlatform(snapshot.platform)) return;
     const current = await invoke<ManagerSnapshot>("get_manager_state");

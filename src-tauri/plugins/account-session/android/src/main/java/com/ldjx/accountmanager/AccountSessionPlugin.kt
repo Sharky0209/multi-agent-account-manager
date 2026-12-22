@@ -237,6 +237,40 @@ class DownloadApkArgs {
 
 @TauriPlugin(permissions = [app.tauri.annotation.Permission(strings = [android.Manifest.permission.ACCESS_COARSE_LOCATION], alias = "coast")])
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
+    @InvokeArg
+    class LinkData { var action = ""; var value = "" }
+
+    @Command
+    fun linkVault(invoke: Invoke) {
+        try {
+            val args = invoke.parseArgs(LinkData::class.java)
+            val vault = activity.getSharedPreferences("SharkyLink", Context.MODE_PRIVATE)
+            val alias = "SharkyLink.mobile"
+            var value = ""
+            if (args.action == "forget") {
+                check(vault.edit().clear().commit())
+            } else if (args.action == "save" || vault.contains("data")) {
+                val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+                val key = store.getKey(alias, null) ?: javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
+                    init(android.security.keystore.KeyGenParameterSpec.Builder(alias, 3)
+                        .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
+                    generateKey()
+                }
+                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
+                if (args.action == "save") {
+                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
+                    check(cipher.iv.size == 12)
+                    val blob = cipher.iv + cipher.doFinal(args.value.toByteArray())
+                    check(vault.edit().putString("data", android.util.Base64.encodeToString(blob, 2)).commit())
+                } else {
+                    val blob = android.util.Base64.decode(vault.getString("data", ""), 2)
+                    cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
+                    value = String(cipher.doFinal(blob, 12, blob.size - 12), Charsets.UTF_8)
+                }
+            }
+            invoke.resolve(JSObject().apply { put("value", value) })
+        } catch (_: Exception) { invoke.reject("安全存储不可用") }
+    }
     @Command
     fun coastLocation(invoke: Invoke) {
         activity.runOnUiThread {

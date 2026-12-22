@@ -26,6 +26,7 @@ mod session_manager;
 mod singbox_sidecar;
 mod site_adapters;
 mod storage;
+mod sharky_link;
 mod sync_bundle;
 mod updater;
 
@@ -3452,6 +3453,7 @@ pub fn run() {
       set_desktop_left_pane_width,
       set_app_theme,
       coast_location,
+      sharky_link::desk_request,
       set_app_language,
       open_official_site,
       resolve_uuid_conflict,

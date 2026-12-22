@@ -386,7 +386,9 @@ try {
   await mobile.locator("#modal-cancel-btn").click();
   await mobile.locator('[data-mobile-tab="me"]').click();
   await shot(mobile, "mobile-profile");
-  assert.equal(await mobile.locator(".me-login-cta").evaluate(n => getComputedStyle(n).color), "rgb(4, 20, 33)");
+  await mobile.locator(".tide-device").click();
+  assert.ok(await mobile.locator("#link-sheet[open]").isVisible());
+  await mobile.locator("#link-sheet form button").click();
   await mobile.locator('[data-mobile-tab="messages"]').click();
   await mobile.locator('[data-switch-uuid="sample-0"]').click();
   await mobile.waitForSelector("#cue-direct-input");

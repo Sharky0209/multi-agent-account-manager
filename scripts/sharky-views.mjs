@@ -66,8 +66,8 @@ async function verifySavedSkin(open, platform) {
     await page.locator('[data-mobile-tab="me"]').click();
     const cta = page.locator(".me-login-cta");
     if (style === "classic") {
-      assert.deepEqual(await cta.evaluate(el=>[getComputedStyle(el).backgroundColor,getComputedStyle(el).color]),
-        ["rgb(36, 104, 171)","rgb(255, 255, 255)"]);
+      assert.equal(await cta.count(),0);
+      assert.ok(await page.locator(".tide-device").isVisible());
     } else {
       assert.equal(await cta.evaluate(el=>getComputedStyle(el).color),"rgb(4, 20, 33)");
     }
@@ -179,9 +179,8 @@ async function verifyContactsAndProfile(open, platform) {
     await page.locator("#mobile-contact-search-clear").click();
     await page.locator(".qq-group-item").first().waitFor();
     await page.locator('[data-mobile-tab="me"]').click();
-    await page.locator(".me-counts").waitFor();
-    const ink=await page.locator(".me-login-cta").evaluate(el=>getComputedStyle(el).color);
-    assert.equal(ink,language==="en"?"rgb(248, 255, 255)":"rgb(4, 20, 33)");
+    await page.locator(".tide-device").waitFor();
+    assert.equal(await page.locator(".me-login-cta").count(),0);
     for(const width of widths){
       await page.setViewportSize({width,height:812});
       const clipped=await page.locator(".me-cell,.me-profile-card,.me-profile-sub,.me-cell-label").evaluateAll(

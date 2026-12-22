@@ -151,7 +151,12 @@ return true;
     private var x0 = 0f
     private var y0 = 0f
     private var direction = 1f
+    var onDrawerProgress: ((Float) -> Unit)? = null
     private var progress = 0f
+        set(value) {
+            field = value
+            onDrawerProgress?.invoke(if (mode == "accounts") value else 0f)
+        }
     private var tracking = false
     private var dragging = false
     private var probing = false

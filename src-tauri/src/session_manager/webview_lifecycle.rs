@@ -376,6 +376,8 @@ impl SessionManager {
       }
     }
     #[cfg(mobile)]
+    mobile_pool::DARK.store(effective_dark, Ordering::Relaxed);
+    #[cfg(mobile)]
     crate::platform::mobile::set_ui_theme(app, mode, effective_dark).await?;
     Ok(())
   }

@@ -188,6 +188,35 @@ func initPlugin() -> Plugin {
 }
 
 public class AccountSessionPlugin: Plugin {
+  private struct LinkData: Codable { let action:String; let value:String }
+  @objc public func linkVault(_ invoke: Invoke) {
+    do {
+      let args = try invoke.parseArgs(LinkData.self)
+      var query: [String:Any] = [kSecClass as String:kSecClassGenericPassword,
+        kSecAttrService as String:"SharkyLink.mobile", kSecAttrAccount as String:"device"]
+      var result = ""
+      var code: OSStatus
+      switch args.action {
+      case "save":
+        let attrs: [String:Any] = [kSecValueData as String:Data(args.value.utf8),
+          kSecAttrAccessible as String:kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        code = SecItemUpdate(query as CFDictionary,attrs as CFDictionary)
+        if code == errSecItemNotFound {
+          query.merge(attrs) { _, new in new }
+          code = SecItemAdd(query as CFDictionary,nil)
+        }
+      case "forget": code = SecItemDelete(query as CFDictionary)
+      default:
+        query[kSecReturnData as String] = true
+        var item: CFTypeRef?
+        code = SecItemCopyMatching(query as CFDictionary,&item)
+        if let data = item as? Data { result = String(decoding:data,as:UTF8.self) }
+      }
+      guard code == errSecSuccess || (args.action != "save" && code == errSecItemNotFound)
+        else { invoke.reject("无法访问钥匙串"); return }
+      invoke.resolve(LinkData(action:args.action,value:result))
+    } catch { invoke.reject("无效请求") }
+  }
   private let coast = CoastLocator()
   @objc public func coastLocation(_ invoke: Invoke) { DispatchQueue.main.async { self.coast.start(invoke) } }
   private weak var hostWebView: WKWebView?

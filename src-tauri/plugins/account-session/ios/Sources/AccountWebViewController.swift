@@ -726,6 +726,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       else { return nil }
       return page
     }
+    panel.onDrawerProgress = { [weak self] progress in self?.headerView.alpha = 1 - progress * 0.72 }
     panel.accountPanBegan = { [weak self] _ in self?.museSidebarDeadline = nil }
     panel.officialGestureBegan = { [weak self] in
       guard let self = self else { return }
