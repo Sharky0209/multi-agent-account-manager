@@ -7,12 +7,14 @@ pub(super) static DARK: std::sync::atomic::AtomicBool = std::sync::atomic::Atomi
 #[derive(Clone, Default)]
 pub(super) struct MobilePool {
   pub(super) recent: Vec<AccountKey>,
+  pub(super) previous_foreground: Option<AccountKey>,
   pinned: HashSet<String>,
   revision: u64,
 }
 
 impl MobilePool {
   pub(super) fn forget(&mut self, key: &AccountKey) {
+    if self.previous_foreground.as_ref() == Some(key) { self.previous_foreground = None; }
     self.recent.retain(|k| k != key);
     self.revision += 1;
   }
@@ -254,6 +256,7 @@ impl SessionManager {
             "detail":spec.info.short_name, "state":state, "label":label,
             "used":a.quota_detail.as_ref().and_then(|d|d.plan_used_percent).or_else(||a.quota_percent.map(|p|100u8.saturating_sub(p))),
             "extra":a.quota_detail.as_ref().and_then(|d|d.extra_used_percent),
+            "previous":k != key && locked.mobile_pool.previous_foreground.as_ref()==Some(&k) && state=="online",
             "current":k==key, "warm":locked.mobile_pool.recent.contains(&k),
             "pinned":locked.mobile_pool.pinned.contains(&a.uuid),
             "avatar":a.avatar_url.as_deref().filter(|s|s.starts_with("data:image/"))

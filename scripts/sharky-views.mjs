@@ -162,7 +162,8 @@ async function verifyContactsAndProfile(open, platform) {
           el=>el.scrollWidth>el.clientWidth+1);
         // A flex child can collapse to zero without causing any parent overflow.
         fails(".qq-section .account-alias",el=>box(el).width<60 || box(el).height<14 || el.scrollHeight>el.clientHeight+1);
-        fails(".qq-section .reorder-btn",el=>box(el).height<24 || box(el).width<24);
+        fails(".qq-section .neo-more",el=>box(el).height<44 || box(el).width<44);
+        fails(".qq-section .row-ops [data-remove-uuid],.qq-group-item [data-delete-group-id]",()=>true);
         fails(".qq-head-add-btn,.sharky-account-refresh button,button.qq-section-title",
           el=>box(el).height<min-.5 || box(el).width<min-.5);
         const fills=all(".account-row .quota-bar-fill").slice(0,4);
@@ -622,7 +623,7 @@ async function verifyTidalUI(open, shot, platform) {
   const first = p.locator(".wx-mob-chat-row[data-switch-uuid='sample-0']");
   const pin = first.locator(".wx-pin-btn");
   assert.equal(await pin.getAttribute("aria-pressed"),"false");
-  assert.ok(await pin.locator("svg").isVisible());
+  assert.equal(await pin.innerText(),"···");
   assert.ok(await pin.evaluate(b=>{
     const a=b.getBoundingClientRect();
     const grip=b.closest(".wx-mob-chat-row").querySelector(".mob-drag-handle").getBoundingClientRect();
@@ -630,6 +631,8 @@ async function verifyTidalUI(open, shot, platform) {
       b.contains(document.elementFromPoint(a.x+a.width/2,a.y+a.height/2));
   }));
   await pin.click();
+  assert.equal(await pin.getAttribute("aria-pressed"),"false");
+  await p.locator("dialog.neo-actions > button").click();
   await p.locator("[data-chat-pinned='1'] .wx-pin-btn[aria-pressed='true']").waitFor();
   assert.equal(await p.evaluate(()=>window.__sharkyCalls.some(c=>c.cmd==="switch_account")),false);
   await shot(p,"tidal-pinned");
@@ -879,7 +882,8 @@ async function verifyAccountSheet(open,shot,platform) {
     await page.locator("#modal-confirm-btn").tap();
     await page.locator(".tidal-account-sheet").waitFor({state:"detached"});
     await page.locator('[data-mobile-tab="contacts"]').tap();
-    await page.locator('[data-rename-uuid="sample-5"]').first().tap();
+    await page.locator('.account-row[data-switch-uuid="sample-5"] .neo-more').first().tap();
+    await page.locator('.neo-actions[open] [data-rename-uuid="sample-5"]').tap();
     await page.locator(".dedicated-hint").waitFor();
     await page.evaluate(()=>Promise.all(document.querySelector(".tidal-account-sheet").getAnimations().map(a=>a.finished)));
     assert.match(await page.locator(".tidal-account-sheet").innerText(),/America\/Denver/);

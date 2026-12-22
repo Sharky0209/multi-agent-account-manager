@@ -628,6 +628,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     reloadButton.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(reloadButton)
     switchButton.addTarget(self, action: #selector(switchTapped), for: .touchUpInside)
+    let quickSwitch = UILongPressGestureRecognizer(target: self, action: #selector(previousAccount(_:)))
+    quickSwitch.minimumPressDuration = 0.45
+    switchButton.addGestureRecognizer(quickSwitch)
     switchButton.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(switchButton)
     switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
@@ -868,6 +871,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       }
     }
   }
+  @objc private func previousAccount(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began else { return }
+    museSidebarDeadline = nil
+    closePopupWebView()
+    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+    drawer?.accounts(previous: true)
+  }
+
   @objc private func switchTapped() {
     museSidebarDeadline = nil
     closePopupWebView()
@@ -1128,10 +1139,21 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
   }
 
+  private var lastRevealedAccount: String?
   func revealCommittedSession(switchSeq: UInt64, viewInstanceId: UInt64, title: String) {
     guard currentSpec.switchSeq == switchSeq, currentSpec.viewInstanceId == viewInstanceId else {
       return
     }
+    let key = currentSpec.providerId + ":" + currentSpec.uuid
+    if let last = lastRevealedAccount, last != key {
+      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      if !UIAccessibility.isReduceMotionEnabled {
+        UIView.transition(with: titleLabel, duration: 0.16, options: .transitionCrossDissolve, animations: {
+          self.titleLabel.text = AccountSessionLanguage.localizeTitle(title)
+        })
+      }
+    }
+    lastRevealedAccount = key
     titleLabel.text = AccountSessionLanguage.localizeTitle(title)
   }
 
@@ -1286,6 +1308,13 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   @objc private func handleReloadTapped() {
+    guard reloadButton.isEnabled else { return }
+    reloadButton.isEnabled = false
+    spinner.startAnimating()
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+      self?.reloadButton.isEnabled = true
+      if self?.mainWebView?.isLoading != true { self?.spinner.stopAnimating() }
+    }
     if let popup = popupWebView, !popupContainer.isHidden {
       popup.reload()
     } else {

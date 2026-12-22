@@ -21,7 +21,7 @@ function refreshScene(){
  if(!button)return
  const time=document.createElement('time')
  time.textContent=clockText()
- const description=preview?'预览 · '+sceneLabels[preview]:fetching?'定位中…':error||temperature||'定位天气'
+ const description=fetching?'定位中…':error||temperature||'定位天气'
  button.replaceChildren(sceneState.city+' ',time,' · '+description+' ⌄')
  retained.route?.()
 }
@@ -68,7 +68,7 @@ function mountPlayer(host){
  const tick=setInterval(syncClock,15000)
  const stop=v=>{if(!v)return;v.onended=v.onerror=v.onplaying=v.onloadeddata=null;v.pause();v.removeAttribute('src');v.load();v.remove()}
  let lens,frameID
- function reset(){cancelAnimationFrame(frameID);lens?.remove();lens=null;clearTimeout(timer);stop(fx);fx=null;host.classList.remove('reacting');pop.textContent='';host.removeAttribute('data-mood')}
+ function reset(){cancelAnimationFrame(frameID);lens?.remove();host.querySelector('.reactionSky')?.remove();lens=null;clearTimeout(timer);stop(fx);fx=null;host.classList.remove('reacting');pop.textContent='';host.removeAttribute('data-mood')}
  function player(cls,url){
  const v=document.createElement('video');v.muted=true;v.playsInline=true;v.className=cls;v.preload='auto';v.disablePictureInPicture=true
  host.insertBefore(v,host.querySelector('.shade'))
@@ -83,19 +83,30 @@ function mountPlayer(host){
  function render(v){
  if(!active||!host.isConnected||v!==video||v.readyState<2)return
  const w=canvas.width,h=canvas.height,W=v.videoWidth,H=v.videoHeight
- const [cx,top,end]=({night:[.69,.31,.94],fog:[.78,.34,.925],snow:[.68,.34,.98],dawn:[.70,.38,.934],day:[.64,.16,.925],rain:[.62,.305,.935],storm:[.45,.1,1]})[slot]||[.666,.28,.95]
+ const [cx,start,end]=({night:[.69,.31,.94],fog:[.78,.34,.925],snow:[.68,.34,.98],dawn:[.70,.38,.934],day:[.64,.16,.925],rain:[.62,.305,.935],storm:[.45,.1,1]})[slot]||[.666,.28,.95]
  if(W/H>1.1)ctx.drawImage(v,0,0,w,h)
  else{
- const width=Math.round(W*h/((end-top)*H)),x=Math.max(w-width,Math.round(.78*w-cx*width)),y=top*H,sh=(end-top)*H
- // Reflect only unoccupied skyline, meeting the original at its exact boundary.
- const strip=Math.max(1,Math.round(width*.24))
+ // Crop above the seated figure, keeping feet on the same baseline.
+ const zoom=({night:1.16,fog:1.33,snow:1.31,rain:1.13,dawn:1.04,dusk:1.08})[slot]||1
+ const sh=(end-start)*H/zoom,y=end*H-sh
+ const width=Math.round(W*h/sh),x=Math.round(.815*w-cx*width)
+ const gap=w-x-width
+ if(gap>0)ctx.drawImage(v,W*.953,y,W*.047,sh,x+width,0,gap,h)
+ // Preserve the subject 1:1. Extend only the empty skyline of this same frame.
+ // Each reflected span shares its edge with the next; keep the nearest one
+ // close to source scale, with wider spans behind the text.
  ctx.drawImage(v,0,y,W,sh,x,0,width,h)
- for(let right=x,i=0;right>0;right-=strip,i++){
+ const clear=({dusk:.245,storm:.155,rain:.32,day:.38,fog:.51,snow:.38,dawn:.49,night:.46})[slot]||.41
+ const sky=W*clear
+ let right=x
+ for(let i=0;right>0;i++){
+   const span=Math.max(1,Math.round(width*clear*Math.min(2.15,1.05+i*.34)))
    ctx.save()
-   ctx.translate(i%2?right-strip:right,0)
+   ctx.translate(i%2?right-span:right,0)
    if(i%2===0)ctx.scale(-1,1)
-   ctx.drawImage(v,0,y,W*strip/width,sh,0,0,strip,h)
+   ctx.drawImage(v,0,y,sky,sh,0,0,span,h)
    ctx.restore()
+   right-=span
  }
  }
  }
@@ -130,6 +141,14 @@ function mountPlayer(host){
  lens=document.createElement('canvas')
  lens.className='waveClip'
  lens.width=240;lens.height=316
+ // Keep the moving skyline, excluding the entire subject (including the feet).
+ const sky=document.createElement('canvas')
+ sky.className='reactionSky'
+ sky.setAttribute('aria-hidden','true')
+ sky.width=720;sky.height=348
+ sky.style.cssText='position:absolute;inset:0;width:100%;height:100%;pointer-events:none'
+ canvas.after(sky)
+ const background=sky.getContext('2d')
  host.append(lens)
  const panel=lens.getContext('2d'),stage=document.createElement('canvas')
  stage.width=576;stage.height=284
@@ -140,6 +159,7 @@ function mountPlayer(host){
  if(video.readyState>=2&&v.readyState>=2&&Math.abs(v.currentTime-last)>.026){
  last=v.currentTime
  const W=video.videoWidth,H=video.videoHeight
+ background.drawImage(canvas,0,0,Math.floor(canvas.width*.55),canvas.height,0,0,720,348)
  const depth=.18
  const sw=Math.min(W,H*depth*240/316)
  panel.drawImage(video,(W-sw)*.5,0,sw,H*depth,0,0,240,316)
@@ -190,7 +210,7 @@ export function attachTideScene(){
  }
  retained=slot
  const menu=slot.querySelector('.tide-options'),trigger=slot.querySelector('.climate')
- menu.innerHTML='<div>'+Object.keys(sceneLabels).map(k=>'<button type="button" data-choice="'+k+'">'+sceneLabels[k]+'</button>').join('')+'</div><div><button data-choice="auto">实时</button><button data-choice="off">关闭定位</button><button data-choice="coast">海岸观察</button><button data-choice="review">待验收</button><button data-choice="group">群聊</button></div><small>实时天气将约 1 公里精度坐标发给 Open-Meteo。上两行为场景预览。</small>'
+ menu.innerHTML='<div>'+Object.keys(sceneLabels).map(k=>'<button type="button" data-choice="'+k+'">'+sceneLabels[k]+'</button>').join('')+'</div><div><button data-choice="auto">实时</button><button data-choice="off">关闭定位</button><button data-choice="coast">海岸观察</button><button data-choice="review">待验收</button><button data-choice="group">群聊</button></div><small>实时天气将约 1 公里精度坐标发给 Open-Meteo。场景仅改变背景。</small>'
  menu.onclick=e=>{
    const k=e.target.dataset.choice
    if(!k)return

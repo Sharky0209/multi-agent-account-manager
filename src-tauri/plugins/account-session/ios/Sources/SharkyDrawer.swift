@@ -465,13 +465,16 @@ private let museSidebarProbe = #"""
     fetch()
   }
 
-  func accounts() {
+  private var quickRequest: UInt64?
+
+  func accounts(previous: Bool = false) {
     right.invalidate()
     leftSwipe = nil
     clearLeftProgressCue()
     if probing { script("cancel"); probing = false }
     if !overlay.isHidden && mode == "accounts" { close(); return }
     begin("accounts")
+    quickRequest = previous ? requestId : nil
     animate(to: 1)
   }
 
@@ -494,8 +497,16 @@ private let museSidebarProbe = #"""
   func receive(_ panel: String, _ data: [String: Any]) {
     guard !overlay.isHidden, panel == mode, (data["requestId"] as? NSNumber)?.uint64Value == requestId else { return }
     watchdog?.cancel()
+    let quick = quickRequest == requestId && body == nil
+    quickRequest = nil
     body = data
     paint()
+    if quick, mode == "accounts", accountPage?() != nil,
+       let rows = data["items"] as? [[String: Any]],
+       let row = rows.first(where: { $0["previous"] as? Bool == true && $0["state"] as? String == "online" }) {
+      choose?(mode, row, "")
+      close()
+    }
   }
 
   private func paint() {
@@ -555,7 +566,7 @@ private let museSidebarProbe = #"""
 
   private func animate(to value: CGFloat) {
     stopAnimation()
-    if value == 0 { watchdog?.cancel() }
+    if value == 0 { quickRequest = nil; watchdog?.cancel() }
     transitionFrom = progress
     transitionTo = value
     if UIAccessibility.isReduceMotionEnabled || abs(value - progress) < 0.001 {

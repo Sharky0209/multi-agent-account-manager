@@ -3953,6 +3953,10 @@ impl SessionManager {
         if let Some(slot) = &mut locked.active_slot {
           slot.committed = true;
         }
+        // Prewarming and failed navigations must never become quick-switch targets.
+        if prev_last.as_ref() != Some(&key) {
+          locked.mobile_pool.previous_foreground = prev_last;
+        }
         let title = format!("{} · {}", spec.info.short_name, acc.alias);
         let _ = crate::platform::mobile::update_account_title(app, expected_seq, &title).await;
         Some(Self::snapshot_from_locked(&locked))

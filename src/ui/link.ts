@@ -1,3 +1,4 @@
+import {glint,confirmation} from "./motion";
 import {invoke} from '@tauri-apps/api/core';
 
 type Job={id:string;status:string;account:string};
@@ -11,9 +12,9 @@ export const linkPanel=`
 <span>SharkyDesk · DevSpace<small></small></span><strong>连接中</strong></button>
 <dialog id="link-sheet" aria-labelledby="link-title">
 <div class="link-grip"><form method="dialog"><b id="link-title"><img src="/tide/brand.svg" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
-<output role="status"><span></span><samp></samp></output><p></p>
+<output role="status"><span></span></output><p></p><details class="link-diag"><summary>连接诊断</summary><samp></samp></details>
 <small class="claim-hint">首次连接时请保持应用在前台，电脑端开窗后将自动连接。</small>
-<button type="button" class="hud-primary" id="recheck">重新连接</button>
+<button type="button" class="hud-primary" id="recheck">立即重试</button>
 <details id="desk-tasks"><summary>电脑任务与剧场接力</summary>
 <label>已完成的来源任务<select id="source-job"></select></label>
 <label>目标账号<select id="target-account"></select></label>
@@ -35,7 +36,7 @@ function paint(){
  sheet.querySelector('p')!.textContent=last?last.count+' 个账号 · '+last.jobs.length+' 条任务 · '+time:'尚未同步电脑快照';
  sheet.querySelector<HTMLElement>('.claim-hint')!.hidden=registered;
  const retry=sheet.querySelector<HTMLButtonElement>('#recheck')!;
- retry.disabled=busy;retry.textContent=busy?'正在连接…':'重新连接';
+ retry.disabled=busy||Date.now()<nextTry;retry.textContent=busy?'正在连接…':'立即重试';
  const select=(id:string,items:[string,string][])=>{
    const el=sheet.querySelector<HTMLSelectElement>(id)!;
    const old=el.value;
@@ -62,20 +63,24 @@ async function refresh(){
    }
    const next=await invoke<Status>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
+   const joined=next.online&&!status?.online;
    status=next;
    if(next.pending){
      delay=next.http===429?60000:next.http===400?120000:6000;
-     const label=next.http===403?'等待电脑端开窗确认':next.http===429?'请求较频繁':next.http===400?'设备信息异常':'等待电脑端响应';
-     error=label+' · '+delay/1000+'s 后自动重试 · HTTP '+next.http;
+     const label=next.http===403?'等待电脑端确认':next.http===429?'请求较频繁':next.http===400?'设备信息异常':'等待电脑端响应';
+     error=label+' · '+'自动连接中 '+delay/1000+'s · HTTP '+next.http;
    }else{
      registered=true;delay=60000;
+     if(joined && document.querySelector("#link-sheet[open]"))confirmation("已连接 SharkyDesk");
+     if(joined)glint(document.querySelector("#link-sheet[open] output")||document.querySelector(".tide-device strong"));
      if(next.summary)last=next.summary;
      error=!next.online?'电脑服务离线':next.summary?'':'已连 · 快照未更新';
    }
  }catch(e){status=undefined;error=typeof e==='string'?e:'未连接，稍后自动重试';if(registered)delay=30000}
  finally{
-   busy=false;paint();
+   busy=false;
    nextTry=Date.now()+(registered?0:delay);
+   paint();
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
  }
 }

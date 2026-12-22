@@ -199,6 +199,37 @@ body.accounts.day{color-scheme:light;--pane:#ffffffce;--trim:#0e749023;--hot:#a4
 .accounts .row{gap:6px;padding:9px 7px}.accounts .row .tag{font-size:10px;padding:5px}
 .accounts .row .meta{gap:3px}.accounts .row .provider{padding:0 2px}
 }
+.accounts{font-variant-numeric:tabular-nums;--beam:#61edfa;--spark:#ffab51}
+.accounts.day{--beam:#007d98;--spark:#dd6112;--cloud:#426476;--fog:#45677b}
+.accounts header h1{background:linear-gradient(110deg,var(--spark) 10%,var(--hot) 48%,var(--beam) 93%);background-clip:text;-webkit-background-clip:text;color:transparent}
+.accounts header h1:after{color:var(--accent);-webkit-text-fill-color:var(--accent)}
+.accounts header .count{box-shadow:inset 0 1px #fff2}
+.accounts .row,.accounts .row.active{border-top-color:color-mix(in srgb,var(--trim),var(--beam) 16%);box-shadow:inset 0 1px #fff1,0 5px 14px #012a4110}
+.accounts .row.active{box-shadow:inset 0 0 20px #1ee3fc19,0 0 0 1px var(--trim)}
+.accounts .row .name-label{letter-spacing:.1px}
+.accounts .row .tag.repair{background:#ff972419;color:var(--hot)}
+.accounts .row .tag.current{background:linear-gradient(120deg,#ff922520,#ffb24c0d);color:var(--hot)}
+.accounts .meter i{border-radius:2px;position:relative}
+.accounts .meter i:after{content:'';position:absolute;left:clamp(0px,calc(var(--used) - 2px),98%);height:100%;width:2px;background:var(--beam);box-shadow:0 0 5px var(--beam)}
+.accounts #refresh[disabled]{opacity:.6}
+.accounts.day .placeholder span,.accounts.day .placeholder:before{background:#c6e4eb}
+.accounts.day .splash .status{color:var(--hot)}
+.accounts button{-webkit-tap-highlight-color:transparent}
+.accounts .row.pending{opacity:.72;outline:1px solid var(--accent);outline-offset:-2px}
+@media(prefers-reduced-motion:no-preference){
+ .accounts .count:before{display:inline-block;animation:fleetBeacon 2.2s ease-in-out infinite alternate}
+ .accounts .row,.accounts .tools,.accounts .facets button{transition:transform .16s cubic-bezier(.22,1,.36,1)}
+ .accounts :is(.row,.tools,.facets button):active{transform:scale(.96)}
+ .accounts .row.pending .avatar{animation:fleetBeacon .55s infinite alternate}
+ .accounts #refresh[disabled] svg{animation:turn .85s linear infinite}
+ .accounts .facets button[aria-pressed=true]{animation:facet-in .18s ease-out}
+ @keyframes facet-in{from{transform:translateY(3px);opacity:.6}}
+ @keyframes fleetBeacon{to{opacity:.55}}
+ @keyframes turn{to{transform:rotate(360deg)}}
+}
+.accounts.day .avatar::after{box-shadow:0 0 0 2px #fff}
+.accounts .count.issues{color:var(--hot);background:#ffac451c;border-color:#f8a63755}
+.accounts .count.issues::before{color:#efa339}
 </style>
 </head>
 <body>
@@ -271,7 +302,12 @@ function icon(key) {
 }
 let epoch=0;
 function emit(action) {location.href='sharky-local://drawer/'+epoch+'/'+action;}
-$('#refresh').onclick=()=>emit('refresh');
+$('#refresh').onclick=()=>{
+  const id=epoch;
+  $('#refresh').disabled=true;
+  setTimeout(()=>{if(id===epoch)$('#refresh').disabled=false},1800);
+  emit('refresh');
+};
 $('#close').onclick=()=>emit('close');
 function hint(message,retry) {
   const div=node('div','hint');
@@ -336,7 +372,15 @@ function entry(row,index,accounts) {
   if(row.unread) {
     const dot=node('span','unread');dot.setAttribute('aria-label','未读');b.append(dot);
   }
-  b.onclick=()=>emit(row.current?'close':String(index));
+  b.onclick=()=>{
+    if(accounts && !row.current){
+      if(host.querySelector('.pending'))return;
+      b.classList.add('pending');
+      b.setAttribute('aria-busy','true');
+      setTimeout(()=>{b.classList.remove('pending');b.removeAttribute('aria-busy')},1800);
+    }
+    emit(row.current?'close':String(index));
+  };
   return b;
 }
 function list(items,accounts) {
@@ -372,7 +416,11 @@ function list(items,accounts) {
       results.append(entry(row,i,accounts));
     });
     if(accounts) {
-      $('.count').textContent=q||facet!=='all'?results.childElementCount+' / '+items.length:items.filter(r=>r.state==='online').length+'/'+items.length+' 在线';
+      const issues=facet==='issues';
+      $('.count').classList.toggle('issues',issues);
+      $('.count').textContent=issues?results.childElementCount+' 项待处理':items.filter(r=>r.state==='online').length+'/'+items.length+' 在线';
+      host.querySelector('.normal-count')?.remove();
+      if(issues && !search.value)results.after(node('div','hint normal-count','其余 '+items.filter(r=>r.state==='online').length+' 个正常'));
       host.scrollTop=0;
     }
     if(!results.childElementCount) {
@@ -397,10 +445,12 @@ head.onlostpointercapture=()=>{start=null;document.body.style.transform=''};
 head.onpointerup=e=>{if(start!==null&&e.clientY-start>80)emit('close')};
 window.drawSharkyPanel=(mode,requestId,data)=>{
   epoch=requestId;
+  $('#refresh').disabled=!!mode && !data;
   const accounts=mode==='accounts';
   if(accounts) $(".shoal").setAttribute("preserveAspectRatio","none");else $(".shoal").removeAttribute("preserveAspectRatio");
-  document.body.className=mode+(accounts&&data?.dark===false?' day':'');
+  document.body.className=mode+(accounts&&(data?.dark===false||(!data&&(document.body.classList.contains('day')||matchMedia('(prefers-color-scheme:light)').matches)))?' day':'');
   $('h1').textContent=accounts?'SWITCH':'对话';
+  $('.count').classList.remove('issues');
   $('.count').textContent='';
   $('#account-search').replaceChildren();
   host.replaceChildren();

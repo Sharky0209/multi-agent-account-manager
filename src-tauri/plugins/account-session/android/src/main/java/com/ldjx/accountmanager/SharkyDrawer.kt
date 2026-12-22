@@ -291,10 +291,13 @@ return true;
         fetch()
     }
 
-    fun showAccounts() {
+    private var quickRequest: Long? = null
+
+    fun showAccounts(previous: Boolean = false) {
         if (mode == "accounts" && close()) return
         if (probing) reset()
         begin("accounts")
+        quickRequest = if (previous) request else null
         settle(true)
     }
 
@@ -314,13 +317,28 @@ return true;
 
     fun receive(panel: String, data: JSONObject) {
         if (disposed || mode != panel || data.optLong("requestId") != request) return
+        val quick = quickRequest == request && body == null
+        quickRequest = null
         body = data
         paint()
+        if (quick && mode == "accounts" && sheet.visibility == View.VISIBLE) {
+            val rows = data.optJSONArray("items") ?: return
+            val spec = account() ?: return
+            for (index in 0 until rows.length()) {
+                val row = rows.optJSONObject(index) ?: continue
+                if (row.optBoolean("previous") && row.optString("state") == "online") {
+                    AccountSessionCoordinator.requestSwitch(spec, row.getString("providerId"), row.getString("id"))
+                    close()
+                    return
+                }
+            }
+        }
     }
 
     private fun paint() {
         if (!ready || disposed) return
         val data = body?.let { JSONObject().apply {
+            put("dark", it.optBoolean("dark", true))
             put("items", it.optJSONArray("items"))
             put("error", it.optString("error", ""))
         } }
@@ -512,6 +530,7 @@ return true;
     }
 
     private fun settle(open: Boolean) {
+        if (!open) quickRequest = null
         val end = if (open) 1f else 0f
         if (probing) {
             progress = end

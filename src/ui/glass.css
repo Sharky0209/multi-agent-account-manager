@@ -179,8 +179,8 @@
 :root[data-theme="light"][data-sharky-style="tidal-album"] {
   --ui-alert:#ab520c;
   & #app .mobile-im-shell[data-skin="sharky-v92"] {
-    & .tide-card:not(.reacting) .shade {background:linear-gradient(90deg,#f4fbfffa,#e5f6fee0 32%,#e5f6fe95 49%,transparent 75%)}
-    & .tide-card:not(.reacting) .tide-action :is(b,span,small){color:var(--ui-ink);text-shadow:0 1px 5px white}
+    & .tide-card .shade {background:linear-gradient(90deg,#f4fbfffa,#e5f6fee0 32%,#e5f6fe95 49%,transparent 75%)}
+    & .tide-card .tide-action :is(b,span,small){color:var(--ui-ink);text-shadow:0 1px 5px white}
     & .tide-card .climate {background:#ffffffeb}
     & .tide-card .tide-options {background:var(--hud-sheet);box-shadow:var(--ui-shadow);color:var(--ui-muted)}
     & .tide-options button {background:var(--ui-selected);color:var(--ui-link)}

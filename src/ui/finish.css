@@ -1,0 +1,75 @@
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] {
+  & .message-shortcuts aside, & .settings-modal-card, & .wx-contact-row.group-row {
+    color:var(--ui-ink);background:var(--ui-glass)!important;border:1px solid var(--ui-rim)!important;
+    border-radius:var(--ui-radius)!important;box-shadow:var(--ui-shadow)!important;
+    backdrop-filter:var(--ui-frost);-webkit-backdrop-filter:var(--ui-frost)
+  }
+  & .message-shortcuts aside{padding:1px 12px 8px}
+  & .message-shortcuts h3{font:650 16px var(--ui-face);margin:16px 4px 8px}
+  & .message-shortcuts h3:after{content:"";display:inline-block;width:24px;height:10px;margin-left:10px;transform:skew(-20deg);background:repeating-linear-gradient(90deg,var(--ui-led) 0 2px,transparent 2px 5px)}
+  & .message-shortcuts button{padding:6px 8px;font:550 15px var(--ui-face);color:var(--ui-ink);border-color:var(--ui-rule);border-radius:0}
+  & .message-shortcuts button>span:last-child{color:var(--ui-link);font-size:12px}
+  & .message-shortcuts button[aria-pressed=true]{background:var(--ui-selected);border-radius:14px;box-shadow:inset 0 0 0 1px var(--ui-rim)}
+  & .message-shortcuts #start-pair,&:where(:root:not([data-tidal-accent]) *) .settings-modal-card .btn.primary{border-radius:22px;background:var(--ui-signal);color:var(--ui-on-signal);box-shadow:inset 0 1px #fff9,0 4px 12px #fa722326}
+  & .message-shortcuts #start-pair:disabled{opacity:.6;background:var(--ui-selected);color:var(--ui-muted);box-shadow:none}
+  & .tide-card .climate::after{content:"";position:absolute;inset:-10px 0}
+  & .wx-pin-btn,& .mob-drag-handle{position:relative}
+  & :is(.wx-pin-btn,.mob-drag-handle)::after{content:"";position:absolute;top:50%;right:0;width:44px;height:44px;transform:translateY(-50%)}
+  & .wx-pin-btn::after{right:auto;left:0}
+  & .mob-dragging {position:relative;z-index:4;transform:scale(1.02);border-radius:15px;background:var(--hud-sheet)!important;box-shadow:0 12px 24px #001a3338,inset 0 0 0 1px var(--ui-led)!important}
+  & :is(button,summary){-webkit-tap-highlight-color:transparent}
+  & .hud-glass summary{list-style:none;cursor:pointer}
+  & .hud-glass summary::-webkit-details-marker{display:none}
+  & .hud-glass summary:before{content:"";display:inline-block;width:6px;height:6px;border:solid var(--ui-link);border-width:2px 2px 0 0;margin:0 10px 2px 2px;transform:rotate(45deg)}
+  & details[open].hud-glass>summary:before,& .hud-glass details[open]>summary:before{transform:rotate(135deg)}
+  & :is(.tide-sync,[data-sync-face],#recheck):disabled{opacity:.75}
+  & .tide-card .shade:after,&.mobile-im-shell:after{
+    content:"";position:absolute;inset:0;pointer-events:none;overflow:hidden;
+    background:radial-gradient(circle at 9% 32%,var(--ui-led) 1px,transparent 1.6px),
+      radial-gradient(circle at 85% 17%,var(--ui-led) 1px,transparent 1.6px),
+      radial-gradient(circle at 56% 64%,var(--ui-hud) 1px,transparent 1.6px),
+      radial-gradient(circle at 36% 88%,var(--ui-focus) 1px,transparent 1.6px);
+    background-size:100% 100%;opacity:.24
+  }
+  & #link-sheet[open]{overscroll-behavior:contain}
+}
+:root[data-sharky-style="tidal-album"] body:has(#link-sheet[open]) .mobile-im-scroll{overflow:hidden!important}
+:root[data-sharky-style="tidal-album"] .relay-note{margin:auto;border-radius:24px;background:#102539f7;box-shadow:0 16px 44px #00152444}
+:root[data-sharky-style="tidal-album"] .relay-note button{border-radius:22px}
+:root[data-sharky-style="tidal-album"] .relay-note button:last-child{background:linear-gradient(115deg,#ffae53,#ff7624);color:#122235}
+:root[data-theme=light][data-sharky-style="tidal-album"]{
+  & .relay-note{background:#f3fbfffa;color:#0c2636}
+  & .relay-note textarea,& .relay-note button:first-of-type{background:white;color:#12536b;border:1px solid #14759333}
+  & #app .mobile-shell[data-skin="sharky-v92"]{
+    & .group-messages[data-chat-scroll-key^="group:"]{background:url(/tide/shark.svg) right bottom/210px auto no-repeat,#e5f4f9!important;background-blend-mode:soft-light!important}
+    & .group-msg .group-bubble{--line-id:color-mix(in srgb,var(--identity,#65e7f5) 53%,#12405a);background:linear-gradient(165deg,#a8ccda,#c5dce7 38%,var(--line-id))!important;color:var(--ui-ink)!important}
+    & .group-msg .group-bubble:before{background:var(--tide-plates),linear-gradient(#ffffffed,transparent),color-mix(in srgb,var(--identity,#65e7f5) 12%,white)!important}
+    & .group-msg.user .group-bubble:before{background:linear-gradient(#ddf9ff,#b5edf4)!important}
+    & .group-msg .group-msg-name{color:color-mix(in srgb,var(--identity,#65e7f5) 31%,#002036)!important}
+    & .group-msg .group-bubble :is(p,.markdown-body,.group-msg-text){color:var(--ui-ink)!important}
+    & .settings-modal-card{background:#f4fbfdf7!important}
+  }
+}
+@keyframes neo-float{to{opacity:.42}}
+@keyframes neo-in{from{opacity:0;transform:translateY(6px)}}
+@keyframes neo-pulse{50%{opacity:.55}}
+@media(prefers-reduced-motion:no-preference){
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-shell[data-skin]{
+    & .tide-card .shade:after{animation:neo-float 8s ease-in-out infinite alternate}
+    & .hud-glass summary:before,& :is(.wx-pin-btn,.message-shortcuts button,.tide-contacts,.wx-chat-filter-pill){transition:transform var(--ui-press)}
+    & :is(.wx-pin-btn,.message-shortcuts button,.tide-contacts,.wx-chat-filter-pill):active{transform:scale(.96)}
+    & :is(.tide-sync,[data-sync-face],#recheck):disabled{animation:neo-pulse 1s infinite}
+    & .hud-glass details[open]>:not(summary),& details.hud-glass[open]>:not(summary),& #link-sheet[open]{animation:neo-in .24s ease-out}
+  }
+}
+
+:root[data-theme=light][data-sharky-style="tidal-album"] #app .mobile-shell .tide-lights:before,
+:root[data-theme=light][data-sharky-style="tidal-album"] #app .mobile-shell .tide-lights:after{
+ background:radial-gradient(circle at 7% 24%,#0891b2 1px,transparent 2px),radial-gradient(circle at 92% 36%,#ffffff 1px,transparent 3px),
+ radial-gradient(circle at 61% 8%,#ff9a3c 1px,transparent 2px),radial-gradient(circle at 50% 64%,#0891b2 1px,transparent 2px),
+ radial-gradient(circle at 82% 75%,#0891b2 1px,transparent 2px);opacity:.24
+}
+:root[data-sharky-style="tidal-album"] .relay-note textarea:focus-visible{outline:2px solid #1aacbf;outline-offset:2px}
+#app .neo-confirm{position:absolute;z-index:80;bottom:calc(90px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);padding:10px 18px;border:1px solid var(--ui-rim);border-radius:24px;background:var(--hud-sheet);color:var(--ui-ink);box-shadow:var(--ui-shadow);pointer-events:none;white-space:nowrap;font:600 14px var(--ui-face)}
+#app dialog .neo-confirm{bottom:16px}
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .relay-note textarea{font-family:var(--ui-face)}

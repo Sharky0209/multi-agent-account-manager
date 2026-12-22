@@ -35,6 +35,10 @@ import "./tide.css";
 import "./ui/theme.css";
 import "./ui/glass.css";
 import "./ui/profile.css";
+import "./ui/finish.css";
+import "./ui/secondary.css";
+import {setupAccountMenus,confirmTask} from "./ui/secondary";
+import {rowMotion, tapFeedback, glint, confirmation} from "./ui/motion";
 import {linkPanel,bindLink} from "./ui/link";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
@@ -4763,6 +4767,11 @@ function showMobileCategory(previous: DOMRect | undefined): void {
   if (bounds.left < viewport.left) bar.scrollLeft -= viewport.left - bounds.left;
   if (bounds.right > viewport.right) bar.scrollLeft += bounds.right - viewport.right;
   lastChatFilterBarScrollLeft = bar.scrollLeft;
+  if(previous && mobileMotionEnabled()){
+    const pos=chip.getBoundingClientRect();
+    bar.scrollBy({left:pos.left-viewport.left+(pos.width-viewport.width)/2,behavior:"smooth"});
+    document.querySelector(".mobile-im-scroll")?.animate([{opacity:.7,transform:"translateY(6px)"},{opacity:1,transform:"none"}],{duration:180});
+  }
   const light = chip.querySelector<HTMLElement>(".tidal-filter-light");
   if (!previous?.width || !light || !mobileMotionEnabled() ||
       previous.right < viewport.left || previous.left > viewport.right) return;
@@ -5174,7 +5183,7 @@ function renderDesktopContactsTab(
                                   : "";
                             const subParts = [
                               statusSub,
-                              poolRouteText,
+                              poolRouteText || (tideMode() ? t("未绑节点") : ""),
                               usesNativeDirectStage(acc) ? t("⚡协议") : t("网页"),
                             ].filter(Boolean);
                             return `
@@ -5186,7 +5195,7 @@ function renderDesktopContactsTab(
                                 <div class="wx-contact-meta">
                                   <div class="wx-contact-name-row">
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
-                                    ${acc.timezone ? `<span class="proxy-pill tz-pill" title="${escapeHtml(acc.timezone)}">${escapeHtml(acc.timezone.split("/").pop() ?? acc.timezone)}</span>` : ""}
+                                    ${acc.timezone && (!tideMode() || acc.timezone !== "Asia/Shanghai") ? `<span class="proxy-pill tz-pill" title="${escapeHtml(acc.timezone)}">${escapeHtml(acc.timezone.split("/").pop() ?? acc.timezone)}</span>` : ""}
                                   </div>
                                   <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
@@ -5664,8 +5673,8 @@ function renderDesktopDetailDrawer(
             ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
-              ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tHtml("存为模板")}</button>` : ""}
-              <button class="mini-btn danger-text" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tHtml("删除")}</button>
+              ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tideMode()?ICON_COPY:""}${tHtml("存为模板")}</button>` : ""}
+              <button class="mini-btn task-remove" aria-label="更多 · 删除任务" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"···":tHtml("删除")}</button>
             </div>
           </div>
         `;
@@ -7561,7 +7570,7 @@ async function setModal(
   } else if (next.kind === "settings") {
     document.querySelector<HTMLInputElement>("#modal-shortcut-input")?.focus();
   } else if (next.kind === "remove" || next.kind === "delete-group") {
-    document.querySelector<HTMLButtonElement>("#modal-confirm-btn")?.focus();
+    document.querySelector<HTMLButtonElement>("#modal-cancel-btn")?.focus();
   }
 }
 
@@ -11065,6 +11074,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const alertAccounts = new Set(alerts.map(a => a.acc));
     const pageIssue = (a: AccountRecord) =>
       (tide && dedicatedRouteProblem(state, a)) || findAccountPageError(state, a);
+    let timeouts=0,sessions=0;
     let availableCount = 0;
     let alertAccCount = 0;
     let expiringCookieCount = 0;
@@ -11074,7 +11084,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       const err = pageIssue(a);
       const ck = formatCookieExpiry(a);
       const isCustom = Boolean(provMap.get(a.providerId)?.isCustom || isCustomProviderId(a.providerId));
-      if ((isCustom || a.authState === "authenticated") && !err && pres.state !== "limited") {
+      if(!isCustom && ck?.shortText===t("仅本次会话有效"))sessions++;
+      const unavailable = (!isCustom && a.authState !== "authenticated") || Boolean(err) || pres.state==="limited";
+      if(!unavailable && alertAccounts.has(a) && state.quotaErrors?.some(q=>isSameKey(q,a)&&/超时|timed? ?out/i.test(q.message)))timeouts++;
+      if (!unavailable) {
         availableCount += 1;
       } else {
         alertAccCount += 1;
@@ -11178,6 +11191,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               `
               : ""
           }
+          ${tide && (sessions||timeouts)?`<small class="dash-note">${[timeouts?`${alertAccCount} 不可用 · 另有 ${timeouts} 个额度超时`:"",sessions?`${sessions} 个账号的 Cookie 仅本次会话有效`:""].filter(Boolean).join(" · ")}</small>`:""}
           <div class="dash-filters-row">
             <div class="dash-filter-group">
               <button class="wx-tool-chip ${dModal.statusFilter === "all" ? "active" : ""}" data-dash-status="all" aria-pressed="${dModal.statusFilter === "all"}" type="button">${tide ? tHtml("全部") : tHtml("全部状态")}</button>
@@ -11256,7 +11270,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                                 ${pres.resetText && !quota?.resetText && (!tide || (!waiting && !err && acc.authState !== "logged_out")) ? `<div class="dash-sub-note">${tHtml("重置: {0}", escapeHtml(pres.resetText))}</div>` : ""}
                                 ${quotaError ? `<div class="dash-stale">${escapeHtml(tBackend(quotaError))}${quota ? tHtml("（显示上次结果）") : ""}</div>` : ""}
                               </td>
-                              <td><span class="dash-cookie-pill ${ck?.tone ?? "normal"}">${escapeHtml(isCustom ? t("不校验") : ck?.shortText ?? (acc.authState === "logged_out" ? t("未登录") : t("有效/未知")))}</span></td>
+                              <td ${tide&&!isCustom&&ck?.shortText===t("仅本次会话有效")?"hidden":""}><span class="dash-cookie-pill ${ck?.tone ?? "normal"}">${escapeHtml(isCustom ? t("不校验") : ck?.shortText ?? (acc.authState === "logged_out" ? t("未登录") : t("有效/未知")))}</span></td>
                               <td>
                                 <div class="dash-ops-cell">
                                   <button class="mini-btn" data-dash-switch-provider="${escapeHtml(acc.providerId)}" data-dash-switch-uuid="${escapeHtml(acc.uuid)}" type="button" aria-label="${tHtml("切换")} ${escapeHtml(localizeAccountAlias(acc.alias))}">${tHtml("切换")}</button>
@@ -11913,7 +11927,7 @@ function renderMobileQuickMenu(state: ManagerSnapshot): string {
 function mobilePinControl(id: string, pinned: boolean): string {
   const action = pinned ? tHtml("取消置顶") : tHtml("置顶会话");
   return `<button class="wx-pin-btn ${pinned ? "pinned" : ""}" data-desktop-pin-id="${escapeHtml(id)}"
-    aria-label="${action}" aria-pressed="${pinned}" title="${action}" type="button">
+    aria-label="${!pinned && tideMode()?tHtml("更多"):action}" aria-pressed="${pinned}" title="${action}" type="button">
     <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.55" stroke-linejoin="round">
       <path d="M6 3h8l-1 2v4l3 3v1H4v-1l3-3V5Z"/><path d="M10 13v5"/>
     </svg><span class="pin-caption">${pinned ? tHtml("已置顶") : tHtml("置顶")}</span>
@@ -11938,9 +11952,11 @@ function messageShortcuts(state: ManagerSnapshot) {
   const names=state.accounts.map((a,i)=>({a,i})).filter(({a})=>stage?a.providerId==="muse":["muse","dot","cue","hark","gemini","xiaodou"].includes(a.providerId));
   return `<section class="message-shortcuts"><aside id="${inboxTool}">
     <h3>${stage?"互动剧场 · 选择两位 Muse":"传话 · 选择收件人"}</h3>
-    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}${escapeHtml(localizeAccountAlias(a.alias))}<span>${stage?"选择":"写传话 ›"}</span></button>`).join("")}
+    ${stage?'':'<input type="search" id="recipient-search" placeholder="搜索账号或群聊" aria-label="搜索账号或群聊">'}
+    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}<span class="recipient-name"><i class="${resolveAccountPresence(state,a).state}"></i>${escapeHtml(localizeAccountAlias(a.alias))}${!stage&&a.quotaText?`<small>${escapeHtml(a.quotaText)}</small>`:""}</span><span>${stage?"选择":"传话 ›"}</span></button>`).join("")}
     ${names.length<(stage?2:1)?'<button data-tide-open="contacts">前往联系人添加账号 ›</button>':""}
     ${stage?'<button type="button" id="start-pair" disabled>开始接力</button>':""}
+    ${stage?`<h3>${relay.length?"已有接力群聊":"先选先手，再选接力成员。开始后进入双人群聊。"}</h3>`:""}
     ${stage?relay.map(g=>groupButton(g,true)).join(""):state.groupChats.map(g=>groupButton(g,false)).join("")}
     </aside></section>`;
 
@@ -11990,7 +12006,7 @@ function tideFleet(state:ManagerSnapshot){
   const cards=tideCards(state);
   return `<section class="tide-fleet">
    <div class="tide-section hud-glass"><button type="button" class="tide-row" id="tide-dash"><b>我的舰队</b><strong>${rows.filter(x=>x.p.state==='online').length} 在线 · 全部 ${rows.length} ›</strong></button>
-   <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}">${renderListAvatar(a)}<i class="${p.state}"></i></button>`).join('')}</div>
+   <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}">${renderListAvatar(a)}<i class="${p.state}"></i><small>${escapeHtml(localizeAccountAlias(a.alias).split(/·|・/).pop()!.trim())}</small></button>`).join('')}</div>
    <details id="fleet-list"><summary>账号状态与头像同步</summary>${rows.map(({a,p},i)=>{
      const time=Number(localStorage.getItem(tideTimeKey(a)));
      const detail=[p.label,a.quotaText,p.resetText,time?'上次同步 '+new Date(time).toLocaleString():''].filter(Boolean).join(' · ');
@@ -11999,9 +12015,9 @@ function tideFleet(state:ManagerSnapshot){
    <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
    <h3>设备与同步 <i></i></h3>${linkPanel}
    <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
-   <button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
+   <div class="hud-glass tide-section fleet-links"><button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
    <button type="button" class="tide-row" data-tide-open="messages">Sharky 陪伴<strong>海岸观察 ›</strong></button>
-   <button type="button" class="tide-row" data-tide-open="work">目标与成果<strong>${cards.filter(c=>c.card.status==='done').length} / ${cards.length} 已完成 ›</strong></button>
+   <button type="button" class="tide-row" data-tide-open="work">目标与成果<strong>${cards.filter(c=>c.card.status==='done').length} / ${cards.length} 已完成 ›</strong></button></div>
    </section>`;
 }
 
@@ -12030,6 +12046,7 @@ async function syncTideFaces(accounts:AccountRecord[]){
     syncingFaces=false;
     report(!list.length?"暂无可同步的 Muse、Hark 或 Dot 账号":`成功 ${list.length-failed.length}/${list.length}`+(failed.length?" · 未更新 "+failed.join("、")+"，已保留原头像。请核对昵称和登录状态后重试":""));
     rerenderPreservingScroll();
+    if(list.length && !failed.length){confirmation("头像已同步");glint(document.querySelector(".tide-sync"))}
   }
 }
 
@@ -12681,12 +12698,12 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
           <button id="sync-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_SYNC}</span>
             <span class="me-cell-main">
-              <span class="me-cell-label">${tHtml("多端加密同步")}</span>
+              <span class="me-cell-label">${tHtml("数据备份")}</span>
               <span class="me-cell-sub">${(() => {
                 const syncInd = getCloudSyncIndicator(state);
                 return syncInd
                   ? escapeHtml(syncInd.subtitle)
-                  : tHtml("自建实时同步 / WebDAV / 局域网");
+                  : tHtml("数据备份 · WebDAV / 局域网导出");
               })()}</span>
             </span>
             ${(() => {
@@ -15002,7 +15019,7 @@ function renderGroupTaskSummaryBarHtml(_state: ManagerSnapshot, group: GroupChat
     <div class="group-task-summary-bar ${expanded ? "expanded" : ""}">
       <div class="group-task-summary-head">
         <button id="group-task-summary-toggle" class="group-task-summary-toggle" aria-expanded="${expanded}" type="button" title="${tHtml("展开或收起群任务汇总")}">
-          <span class="group-task-summary-caret">${expanded ? "▼" : "▶"}</span>
+          <span class="group-task-summary-caret">${expanded ? "⌄" : "›"}</span>
           <span class="group-task-summary-label">${tHtml("群任务")}</span>
           ${todoCount > 0 ? `<span class="group-summary-pill">${tHtml("待办")} ${todoCount}</span>` : ""}
           ${runningCount > 0 ? `<span class="group-summary-pill running">${tHtml("进行中")} ${runningCount}</span>` : ""}
@@ -16206,6 +16223,7 @@ function render(): void {
       shell.append(lights);
       shell.addEventListener("pointerdown",e=>{
         if(!(e.target instanceof Element) || !e.target.closest("button,.group-bubble,.wx-mob-chat-row"))return;
+        if(e.target.closest(".tide-action strong,.tide-accept"))glint(e.target);
         const pulse=document.createElement("i");
         pulse.style.left=e.clientX+"px";pulse.style.top=e.clientY+"px";
         lights.append(pulse);
@@ -16214,6 +16232,10 @@ function render(): void {
     }
   }
   bindEvents(snapshot, provider);
+  if(isMobile && tideMode()){
+    const shell=root.querySelector<HTMLElement>(".mobile-shell");
+    if(shell)setupAccountMenus(shell,{more:t("更多"),close:t("关闭"),remove:t("从本机移除")});
+  }
   if (!isMobilePlatform(snapshot.platform)) {
     if (shouldAnimateModal && modal.kind !== "none") {
       const cardEl = document.querySelector<HTMLElement>(".wx-desktop > .inline-modal .modal-card");
@@ -17006,6 +17028,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const tabs: MobileTab[] = ["messages", "contacts", "work", "me"];
       const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
       const previous = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active")?.getBoundingClientRect();
+      if(tideMode() && next!==mobileTab)tapFeedback();
       inboxTool=""; mobileTab = next;
       mobileQuickMenuOpen = false;
       mobileGroupToolsOpen = false;
@@ -17351,9 +17374,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     btn.addEventListener("click", () => {
       const next = btn.dataset.chatFilter;
       if (next==="stage-choice" || next==="send-choice") {
+        const from=document.querySelector(".wx-chat-filter-pill.active .tidal-filter-light")?.getBoundingClientRect();
         inboxTool=next;
         mobileMessagesQuery="";
         render();
+        if(tideMode())showMobileCategory(from);
         return;
       }
       if (!next || isUnsupportedProviderId(next, snapshot)) return;
@@ -17827,12 +17852,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelectorAll<HTMLElement>("[data-desktop-pin-id]").forEach((btn) => {
-    btn.addEventListener("click", (ev) => {
+    const deferredPin=tideMode()&&btn.matches(".mobile-im-shell .wx-mob-chat-row .wx-pin-btn:not(.pinned)");
+    btn.addEventListener(deferredPin?"pin-confirmed":"click", (ev) => {
       ev.stopPropagation();
       const itemId = btn.dataset.desktopPinId;
       if (!itemId) return;
+      const rows=()=>Array.from(document.querySelectorAll<HTMLElement>(".wx-mob-chat-row[data-chat-entry-id]"));
+      const move=btn.closest(".mobile-im-shell") && tideMode() && mobileMotionEnabled()?rowMotion(rows()):null;
       toggleDesktopPin(itemId);
       rerenderPreservingScroll();
+      if(move){
+        tapFeedback();
+        move(rows());
+        const pin=document.querySelector('[data-desktop-pin-id="'+CSS.escape(itemId)+'"]');
+        pin?.animate([{transform:"scale(.8)"},{transform:"scale(1.14)"},{transform:"none"}],{duration:180});
+        if(pin?.classList.contains("pinned"))glint(pin);
+      }
     });
   });
 
@@ -18137,6 +18172,14 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const gid = state.activeGroupId;
       const cid = btn.dataset.deleteTaskCardId;
       if (!gid || !cid) return;
+      const shell=btn.closest<HTMLElement>(".sharky-group-screen");
+      if(shell && tideMode()){
+        const title=btn.closest(".wx-task-card")?.querySelector(".wx-task-card-title")?.textContent?.trim()||t("任务卡");
+        confirmTask(shell,title,t("取消"),t("删除任务卡"),()=>{
+          if(snapshot?.activeGroupId===gid)void callCommand("delete_group_task_card",{groupId:gid,cardId:cid});
+        });
+        return;
+      }
       await callCommand("delete_group_task_card", { groupId: gid, cardId: cid });
     });
   });
@@ -18273,15 +18316,22 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     await openCreateGroupModal(state);
   };
+  const searchRecipient=document.querySelector<HTMLInputElement>("#recipient-search");
+  if(searchRecipient)searchRecipient.oninput=()=>{
+    const term=searchRecipient.value.trim().toLowerCase();
+    document.querySelectorAll<HTMLElement>("#send-choice button").forEach(btn=>btn.hidden=!btn.textContent?.toLowerCase().includes(term));
+  };
   const pairButtons = Array.from(document.querySelectorAll<HTMLButtonElement>("[data-pair]"));
   const pairStart = document.querySelector<HTMLButtonElement>("#start-pair");
-  const chosen = () => pairButtons.filter(b=>b.getAttribute("aria-pressed")==="true");
+  const order:HTMLButtonElement[]=[];
+  const chosen=()=>order;
   if(pairStart){
     for(const b of pairButtons) b.onclick=()=>{
       const selected=b.getAttribute("aria-pressed")==="true";
       if(!selected && chosen().length===2)return;
       b.setAttribute("aria-pressed",String(!selected));
-      b.querySelector("span:last-child")!.textContent=selected?"选择":"已选 ✓";
+      if(selected)order.splice(order.indexOf(b),1);else order.push(b);
+      for(const row of pairButtons)row.querySelector(":scope > span:last-child")!.textContent=["① 先手","② 接力"][order.indexOf(row)]||"选择";
       pairStart.disabled=chosen().length!==2 || creatingPair;
     };
     pairStart.onclick=async()=>{
@@ -18306,7 +18356,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const key=a.providerId+":"+a.uuid;
     const d=document.createElement("dialog");
     d.className="relay-note";
-    d.innerHTML=`<b>传话给 ${escapeHtml(localizeAccountAlias(a.alias))}</b><textarea maxlength="60000" placeholder="输入传话内容"></textarea><output></output><button>取消</button><button>发送</button>`;
+    d.innerHTML=`<b><span class="recipient-photo">${renderListAvatar(a)}</span>传话给 ${escapeHtml(localizeAccountAlias(a.alias))}</b><textarea maxlength="60000" placeholder="输入传话内容"></textarea><output></output><button>取消</button><button>发送</button>`;
     document.body.append(d);
     const [cancel,send]=d.querySelectorAll("button"),field=d.querySelector("textarea")!,result=d.querySelector("output")!;
     d.onclose=()=>d.remove();
@@ -23513,11 +23563,15 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             const rect = sib.getBoundingClientRect();
             const mid = rect.top + rect.height / 2;
             if (i < dragIdx && y < mid) {
+              const move=tideMode() && mobileMotionEnabled()?rowMotion(siblings,dragRow):null;
               dragParent.insertBefore(dragRow, sib);
+              move?.(siblings);
               break;
             }
             if (i > dragIdx && y > mid) {
+              const move=tideMode() && mobileMotionEnabled()?rowMotion(siblings,dragRow):null;
               dragParent.insertBefore(dragRow, sib.nextElementSibling);
+              move?.(siblings);
               break;
             }
           }

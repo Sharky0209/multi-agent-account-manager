@@ -131,7 +131,10 @@ export async function verifyDrawers(open, shot, platform) {
   await sheet.getByPlaceholder("搜索账号").fill("北极星");
   assert.equal(await sheet.locator(".row").count(),1);
   assert.match(await sheet.locator(".row").innerText(),/需重新登录/);
-  assert.equal(await sheet.locator(".count").textContent(),"1 / "+rows.length);
+  assert.equal(await sheet.locator(".count").textContent(),rows.filter(r=>r.state==="online").length+"/"+rows.length+" 在线");
+  await sheet.locator('[data-key="issues"]').click();
+  assert.equal(await sheet.locator(".count").textContent(),"1 项待处理");
+  await sheet.locator('[data-key="all"]').click();
   // Capture the receiver in place of navigating to a native URL. Filtering
   // must keep the index of the original account, even for a single result.
   await page.locator("iframe").evaluate(el=>{

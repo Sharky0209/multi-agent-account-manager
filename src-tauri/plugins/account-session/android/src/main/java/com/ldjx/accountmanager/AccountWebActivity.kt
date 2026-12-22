@@ -1306,6 +1306,9 @@ class AccountWebActivity : AppCompatActivity() {
             setOnClickListener {
                 val target = popupWebView ?: mainWebView
                 if (target != null) {
+                    isEnabled = false
+                    alpha = 0.55f
+                    postDelayed({ isEnabled = true; alpha = 1f }, 1200L)
                     if (target.url.isNullOrBlank()) {
                         currentSpec?.let { target.loadUrl(it.entryUrl) }
                     } else {
@@ -1317,6 +1320,12 @@ class AccountWebActivity : AppCompatActivity() {
 
         val switchBtn = Button(this).apply {
             text = AccountSessionLanguage.text("切号", "Switch")
+            setOnLongClickListener {
+                destroyPopupWebView()
+                museSidebarDeadline = 0L
+                drawer.showAccounts(previous = true)
+                true
+            }
             textSize = 13f
             setOnClickListener {
                 destroyPopupWebView()
@@ -2078,12 +2087,18 @@ class AccountWebActivity : AppCompatActivity() {
         return true
     }
 
+    private var lastRevealedAccount: String? = null
     fun revealCommittedSession(switchSeq: Long, viewInstanceId: Long, title: String) {
         val spec = currentSpec ?: return
         if (spec.switchSeq != switchSeq || spec.viewInstanceId != viewInstanceId) {
             return
         }
         val wv = mainWebView ?: return
+        val key = spec.providerId + ":" + spec.uuid
+        if (lastRevealedAccount != null && lastRevealedAccount != key) {
+            headerTitleView.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY)
+        }
+        lastRevealedAccount = key
         headerTitleView.text = AccountSessionLanguage.localizeTitle(title)
         loadingView.visibility = View.GONE
         wv.visibility = View.VISIBLE
