@@ -1,0 +1,20 @@
+{
+  "version": "0.9.20-sharky",
+  "notes": "潮汐首页改回深海色和胶囊底栏，修复挥手重影，海岸观察可切换任务与群聊，支持授权后显示当地天气。iOS 安装前需自行签名。",
+  "pub_date": "2026-12-22T03:11:56Z",
+  "release_page_url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.20-sharky",
+  "platforms": {
+    "ios": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.20-sharky/Sharky-unsigned.ipa",
+      "filename": "Sharky-unsigned.ipa",
+      "sha256": "9f2fc18f8e98414b3e28203536559e3b8186c03901c962db88fdf61923f3f3b7",
+      "size": 33460767
+    },
+    "windows": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.20-sharky/Sharky_0.9.20_x64-setup.exe",
+      "filename": "Sharky_0.9.20_x64-setup.exe",
+      "sha256": "53c5e6fdaafd07ea7cd0774a5c261de43682cb5360f053ae8c29e79745253fa2",
+      "size": 32088764
+    }
+  }
+}

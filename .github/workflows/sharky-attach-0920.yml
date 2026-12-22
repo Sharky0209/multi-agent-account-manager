@@ -1,0 +1,74 @@
+name: Upload verified assets for Sharky 0.9.20
+on:
+  push:
+    branches: [sharky-release/v0.9.20-sharky-d7cf64b]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  upload:
+    if: github.event.created && github.repository == 'Sharky0209/multi-agent-account-manager' && github.ref == 'refs/heads/sharky-release/v0.9.20-sharky-d7cf64b'
+    name: Check hashes and attach to draft 492191846
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      SOURCE: d7cf64be98ae2841f230a6b56dabb7cbac3f6ae1
+      TAG: v0.9.20-sharky
+    steps:
+      - name: Verify build and draft, then upload the four existing files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          repo="repos/$GITHUB_REPOSITORY"
+          check_draft() {
+            gh api "$repo/releases/492191846" > draft.json
+            jq -e --arg src "$SOURCE" --arg tag "$TAG" \
+              '.draft and (.prerelease | not) and .tag_name == $tag and .target_commitish == $src' draft.json >/dev/null
+            test "$(gh api "$repo/git/ref/heads/main" --jq .object.sha)" = "$SOURCE"
+          }
+          echo "Confirming original draft and build"
+          check_draft
+          gh api "$repo/actions/runs/50959504357" | jq -e --arg src "$SOURCE" \
+            '.conclusion == "success" and .head_sha == $src and .head_branch == "main" and .event == "workflow_dispatch"' >/dev/null
+          for asset in SHA256SUMS.txt latest.json; do
+            echo "Reading $asset"
+            curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" -H 'Accept: application/vnd.github.raw+json' "$GITHUB_API_URL/$repo/contents/sharky-release-assets/$asset?ref=$GITHUB_SHA" -o "$asset"
+            sha256sum "$asset"
+          done
+          echo 'c837b6a74be5d8104c7828c340681efde7dcac3794f8122bae493ac0bc2e8b50  SHA256SUMS.txt' | sha256sum -c -
+          get_artifact() {
+            local id="$1" name="$2" digest="$3"
+            gh api "$repo/actions/artifacts/$id" | jq -e --arg src "$SOURCE" --arg hash "$digest" \
+              '.workflow_run.id == 50959504357 and .workflow_run.head_sha == $src and .digest == ("sha256:"+$hash) and (.expired|not)' >/dev/null
+            echo "Retrieving archive $id"
+            curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/$repo/actions/artifacts/$id/zip" -o "$id.zip"
+            echo "$digest  $id.zip" | sha256sum -c -
+            test "$(unzip -Z1 "$id.zip")" = "$name"
+            unzip -p "$id.zip" "$name" > "$name"
+          }
+          get_artifact 17505834506 Sharky-unsigned.ipa 22d08abc602c1c9bc1b6fbd932cf854cede488539c796cc0a10549924a34f0a0
+          get_artifact 17506257961 Sharky_0.9.20_x64-setup.exe 996066c04bdb2f9456175eef514eb5bb99291367a671d0e5635f3b4e374959f4
+          sha256sum -c SHA256SUMS.txt
+          check_draft
+          assets=(Sharky-unsigned.ipa Sharky_0.9.20_x64-setup.exe SHA256SUMS.txt latest.json)
+          missing=()
+          for asset in "${assets[@]}"; do
+            if ! jq -e --arg name "$asset" 'any(.assets[]; .name == $name)' draft.json >/dev/null; then
+              missing+=("$asset")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            echo "Uploading missing assets"
+            gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" "${missing[@]}"
+          fi
+          check_draft
+          test "$(jq '.assets|length' draft.json)" = 4
+          for asset in "${assets[@]}"; do
+            hash=$(sha256sum "$asset" | cut -d' ' -f1)
+            jq -e --arg name "$asset" --arg hash "$hash" \
+              'any(.assets[]; .name == $name and .state == "uploaded" and .digest == ("sha256:"+$hash))' draft.json >/dev/null
+            printf '%s  %s\n' "$hash" "$asset" >> "$GITHUB_STEP_SUMMARY"
+          done
+          echo 'All four draft digests match. Publication remains a separate step.'
