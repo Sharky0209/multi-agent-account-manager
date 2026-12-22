@@ -12,8 +12,7 @@ export const linkPanel=`
 <dialog id="link-sheet" aria-labelledby="link-title">
 <div class="link-grip"><form method="dialog"><b id="link-title"><img src="/tide/brand.svg" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
 <output role="status"><span></span><samp></samp></output><p></p>
-<details id="identity"><summary>本机设备 ID</summary><div class="device-box"><code></code><button type="button" id="copy-device" aria-label="复制设备 ID">复制</button></div><div id="copy-toast" role="status"></div>
-<small>仅向可信操作人提供 ID。开窗后保持应用在前台即可。</small></details>
+<small class="claim-hint">首次连接时请保持应用在前台，电脑端开窗后将自动连接。</small>
 <button type="button" class="hud-primary" id="recheck">重新连接</button>
 <details id="desk-tasks"><summary>电脑任务与剧场接力</summary>
 <label>已完成的来源任务<select id="source-job"></select></label>
@@ -34,7 +33,7 @@ function paint(){
  sheet.querySelector('output span')!.textContent=error.replace(http,'').replace(/ · $/,'')||state;
  sheet.querySelector('samp')!.textContent=http;
  sheet.querySelector('p')!.textContent=last?last.count+' 个账号 · '+last.jobs.length+' 条任务 · '+time:'尚未同步电脑快照';
- sheet.querySelector('code')!.textContent=device||'正在获取设备 ID';
+ sheet.querySelector<HTMLElement>('.claim-hint')!.hidden=registered;
  const retry=sheet.querySelector<HTMLButtonElement>('#recheck')!;
  retry.disabled=busy;retry.textContent=busy?'正在连接…':'重新连接';
  const select=(id:string,items:[string,string][])=>{
@@ -89,7 +88,7 @@ export function bindLink(){
  const card=document.querySelector<HTMLButtonElement>('.tide-device');
  if(!sheet||!card)return;
  paint();
- card.onclick=()=>{sheet.querySelector<HTMLDetailsElement>('#identity')!.open=!registered;sheet.showModal()};
+ card.onclick=()=>sheet.showModal();
  sheet.onclick=e=>{if(e.target===sheet&&e.clientY<sheet.getBoundingClientRect().top)sheet.close()};
  sheet.querySelector<HTMLButtonElement>('#recheck')!.onclick=()=>void refresh();
  const grip=sheet.querySelector<HTMLElement>('.link-grip')!;
@@ -106,16 +105,6 @@ export function bindLink(){
  };
  grip.onlostpointercapture=()=>{
    start=undefined;sheet.style.transition='';sheet.style.transform='';
- };
- const toast=sheet.querySelector<HTMLElement>('#copy-toast')!;
- let reset=0;
- const copy=sheet.querySelector<HTMLButtonElement>('#copy-device')!;
- copy.onclick=async()=>{
-   if(!device)return;
-   try{await navigator.clipboard.writeText(device);copy.textContent='已复制 ✓';toast.textContent='设备 ID 已复制'}
-   catch{copy.textContent='复制';toast.textContent='请长按左侧 ID 复制'}
-   clearTimeout(reset);
-   reset=window.setTimeout(()=>{copy.textContent='复制';toast.textContent=''},1800);
  };
  const hop=sheet.querySelector<HTMLButtonElement>('#desk-hop')!;
  hop.onclick=async()=>{

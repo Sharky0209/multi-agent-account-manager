@@ -53,14 +53,8 @@
       & samp {margin-left:auto;white-space:nowrap;color:var(--ui-muted);font:11px monospace}
     }
     & p {color:var(--ui-muted);font-size:13px;margin:10px 0 14px}
-    & .device-box {
-      display:flex;align-items:center;gap:8px;padding:6px 8px 6px 12px;border-radius:15px;
-      border:1px solid var(--ui-rim);background:#079dc712;box-shadow:inset 0 2px 6px #00183214;
-      & code {flex:1;min-width:0;font:13px/1.55 monospace;color:var(--ui-ink)}
-      & #copy-device {width:78px;flex:none;background:var(--ui-selected);font-size:13px}
-    }
-    & #identity small {margin:7px 2px 16px;line-height:1.6}
-    & #copy-toast:not(:empty) {position:absolute;left:50%;transform:translateX(-50%);background:var(--ui-ink);color:var(--hud-sheet);padding:7px 14px;border-radius:20px;font-size:13px;white-space:nowrap;pointer-events:none}
+    & .claim-hint:not([hidden]) {display:block;margin:4px 0 16px;line-height:1.6;color:var(--ui-muted)}
+    & .claim-hint[hidden] {display:none!important}
     & #recheck {
       min-height:48px;margin:2px 0 18px;font-weight:700;
       box-shadow:inset 0 1px 0 #fff9,0 4px 16px rgba(255,122,26,.35);
