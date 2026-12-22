@@ -11916,23 +11916,6 @@ function tideCards(state: ManagerSnapshot) {
   })));
 }
 
-function messageShortcuts(state: ManagerSnapshot) {
-  const relay = state.groupChats.filter(g => g.members.filter(m => m.providerId === "muse").length >= 2);
-  const groupButton = (g: ManagerSnapshot["groupChats"][number], theater: boolean) =>
-    `<button type="button" data-shortcut-group="${escapeHtml(g.id)}" ${theater ? "data-tide-relay" : ""}>${escapeHtml(g.name)}<span>${theater ? "进入接力" : "打开群聊"} ›</span></button>`;
-  return `<section class="message-shortcuts">
-    <div><button type="button" aria-expanded="false" aria-controls="stage-choice"><svg viewBox="0 0 24 24"><path d="M3 5h18v14H3zM10 9l5 3-5 3z"/></svg>互动剧场</button>
-    <button type="button" aria-expanded="false" aria-controls="send-choice"><svg viewBox="0 0 24 24"><path d="M3 10 21 3l-7 18-3-8zM11 13 21 3"/></svg>传话</button></div>
-    <aside hidden id="stage-choice">双 Muse 接力 · 选择群聊
-      ${relay.map(g=>groupButton(g,true)).join("") || '<button type="button" id="stage-new-pair">创建群聊，加入两个 Muse 账号 ›</button>'}
-    </aside>
-    <aside hidden id="send-choice">选择群聊或账号，再输入消息
-      ${state.groupChats.map(g=>groupButton(g,false)).join("")}
-      ${state.accounts.map((a,i)=>`<button type="button" data-recipient="${i}">${escapeHtml(localizeAccountAlias(a.alias))}<span>打开对话 ›</span></button>`).join("")}
-      ${!state.accounts.length && !state.groupChats.length ? '<button data-tide-open="contacts">先添加账号 ›</button>' : ""}
-    </aside></section>`;
-}
-
 function tideHero(state: ManagerSnapshot) {
   const reviews=tideCards(state).filter(row=>row.review);
   const group=reviews[0]?.group ?? state.groupChats.find(g=>desktopPinnedIds.has("group:"+g.id)) ?? state.groupChats[0];
@@ -12343,7 +12326,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     </div>
     ${renderChatPlatformFilterBar(state, "mobile")}
     ${conflictsHtml}
-    <div class="mobile-im-scroll">${!q&&effectiveFilter==="all"?messageShortcuts(state)+(tideMode()?tideHero(state):""):""}${bodyHtml}</div>
+    <div class="mobile-im-scroll">${tideMode()&&!q&&effectiveFilter==="all"?tideHero(state):""}${bodyHtml}</div>
   `;
 }
 
@@ -18235,20 +18218,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     await openCreateGroupModal(state);
   };
-  document.querySelector("#stage-new-pair")?.addEventListener("click", handleOpenCreateGroup);
-  const shortcuts = document.querySelectorAll<HTMLButtonElement>(".message-shortcuts [aria-controls]");
-  shortcuts.forEach(button => button.onclick = () => {
-    const open = button.getAttribute("aria-expanded") !== "true";
-    shortcuts.forEach(b => {
-      const selected = open && b === button;
-      b.setAttribute("aria-expanded", String(selected));
-      document.getElementById(b.getAttribute("aria-controls")!)!.hidden = !selected;
-    });
-  });
-  document.querySelectorAll<HTMLButtonElement>("[data-recipient]").forEach(b => b.onclick = () => {
-    const a = state.accounts[Number(b.dataset.recipient)];
-    document.querySelector<HTMLElement>(`.wx-mob-chat-row[data-provider-id="${CSS.escape(a.providerId)}"][data-switch-uuid="${CSS.escape(a.uuid)}"]`)?.click();
-  });
   document.querySelector("#create-group-btn")?.addEventListener("click", handleOpenCreateGroup);
   document.querySelector("#stage-create-group-btn")?.addEventListener("click", handleOpenCreateGroup);
 
@@ -18304,7 +18273,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLElement>("[data-select-group-id],[data-shortcut-group]").forEach((row) => {
+  document.querySelectorAll<HTMLElement>("[data-select-group-id]").forEach((row) => {
     row.addEventListener("click", async (ev) => {
       if (
         (ev.target as HTMLElement | null)?.closest(".reorder-stack, .mob-drag-handle, [data-desktop-pin-id]") ||
@@ -18313,7 +18282,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         return;
       }
       if (modal.kind !== "none") return;
-      const gid = row.dataset.selectGroupId ?? row.dataset.shortcutGroup;
+      const gid = row.dataset.selectGroupId;
       if (!gid) return;
       clearUnreadForTarget(unreadKeyForGroup(gid));
       if (isMobilePlatform(state.platform)) {
