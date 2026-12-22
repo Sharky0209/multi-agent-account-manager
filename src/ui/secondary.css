@@ -60,11 +60,11 @@
     content:"";position:absolute;inset:6px 0;z-index:-1;border:1px solid var(--ui-rim);border-radius:22px;
     background:var(--ui-glass);box-shadow:var(--hud-refraction)
   }
-  & .tidal-dashboard .wx-quota-bar{
+  & :is(.tidal-dashboard,.qq-section) .wx-quota-bar{
     height:6px!important;mask-image:repeating-linear-gradient(90deg,black 0 calc(10% - 2px),transparent calc(10% - 2px) 10%);
     -webkit-mask-image:repeating-linear-gradient(90deg,black 0 calc(10% - 2px),transparent calc(10% - 2px) 10%)
   }
-  & .tidal-dashboard .wx-quota-bar i{box-shadow:inset -2px 0 2px #fff9,0 0 5px var(--ui-led)}
+  & :is(.tidal-dashboard,.qq-section) .wx-quota-bar i{box-shadow:inset -2px 0 2px #fff9,0 0 5px var(--ui-led)}
   @media(max-width:370px){& .tidal-dashboard .dash-acc-cell .wx-brand-tag{display:none}}
   & :is(.modal-title,.wx-drawer-header>span,.wx-drawer-section-title,.wx-stage-title)::before{content:none!important}
   & :is(.modal-title,.wx-drawer-header>span,.wx-drawer-section-title,.wx-stage-title)::after{
@@ -196,3 +196,39 @@
   & .group-messages[data-chat-scroll-key^="group:"]{background:linear-gradient(#061829aa,#061829aa),url(/tide/shark.svg) right bottom/218px auto no-repeat,#091c31!important;background-blend-mode:normal!important}
 }
 :root[data-theme=light][data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .group-messages[data-chat-scroll-key^="group:"]{background:linear-gradient(#e5f4f9b9,#e5f4f9b9),url(/tide/shark.svg) right bottom/218px auto no-repeat,#e5f4f9!important}
+
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"]{
+  & #group-task-summary-toggle .group-task-summary-caret{
+    margin:0 2px 0 0!important;width:10px!important;flex:none
+  }
+  & #group-task-summary-toggle .group-task-summary-caret::after{margin:0!important}
+  & .route-source{color:var(--ui-muted);font-size:11px;opacity:.85}
+  & .tide-fleet button.tide-sync{
+    display:flex;justify-content:flex-end;align-items:center;width:100%;padding:0!important;
+    border:0!important;background:none!important;box-shadow:none!important
+  }
+  & .tide-sync span,& .fleet-links .tide-row strong{
+    background:var(--ui-selected);border:1px solid var(--ui-rim);border-radius:24px;
+    padding:0 12px;box-shadow:inset 0 1px #fff3
+  }
+  & .tide-sync span,& .fleet-links .tide-row strong,& .tide-work .tide-section:not(.tide-feature) .tide-row strong,
+  & .message-shortcuts :is([data-pair],[data-recipient])>span:last-child{
+    display:inline-flex;align-items:center;justify-content:center;min-height:44px;min-width:44px;box-sizing:border-box;white-space:nowrap
+  }
+  & .fleet-links .tide-row,& .tide-work .tide-section:not(.tide-feature) button.tide-row{padding-block:5px}
+  & .settings-tab-body select{
+    appearance:none;-webkit-appearance:none;padding-right:30px!important;
+    background:linear-gradient(45deg,transparent 49%,currentColor 50% 65%,transparent 66%) right 17px center/6px 6px no-repeat,
+      linear-gradient(-45deg,transparent 49%,currentColor 50% 65%,transparent 66%) right 12px center/6px 6px no-repeat,var(--ui-selected)!important
+  }
+  & .settings-tab-body select option{background:Canvas;color:CanvasText}
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .qq-section .account-row{
+  & .account-alias-row .route-source{max-width:8em;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;background:none!important;color:var(--ui-muted)!important}
+  & :is(.quota-bar-track,.mini-quota-track){
+    height:6px!important;border-radius:2px!important;
+    -webkit-mask-image:repeating-linear-gradient(90deg,#000 0 8px,transparent 8px 10px)!important;
+    mask-image:repeating-linear-gradient(90deg,#000 0 8px,transparent 8px 10px)!important
+  }
+  & :is(.quota-bar-fill,.mini-quota-fill){box-shadow:inset -2px 0 2px #fff7,0 0 4px var(--ui-led)}
+}

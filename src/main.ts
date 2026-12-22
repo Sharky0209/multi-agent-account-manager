@@ -5183,7 +5183,7 @@ function renderDesktopContactsTab(
                                   : "";
                             const subParts = [
                               statusSub,
-                              poolRouteText || (tideMode() ? t("未绑节点") : ""),
+                              tideMode() ? "" : poolRouteText,
                               usesNativeDirectStage(acc) ? t("⚡协议") : t("网页"),
                             ].filter(Boolean);
                             return `
@@ -5197,7 +5197,7 @@ function renderDesktopContactsTab(
                                     <span class="wx-contact-name">${escapeHtml(localizeAccountAlias(acc.alias))}</span>
                                     ${acc.timezone && (!tideMode() || acc.timezone !== "Asia/Shanghai") ? `<span class="proxy-pill tz-pill" title="${escapeHtml(acc.timezone)}">${escapeHtml(acc.timezone.split("/").pop() ?? acc.timezone)}</span>` : ""}
                                   </div>
-                                  <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}</div>
+                                  <div class="wx-contact-sub ${presence.state === "limited" ? "limited" : isAlertSub ? "warn" : ""}">${escapeHtml(subParts.join(" · ") || t("点击打开会话"))}${tideMode()?`<small class="route-source"> · ${escapeHtml(poolRouteText||t("未绑节点"))}</small>`:""}</div>
                                   ${renderSidebarQuotaStrip(acc, sidebarQuota)}
                                   ${renderAccountRefresh(state, acc)}
                                 </div>
@@ -11746,7 +11746,12 @@ function renderAccountRowHtml(
     }
   }
   const shortTimezone = acc.timezone ? (acc.timezone.split("/").pop() ?? acc.timezone) : "";
-  const timezoneBadgeHtml = acc.timezone
+  const nodeLabel=boundPool
+    ? resolvePoolNodeDisplayName(boundPool,acc.proxyPoolNodeId) || boundPool.name
+    : acc.proxyUrl ? t("独立代理") : t("未绑节点");
+  const routeBadge=tideMode() && supportsProxy
+    ? `<span class="proxy-pill tz-pill route-source" title="${escapeHtml(nodeLabel)}">${escapeHtml(nodeLabel)}</span>` : "";
+  const timezoneBadgeHtml = acc.timezone && (!tideMode() || acc.timezone!=="Asia/Shanghai")
     ? `<span class="proxy-pill tz-pill" title="${tHtml("时区：{0}", escapeHtml(acc.timezone))}">${escapeHtml(shortTimezone)}</span>`
     : "";
   const alertBadgeHtml = switching
@@ -11846,7 +11851,7 @@ function renderAccountRowHtml(
             ${proxyBadgeHtml}
             ${(acc.providerId === "hark" || acc.providerId === "muse") && acc.lightweightChat ? `<span class="proxy-badge lightweight-pill" title="${tHtml("已开启原生轻量单聊")}">${tHtml("轻量")}</span>` : ""}
             ${shortcutHint}
-            ${timezoneBadgeHtml}
+            ${timezoneBadgeHtml}${routeBadge}
             ${alertBadgeHtml}
           </div>
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
@@ -11953,7 +11958,7 @@ function messageShortcuts(state: ManagerSnapshot) {
   return `<section class="message-shortcuts"><aside id="${inboxTool}">
     <h3>${stage?"互动剧场 · 选择两位 Muse":"传话 · 选择收件人"}</h3>
     ${stage?'':'<input type="search" id="recipient-search" placeholder="搜索账号或群聊" aria-label="搜索账号或群聊">'}
-    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}<span class="recipient-name"><i class="${resolveAccountPresence(state,a).state}"></i>${escapeHtml(localizeAccountAlias(a.alias))}${!stage&&a.quotaText?`<small>${escapeHtml(a.quotaText)}</small>`:""}</span><span>${stage?"选择":"传话 ›"}</span></button>`).join("")}
+    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}<span class="recipient-name"><i class="${resolveAccountPresence(state,a).state}"></i>${escapeHtml(localizeAccountAlias(a.alias))}${!stage&&a.quotaText?`<small>${escapeHtml(a.quotaText)}</small>`:""}</span><span>${stage?"选择":"写传话 ›"}</span></button>`).join("")}
     ${names.length<(stage?2:1)?'<button data-tide-open="contacts">前往联系人添加账号 ›</button>':""}
     ${stage?'<button type="button" id="start-pair" disabled>开始接力</button>':""}
     ${stage?`<h3>${relay.length?"已有接力群聊":"先选先手，再选接力成员。开始后进入双人群聊。"}</h3>`:""}
@@ -12012,7 +12017,7 @@ function tideFleet(state:ManagerSnapshot){
      const detail=[p.label,a.quotaText,p.resetText,time?'上次同步 '+new Date(time).toLocaleString():''].filter(Boolean).join(' · ');
      return `<div class="tide-row" id="fleet-${i}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
    }).join('')}</details>
-   <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}>同步全部头像</button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
+   <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}><span>同步全部头像 ›</span></button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
    <h3>设备与同步 <i></i></h3>${linkPanel}
    <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
    <div class="hud-glass tide-section fleet-links"><button type="button" class="tide-row" data-tide-open="messages">传话 · 群聊与消息<strong>去选择 ›</strong></button>
