@@ -202,3 +202,6 @@
     & small {font-size:10px}
   }
 }
+#app #link-sheet code {display:block;user-select:text;-webkit-user-select:text;overflow-wrap:anywhere;color:var(--ui-link);font:14px/1.6 monospace}
+#app #link-sheet select {display:block;width:100%;min-height:44px;color:var(--ui-ink);background:var(--ui-glass);border:1px solid var(--ui-rim);border-radius:12px;margin:6px 0 12px}
+#app #link-sheet small {overflow-wrap:anywhere;margin-bottom:12px}
