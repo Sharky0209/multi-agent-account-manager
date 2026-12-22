@@ -1,0 +1,27 @@
+name: Verify iOS 0.9.21
+on:
+  push:
+    branches: [sharky-release/v0.9.21-sharky-8431d2c]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  attach:
+    if: github.event.before == '8431d2c54678e7d2e99b390c43fc28e7c517f215' && github.repository == 'Sharky0209/multi-agent-account-manager'
+    runs-on: ubuntu-24.04
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          set -euo pipefail
+          gh api repos/$GH_REPO/releases/492444056 | jq -e '.draft and .tag_name=="v0.9.21-sharky" and .target_commitish=="8431d2c54678e7d2e99b390c43fc28e7c517f215"'
+          gh run download 51003612060 -n sharky-ios-unsigned-ipa
+          echo '0bab2e6daff788be1ab4783f9a286549304490ee46549d09aab63555b8786aed  Sharky-unsigned.ipa' > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Sharky-unsigned.ipa
+          gh release upload v0.9.21-sharky Sharky-unsigned.ipa SHA256SUMS.txt
+          gh release download v0.9.21-sharky -D check
+          cd check
+          sha256sum -c SHA256SUMS.txt
+          cmp ../Sharky-unsigned.ipa Sharky-unsigned.ipa
