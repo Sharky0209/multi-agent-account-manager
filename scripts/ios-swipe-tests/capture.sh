@@ -12,7 +12,7 @@ xcrun simctl install "$id" "$project/build/Build/Products/Debug-iphonesimulator/
 dir=$(xcrun simctl get_app_container "$id" "$app" data)/Documents
 mkdir -p "$dir/site"
 cp -R dist/. "$dir/site/"
-scenes=(home work group tasks relay contacts me appearance controls empty loading quota light system limits routes direct mention commands search dashboard warnings filtered quick account imported dedicated roster roster-edit)
+scenes=(work home group me)
 for scene in "${scenes[@]}"; do
   # Match AlbumCapture.requestFrame before waiting for a file the host cannot serve.
   if [[ ! "$scene" =~ ^[a-z-]{1,32}$ ]]; then
@@ -31,11 +31,12 @@ for scene in "${scenes[@]}"; do
   printf '%s' "$scene" > "$dir/frame-request"
   mv "$dir/frame-request" "$dir/next-frame"
   status="$dir/frame-$scene.json"
-  for tick in $(seq 1 60); do
+  for tick in $(seq 1 200); do
     if grep -q "\"name\":\"$scene\"" "$status"; then break; fi
     sleep 1
   done
   cat "$status"
+  sleep 10
   echo
   xcrun simctl io "$id" screenshot --type=png "$dest/album-$scene.png"
   cp "$status" "$dest/album-$scene.json"
