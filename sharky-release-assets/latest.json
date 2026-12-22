@@ -1,0 +1,20 @@
+{
+  "version": "0.9.19-sharky",
+  "notes": "消息页新增互动剧场与传话入口，保留原有舰队状态。SharkyDesk 联通待对接。iOS 安装前需自行签名。",
+  "pub_date": "2026-12-22T01:38:08Z",
+  "release_page_url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/tag/v0.9.19-sharky",
+  "platforms": {
+    "ios": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.19-sharky/Sharky-unsigned.ipa",
+      "filename": "Sharky-unsigned.ipa",
+      "sha256": "5e098c36cbf271e614f0bc79f84ac98681c6927194dcd4a2010bba8075db93e8",
+      "size": 33457521
+    },
+    "windows": {
+      "url": "https://github.com/Sharky0209/multi-agent-account-manager/releases/download/v0.9.19-sharky/Sharky_0.9.19_x64-setup.exe",
+      "filename": "Sharky_0.9.19_x64-setup.exe",
+      "sha256": "117723dc568fb7d9641b33a9a66e432eb347f3129f205cb941c4b7e466dd21f6",
+      "size": 31983479
+    }
+  }
+}
