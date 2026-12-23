@@ -227,13 +227,14 @@ return true;
             isAllCaps = false
             minimumWidth = dp(53)
             minWidth = dp(53)
-            minimumHeight = dp(38)
-            minHeight = dp(38)
+            minimumHeight = dp(44)
+            minHeight = dp(44)
             setPadding(dp(8), dp(4), dp(8), dp(4))
             backgroundTintList = null
             background = GradientDrawable().apply {
-                setColor(if (accent) orange else tile)
-                setStroke(dp(1), if (accent) Color.parseColor("#c8641e") else cyan)
+                cornerRadius = dp(22).toFloat()
+                setColor(Color.parseColor("#1A6FE7EE"))
+                setStroke(dp(1), Color.parseColor("#526FE7EE"))
             }
             elevation = dp(3).toFloat()
         }
@@ -557,7 +558,7 @@ return true;
         animator?.start()
     }
 
-    // Resolve direction after movement. This keeps left-edge rightward drags
+    // Resolve direction after movement. This keeps full-screen rightward drags
     // reserved for Muse while a leftward drag may start anywhere on the page.
     private var gestureId = 0L
     private var allowed = false
@@ -604,7 +605,7 @@ return true;
                     if (abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
                     if (!tracking || !allowed || abs(dx) <= maxOf(slop.toFloat(), abs(dy) * 1.35f)) return false
                     val official = !fromOpen && dx > 0f
-                    if (official && (startX > dp(42) || account()?.providerId != "muse" || startOfficial() == null)) {
+                    if (official && (account()?.providerId != "muse" || startOfficial() == null)) {
                         tracking = false
                         return false
                     }

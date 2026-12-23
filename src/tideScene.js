@@ -9,6 +9,7 @@ function still(){
 }
 import {invoke} from '@tauri-apps/api/core'
 const sceneState={phase:'day',weather:'clear',city:'本地'}
+let sceneExpires=0
 let zone, temperature='',preview='',lastUpdate=0,fetching=false,error=''
 function clockText(){return new Intl.DateTimeFormat('en-GB',{timeZone:zone,hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(new Date())}
 function phase(){
@@ -55,6 +56,8 @@ async function updateWeather(){
  }finally{fetching=false;lastUpdate=Date.now();refreshScene()}
 }
 function syncClock(){
+ if(localStorage.getItem('coast-weather')===null)localStorage.setItem('coast-weather','on')
+ if(preview&&Date.now()>=sceneExpires)preview=''
  if(document.hidden)return
  if(Date.now()-lastUpdate>900000)void updateWeather()
  refreshScene()
@@ -87,11 +90,17 @@ function mountPlayer(host){
  if(W/H>1.1)ctx.drawImage(v,0,0,w,h)
  else{
  // Crop above the seated figure, keeping feet on the same baseline.
- const zoom=({night:1.16,fog:1.33,snow:1.31,rain:1.13,dawn:1.04,dusk:1.08})[slot]||1
+ const zoom=({night:1.16,fog:1.24,snow:1.31,rain:1.13,dawn:1.04,dusk:1.08})[slot]||1
  const sh=(end-start)*H/zoom,y=end*H-sh
- const width=Math.round(W*h/sh),x=Math.round(.815*w-cx*width)
+ const width=Math.round(W*h/sh),x=Math.round((slot==="fog" ? .776 : .815)*w-cx*width)
  const gap=w-x-width
- if(gap>0)ctx.drawImage(v,W*.953,y,W*.047,sh,x+width,0,gap,h)
+ if(gap>0){
+   if(slot==='fog'){
+     // The question bubble touches the last few columns. Extend with a
+     // sky-only strip, never a scaled copy of the icon.
+     ctx.drawImage(v,0,y,W*.19,sh,x+width,0,gap,h)
+   }else ctx.drawImage(v,W*.953,y,W*.047,sh,x+width,0,gap,h)
+ }
  // Preserve the subject 1:1. Extend only the empty skyline of this same frame.
  // Each reflected span shares its edge with the next; keep the nearest one
  // close to source scale, with wider spans behind the text.
@@ -210,7 +219,7 @@ export function attachTideScene(){
  }
  retained=slot
  const menu=slot.querySelector('.tide-options'),trigger=slot.querySelector('.climate')
- menu.innerHTML='<div>'+Object.keys(sceneLabels).map(k=>'<button type="button" data-choice="'+k+'">'+sceneLabels[k]+'</button>').join('')+'</div><div><button data-choice="auto">实时</button><button data-choice="off">关闭定位</button><button data-choice="coast">海岸观察</button><button data-choice="review">待验收</button><button data-choice="group">群聊</button></div><small>实时天气将约 1 公里精度坐标发给 Open-Meteo。场景仅改变背景。</small>'
+ menu.innerHTML='<div>'+Object.keys(sceneLabels).map(k=>'<button type="button" data-choice="'+k+'">'+sceneLabels[k]+'</button>').join('')+'</div><div><button data-choice="auto">实时</button><button data-choice="off">关闭定位</button><button data-choice="coast">海岸观察</button><button data-choice="review">待验收</button><button data-choice="group">群聊</button></div><small>实时天气将约 1 公里精度坐标发给 Open-Meteo。场景切换 1 分钟后恢复实时。</small>'
  menu.onclick=e=>{
    const k=e.target.dataset.choice
    if(!k)return
@@ -220,10 +229,10 @@ export function attachTideScene(){
      window.dispatchEvent(new Event('coast-label'))
      return
    }
-   preview=Object.hasOwn(sceneLabels,k)?k:''
+   preview=Object.hasOwn(sceneLabels,k)?k:'';sceneExpires=Date.now()+60000
    if(k==='auto'){localStorage.setItem('coast-weather','on');void updateWeather()}
    if(k==='off'){
-     localStorage.removeItem('coast-weather');temperature=error='';zone=undefined
+     localStorage.setItem('coast-weather','off');temperature=error='';zone=undefined
      sceneState.weather='clear';sceneState.city='本地'
    }
    refreshScene()

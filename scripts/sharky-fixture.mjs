@@ -109,7 +109,7 @@ export function fixture({ platform, group, review, version }) {
     state.groupChats[0].workflowMode = "commander";
     if (!group) messages[5] = message(5, 8, "七点潮位最低，路线可行。");
     // Only public rendering data is passed to the local drawer in the test.
-    window.__reviewRows = accounts.map((a,i) => ({ id:a.uuid, title:a.alias, avatar:a.avatarUrl,
+    window.__reviewRows = accounts.map((a,i) => ({ id:a.uuid, title:a.alias, avatar:a.avatarUrl, used:a.quotaDetail?.planUsedPercent ?? (a.quotaPercent == null ? null : 100-a.quotaPercent),
       providerId:a.providerId, detail:providers.find(p=>p.id===a.providerId).name,label:i===7 ? "需重新登录" : i===5 ? "需绑定节点" : "在线",
       state:i===7 ? "auth" : i===5 ? "error" : "online", current:i===0, warm:i<3, pinned:i<3 }));
   }

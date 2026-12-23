@@ -5140,8 +5140,8 @@ function renderDesktopContactsTab(
             <span class="wx-group-count">${filtered.length}</span>
             ${canReorderProv ? `
               <div class="reorder-stack section-reorder-stack">
-                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>▲</button>
-                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>▼</button>
+                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>⌃</button>
+                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>⌄</button>
               </div>
             ` : ""}
             ${p.isCustom ? `<button class="wx-group-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" title="${tHtml("删除自定义站点「{0}」", escapeHtml(localizeProviderName(p)))}" type="button">${ICON_TRASH}</button>` : ""}
@@ -5204,8 +5204,8 @@ function renderDesktopContactsTab(
                                 <div class="wx-row-ops row-ops">
                                   ${canReorderAccs ? `
                                     <div class="reorder-stack">
-                                      <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${aIdx === 0 ? "disabled" : ""}>▲</button>
-                                      <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${aIdx === filtered.length - 1 ? "disabled" : ""}>▼</button>
+                                      <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${aIdx === 0 ? "disabled" : ""}>⌃</button>
+                                      <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${aIdx === filtered.length - 1 ? "disabled" : ""}>⌄</button>
                                     </div>
                                   ` : ""}
                                   <button class="wx-row-op-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" title="${tHtml("编辑")}" type="button">${ICON_EDIT}</button>
@@ -5316,8 +5316,8 @@ function renderDesktopContactsTab(
                             ${canReorderGroups ? `
                               <div class="wx-row-ops row-ops">
                                 <div class="reorder-stack">
-                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${gIdx === 0 ? "disabled" : ""}>▲</button>
-                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${gIdx === matchedGroups.length - 1 ? "disabled" : ""}>▼</button>
+                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${gIdx === 0 ? "disabled" : ""}>⌃</button>
+                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${gIdx === matchedGroups.length - 1 ? "disabled" : ""}>⌄</button>
                                 </div>
                               </div>
                             ` : ""}
@@ -7007,7 +7007,7 @@ function renderQuotaDetailPanel(
       : `<div class="quota-compact-spacer"></div>`;
 
   const rawReset = tBackend(detail.planSubtext ?? "");
-  const shortReset = formatShortResetText(detail.planSubtext ?? null);
+  const shortReset = tideMode()&&commonReset(detail.planSubtext||"")?"":formatShortResetText(detail.planSubtext ?? null);
   const shortExtra = formatShortExtraText(detail, extraDepleted);
   const fullExtraTitle = [
     detail.extraLabel ? tBackend(detail.extraLabel) : "",
@@ -9010,7 +9010,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
         <div class="modal-card settings-modal-card">
-          <div class="modal-title">${t("应用设置")}</div>
+          <div class="modal-title">${t("应用设置")}${tideMode()?'<button id="settings-close" class="modal-close-btn" type="button" aria-label="关闭">×</button>':""}</div>
           <div class="settings-tabs" role="tablist" aria-label="${tHtml("应用设置")}">
             ${settingsTabs
               .map(
@@ -10300,8 +10300,8 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
               <span class="filter-cfg-count">${tHtml("{0} 项", item.count)}</span>
             </label>
             <div class="reorder-stack filter-cfg-ops">
-              <button class="reorder-btn" data-filter-move-id="${escapeHtml(id)}" data-filter-move-dir="up" type="button" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" ${idx === 0 ? "disabled" : ""}>▲</button>
-              <button class="reorder-btn" data-filter-move-id="${escapeHtml(id)}" data-filter-move-dir="down" type="button" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" ${idx === orderedIds.length - 1 ? "disabled" : ""}>▼</button>
+              <button class="reorder-btn" data-filter-move-id="${escapeHtml(id)}" data-filter-move-dir="up" type="button" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" ${idx === 0 ? "disabled" : ""}>⌃</button>
+              <button class="reorder-btn" data-filter-move-id="${escapeHtml(id)}" data-filter-move-dir="down" type="button" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" ${idx === orderedIds.length - 1 ? "disabled" : ""}>⌄</button>
             </div>
           </div>
         `;
@@ -11749,7 +11749,7 @@ function renderAccountRowHtml(
   const nodeLabel=boundPool
     ? resolvePoolNodeDisplayName(boundPool,acc.proxyPoolNodeId) || boundPool.name
     : acc.proxyUrl ? t("独立代理") : t("未绑节点");
-  const routeBadge=tideMode() && supportsProxy
+  const routeBadge=tideMode() && supportsProxy && hasConfiguredProxy
     ? `<span class="proxy-pill route-source" title="${escapeHtml(nodeLabel)}">${escapeHtml(nodeLabel)}</span>` : "";
   const timezoneBadgeHtml = acc.timezone && (!tideMode() || acc.timezone!=="Asia/Shanghai")
     ? `<span class="proxy-pill tz-pill" title="${tHtml("时区：{0}", escapeHtml(acc.timezone))}">${escapeHtml(shortTimezone)}</span>`
@@ -11856,13 +11856,13 @@ function renderAccountRowHtml(
           </div>
           ${showManualAliasHint ? `<div class="alias-manual-hint"><span>${tHtml("未获取到邮箱")}</span><button class="inline-rename-link" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button">${tHtml("手动改名")}</button></div>` : ""}
           ${compactSubHtml}
-          ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+          ${!hasDetail && !isLoggedOut && !hasPageError && !switching && cookieInfo && !(tideMode()&&cookieInfo.shortText===t("仅本次会话有效")) ? `<div class="cookie-expiry-line inline ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         </div>
         <div class="row-ops">
           ${canReorder ? `
             <div class="reorder-stack">
-              <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${idx === 0 ? "disabled" : ""}>▲</button>
-              <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${idx === totalCount - 1 ? "disabled" : ""}>▼</button>
+              <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${idx === 0 ? "disabled" : ""}>⌃</button>
+              <button class="reorder-btn" data-provider-id="${escapeHtml(acc.providerId)}" data-move-uuid="${escapeHtml(acc.uuid)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${idx === totalCount - 1 ? "disabled" : ""}>⌄</button>
             </div>
           ` : ""}
       ${!isMobile ? `
@@ -11883,7 +11883,7 @@ function renderAccountRowHtml(
       </div>
       ${!isLoggedOut && !hasPageError && acc.quotaDetail ? renderQuotaDetailPanel(acc.quotaDetail, alertStatus, extraDepleted) : ""}
       <div class="account-detail-actions">
-        ${hasDetail && cookieInfo ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
+        ${hasDetail && cookieInfo && !(tideMode()&&cookieInfo.shortText===t("仅本次会话有效")) ? `<div class="cookie-expiry-line ${cookieInfo.tone}" title="${escapeHtml(cookieInfo.tooltip)}"><span class="cookie-expiry-dot"></span><span>${escapeHtml(cookieInfo.shortText)}</span></div>` : ""}
         ${renderAccountRefresh(state, acc)}
       </div>
     </div>
@@ -11939,6 +11939,12 @@ function mobilePinControl(id: string, pinned: boolean): string {
   </button>`;
 }
 
+let settingsBaseline="";
+function settingsKey(m:ModalMode) {
+  if(m.kind!=="settings")return "";
+  const {tab,error,...draft}=m;
+  return JSON.stringify([draft,appearanceConfig]);
+}
 function tideMode() {
   return effectiveSharkyStyle()==="tidal-album" && isMobilePlatform(snapshot?.platform);
 }
@@ -11949,6 +11955,12 @@ function tideCards(state: ManagerSnapshot) {
   })));
 }
 
+function recipientIssue(state:ManagerSnapshot,a:AccountRecord) {
+  if(a.authState==="logged_out")return "需登录";
+  if(a.quotaPercent===0||/剩余\s*0(?:\.0+)?\s*%/.test(a.quotaText||"")||resolveAccountPresence(state,a).state==="limited")return "额度已用尽";
+  if(dedicatedRouteProblem(state,a)||findAccountPageError(state,a)||resolveAccountPresence(state,a).state==="offline")return "暂不可用";
+  return "";
+}
 function messageShortcuts(state: ManagerSnapshot) {
   const relay = state.groupChats.filter(g => g.members.filter(m => m.providerId === "muse").length >= 2);
   const groupButton = (g: ManagerSnapshot["groupChats"][number], theater: boolean) =>
@@ -11956,9 +11968,9 @@ function messageShortcuts(state: ManagerSnapshot) {
   const stage=inboxTool==="stage-choice";
   const names=state.accounts.map((a,i)=>({a,i})).filter(({a})=>stage?a.providerId==="muse":["muse","dot","cue","hark","gemini","xiaodou"].includes(a.providerId));
   return `<section class="message-shortcuts"><aside id="${inboxTool}">
-    <h3>${stage?"互动剧场 · 选择两位 Muse":"传话 · 选择收件人"}</h3>
+    <h3>${stage?"互动剧场 · 仅限两位 Muse":"传话 · 选择收件人"}</h3>
     ${stage?'':'<input type="search" id="recipient-search" placeholder="搜索账号或群聊" aria-label="搜索账号或群聊">'}
-    ${names.map(({a,i})=>`<button type="button" ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}<span class="recipient-name"><i class="${resolveAccountPresence(state,a).state}"></i>${escapeHtml(localizeAccountAlias(a.alias))}${!stage&&a.quotaText?`<small>${escapeHtml(a.quotaText)}</small>`:""}</span><span>${stage?"选择":"写传话 ›"}</span></button>`).join("")}
+    ${names.map(({a,i})=>{const issue=stage?"":recipientIssue(state,a);return `<button type="button" ${issue?"disabled":""} ${stage?'aria-pressed="false" data-pair':'data-recipient'}="${i}">${renderListAvatar(a)}<span class="recipient-name"><i class="${resolveAccountPresence(state,a).state}"></i>${escapeHtml(localizeAccountAlias(a.alias))}${!stage&&a.quotaText?`<small>${escapeHtml(a.quotaText)}</small>`:""}</span><span>${stage?"选择":issue||"写传话 ›"}</span></button>`}).join("")}
     ${names.length<(stage?2:1)?'<button data-tide-open="contacts">前往联系人添加账号 ›</button>':""}
     ${stage?'<button type="button" id="start-pair" disabled>开始接力</button>':""}
     ${stage?`<h3>${relay.length?"已有接力群聊":"先选先手，再选接力成员。开始后进入双人群聊。"}</h3>`:""}
@@ -12384,6 +12396,15 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
   `;
 }
 
+const commonReset=(raw:string)=>/^明日\s*08:00(?:\s*重置)?$/.test(raw.trim());
+function contactNotes(state:ManagerSnapshot){
+  const rows=state.accounts.filter(a=>state.providers.some(p=>p.enabled&&p.id===a.providerId));
+  const sessions=rows.filter(a=>formatCookieExpiry(a)?.shortText===t("仅本次会话有效")).length;
+  const unbound=rows.filter(a=>!a.proxyUrl&&!state.proxyPools?.some(p=>p.id===a.proxyPoolId)).length;
+  const resets=rows.filter(a=>commonReset(a.quotaDetail?.planSubtext||"")).length;
+  const notes=[sessions&&t("仅本次会话有效")+" ×"+sessions,unbound&&t("未绑节点")+" ×"+unbound,resets&&t("明日 08:00 重置")+" ×"+resets].filter(Boolean);
+  return notes.length?`<p class="contact-notes">${escapeHtml(notes.join(" · "))}</p>`:"";
+}
 function renderMobileContactsTab(state: ManagerSnapshot): string {
   const conflictsHtml = renderConflictsHtml(state);
   const query = mobileContactQuery.trim().toLowerCase();
@@ -12447,8 +12468,8 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
                             <div class="row-ops">
                               ${canReorderMobGroups ? `
                                 <div class="reorder-stack">
-                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${gIdx === 0 ? "disabled" : ""}>▲</button>
-                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${gIdx === filteredGroups.length - 1 ? "disabled" : ""}>▼</button>
+                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${gIdx === 0 ? "disabled" : ""}>⌃</button>
+                                  <button class="reorder-btn" data-move-group-id="${escapeHtml(g.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${gIdx === filteredGroups.length - 1 ? "disabled" : ""}>⌄</button>
                                 </div>
                               ` : ""}
                               <button class="action-icon-btn" data-edit-group-id="${escapeHtml(g.id)}" title="${tHtml("编辑群成员与名称")}" type="button">${ICON_EDIT}</button>
@@ -12491,8 +12512,8 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
             <span class="qq-section-count">${countText}</span>
             ${canReorderMobProv ? `
               <div class="reorder-stack section-reorder-stack">
-                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>▲</button>
-                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>▼</button>
+                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="up" title="${tHtml("上移")}" aria-label="${tHtml("上移")}" type="button" ${pIdx === 0 ? "disabled" : ""}>⌃</button>
+                <button class="reorder-btn" data-move-provider-id="${escapeHtml(p.id)}" data-move-dir="down" title="${tHtml("下移")}" aria-label="${tHtml("下移")}" type="button" ${pIdx === enabledProviders.length - 1 ? "disabled" : ""}>⌄</button>
               </div>
             ` : ""}
             ${p.isCustom ? `<button class="qq-head-add-btn danger" data-delete-custom-provider="${escapeHtml(p.id)}" type="button" title="${tHtml("删除自定义站点")}">${ICON_TRASH}</button>` : ""}
@@ -12594,6 +12615,7 @@ function renderMobileContactsTab(state: ManagerSnapshot): string {
     ${conflictsHtml}
     <div class="mobile-im-scroll">
       <div class="qq-group-list">
+        ${tideMode()?contactNotes(state):""}
         ${groupsHtml}
         ${providerSectionsHtml}
         ${extSectionHtml}
@@ -15806,7 +15828,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
                 !activeTplId ? "" : tidalPhone
                   ? `<small class="tidal-template-mark">${tHtml("模板")}</small>`
                   : tHtml(" · 模板")
-              } <span aria-hidden="true">▴</span></summary>
+              } <span aria-hidden="true" class="flow-chevron">⌃</span></summary>
             <section class="sharky-flow-panel">
               ${commanderSelectHtml}
               ${workflowMode === "a2a_relay" || workflowMode === "commander" ? `
@@ -17857,7 +17879,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   });
 
   document.querySelectorAll<HTMLElement>("[data-desktop-pin-id]").forEach((btn) => {
-    const deferredPin=tideMode()&&btn.matches(".mobile-im-shell .wx-mob-chat-row .wx-pin-btn:not(.pinned)");
+    const deferredPin=tideMode()&&btn.matches(".mobile-im-shell .wx-mob-chat-row .wx-pin-btn:is(:not(.pinned),:has(+ .wx-mob-del-btn))");
     btn.addEventListener(deferredPin?"pin-confirmed":"click", (ev) => {
       ev.stopPropagation();
       const itemId = btn.dataset.desktopPinId;
@@ -18358,6 +18380,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   }
   document.querySelectorAll<HTMLButtonElement>("[data-recipient]").forEach(b=>b.onclick=()=>{
     const a=state.accounts[Number(b.dataset.recipient)];
+    if(!a||recipientIssue(state,a))return;
     const key=a.providerId+":"+a.uuid;
     const d=document.createElement("dialog");
     d.className="relay-note";
@@ -18368,6 +18391,9 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     cancel.onclick=()=>d.close();
     d.oncancel=e=>{if(send.disabled)e.preventDefault()};
     send.onclick=async()=>{
+      const latest=snapshot?.accounts.find(c=>isSameKey(a,c));
+      const issue=snapshot&&latest?recipientIssue(snapshot,latest):"账号已移除";
+      if(issue){result.textContent=issue;return}
       if(!field.value.trim() || cueDirectSends.has(key)){result.textContent=field.value.trim()?"该账号正在发送":"请输入消息";return}
       const owner=beginDirectSend(key);
       field.disabled=send.disabled=cancel.disabled=true;
@@ -19912,6 +19938,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       translationSecondaryLang: state.settings.translationSecondaryLang || "en",
       translationMuseUuids: [...(state.settings.translationMuseUuids ?? [])],
     };
+    settingsBaseline=settingsKey(openingModal);
     await setModal(openingModal);
     if (!isMobilePlatform(state.platform)) {
       invoke<BrowserBridgeStatus>("get_browser_bridge_status")
@@ -25903,6 +25930,13 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
     });
 
+  const settingsForm=document.querySelector<HTMLElement>(".mobile-shell .settings-modal-card");
+  if(settingsForm){
+    const dirty=()=>settingsForm.classList.toggle("unchanged",settingsKey(modal)===settingsBaseline);
+    dirty();
+    for(const type of ["input","change","click"])settingsForm.addEventListener(type,()=>queueMicrotask(dirty));
+    settingsForm.querySelector("#settings-close")?.addEventListener("click",()=>settingsForm.querySelector<HTMLButtonElement>("#modal-cancel-btn")?.click());
+  }
   document.querySelector("#modal-cancel-btn")?.addEventListener("click", async () => {
     if (isModalCloseBlocked(modal)) return;
     await closeCurrentModal();

@@ -375,7 +375,8 @@ try {
   const f = mobile.locator('[data-switch-uuid="sample-5"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.locator(".tz-pill").innerText(), "Denver");
-  assert.equal(await f.locator(".route-source").innerText(), "未绑节点");
+  assert.equal(await f.locator(".route-source").count(),0);
+  assert.match(await mobile.locator(".contact-notes").innerText(),/未绑节点/);
   assert.equal(await mobile.locator(".qq-section .tz-pill").filter({hasText:"Shanghai"}).count(), 0);
   assert.match(await f.innerText(), /已阻止直连/);
   await shot(mobile, "mobile-denver");

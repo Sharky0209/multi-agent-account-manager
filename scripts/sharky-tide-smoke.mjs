@@ -17,9 +17,22 @@ try{
   p.on('pageerror',e=>errors.push(e.message));
   await p.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
   await p.addInitScript(fixture,{platform:'ios',group:false,review:true,version:JSON.parse(readFileSync('package.json')).version});
+  await p.clock.setFixedTime(new Date('2026-12-22T13:00:00Z'));
+  await p.addInitScript(()=>{
+    const old=window.__TAURI_INTERNALS__.invoke;
+    window.__TAURI_INTERNALS__.invoke=(cmd,...args)=>cmd==='coast_location'?
+      Promise.resolve({city:'南宁市',lat:22.82,lon:108.32,zone:'Asia/Shanghai'}):old(cmd,...args);
+  });
+  await p.route('https://api.open-meteo.com/**',r=>r.fulfill({json:{current:{temperature_2m:15,weather_code:0},timezone:'Asia/Shanghai'}}));
   await p.goto(url);
   const card=p.locator('.tide-card');
-  await p.waitForSelector('.hasLoop');
+  await p.waitForSelector('.hasLoop[data-slot="night"]');
+  await p.waitForFunction(()=>document.querySelector('.climate').textContent.includes('15°C'));
+  assert.match(await p.innerText('.climate'),/南宁市 21:00 · 15°C 晴/);
+  const used=await p.evaluate(()=>window.__reviewRows.slice(0,5).map(a=>a.used));
+  assert.deepEqual(used,[18,35,4,53,71]);
+  assert.deepEqual(await p.locator('.wx-mob-chat-row[data-switch-uuid] .wx-quota-bar i').evaluateAll(nodes=>nodes.slice(0,5).map(n=>parseFloat(n.style.width))),used);
+  assert.equal(await p.locator('.wx-mob-chat-row .wx-mob-del-btn').count(),0);
   for(const k of ['dawn','day','dusk','night','rain','storm','snow','fog']){
     await p.locator('.climate').tap();
     await p.locator('[data-choice="'+k+'"]').tap();

@@ -26,7 +26,15 @@ function sheet(shell: HTMLElement, title:string, closeLabel:string){
 }
 
 export function setupAccountMenus(shell:HTMLElement,labels:{more:string;close:string;remove:string}){
-  for(const pin of shell.querySelectorAll<HTMLButtonElement>(".wx-mob-chat-row .wx-pin-btn:not(.pinned)")){
+  for(const pin of shell.querySelectorAll<HTMLButtonElement>(".wx-mob-chat-row .wx-pin-btn:is(:not(.pinned),:has(+ .wx-mob-del-btn))")){
+    const remove=pin.parentElement?.querySelector<HTMLButtonElement>(".wx-mob-del-btn");
+    if(remove){
+      remove.remove();
+      remove.className="danger";
+      remove.textContent=labels.remove;
+      remove.addEventListener("click",()=>remove.closest("dialog")?.close(),true);
+    }
+    pin.setAttribute("aria-label",labels.more);
     pin.textContent="···";
     pin.addEventListener("click",event=>{
       event.stopImmediatePropagation();
@@ -40,13 +48,14 @@ export function setupAccountMenus(shell:HTMLElement,labels:{more:string;close:st
         if(pin.isConnected)pin.dispatchEvent(new CustomEvent("pin-confirmed"));
       };
       dialog.append(option);
+      if(remove)dialog.append(remove);
       dialog.showModal();
     },true);
   }
   for(const ops of shell.querySelectorAll<HTMLElement>(".qq-section .account-row .row-ops,.qq-group-item .row-ops,.tidal-dashboard .dash-ops-cell")){
     const dash=ops.classList.contains("dash-ops-cell");
     const row=ops.closest(dash?"tr":".account-row,.qq-group-item");
-    const anchor=dash?row?.querySelector(".dash-acc-cell"):ops;
+    const anchor=ops;
     if(!anchor||anchor.querySelector(".neo-more"))continue;
     const actions=Array.from(ops.querySelectorAll<HTMLButtonElement>("button:not(.lightweight-toggle-btn,.mob-drag-handle,[data-dash-switch-uuid])"));
     if(!actions.length)continue;
@@ -95,6 +104,6 @@ export function confirmTask(shell:HTMLElement,title:string,cancel:string,remove:
   ok.className="danger";
   back.onclick=()=>dialog.close();
   ok.onclick=()=>{ok.disabled=true;dialog.close();accept()};
-  dialog.append(back,ok);
+  dialog.append(ok,back);
   dialog.showModal();
 }

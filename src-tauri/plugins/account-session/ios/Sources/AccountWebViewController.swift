@@ -634,8 +634,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     switchButton.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(switchButton)
     switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
-    Ocean.button(reloadButton)
-    Ocean.button(switchButton, accent: true)
+    for button in [reloadButton, switchButton] {
+      Ocean.button(button)
+      button.backgroundColor = Ocean.cyan.withAlphaComponent(0.10)
+      button.layer.cornerRadius = 22
+      button.layer.borderWidth = 1
+      button.layer.borderColor = Ocean.cyan.withAlphaComponent(0.32).cgColor
+      button.layer.shadowOpacity = 0
+      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+    }
     backButton.setTitleColor(Ocean.cyan, for: .normal)
     spinner.color = Ocean.cyan
 

@@ -88,7 +88,7 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .group-msg .group-bubble:before{z-index:-1;background:var(--tide-plates),linear-gradient(transparent,#09192f88),color-mix(in srgb,var(--line-id) 21%,#11243b)!important}
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .group-msg .group-bubble:after{background:linear-gradient(45deg,transparent 39%,var(--line-id) 40% 53%,transparent 54%) left bottom/11px 11px no-repeat,repeating-linear-gradient(122deg,transparent 0 3px,var(--line-id) 4px 6px,transparent 6px 9px) right 5px bottom/14px 8px no-repeat,linear-gradient(90deg,var(--line-id),transparent) 7px 0/53px 1px no-repeat!important}
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .group-msg .group-msg-name{color:var(--identity,#90dcea)!important}
-:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .group-msg .group-msg-name:before{content:"";display:inline-block;width:5px;height:5px;background:currentColor;margin-right:5px}
+
 @media (prefers-reduced-motion:no-preference){
 #app .tide-row:active,#app .tide-grid button:active,#app .tide-action:active{filter:brightness(1.35);transform:scale(.98)}
 }

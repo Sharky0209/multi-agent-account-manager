@@ -1369,7 +1369,7 @@ class AccountWebActivity : AppCompatActivity() {
         drawer = SharkyDrawer(contentFrame, { currentSpec }, { mainWebView })
         drawer.onDrawerProgress = { topBar.alpha = 1f - it * .72f }
         drawer.pixelButton(refreshBtn)
-        drawer.pixelButton(switchBtn, accent = true)
+        drawer.pixelButton(switchBtn)
         headerTitleView.typeface = drawer.pixelFont
         drawer.pixelButton(backBtn)
         column.addView(topBar)

@@ -24,6 +24,11 @@ export async function verifySidebar(p, openSession) {
   });
   await p.addScriptTag({ content: js });
   const drag = (a,x=0) => p.evaluate(([a,x]) => window.__sharkySidebar(a,x,window.__sharkySidebarDocumentNonce),[a,x]);
+  // The native bridge sends normalized start coordinates from the full page.
+  for (const x of [.05,.5,.86]) {
+    assert.equal(await p.evaluate(x=>window.__sharkySidebar("start",0,window.__sharkySidebarDocumentNonce,[x,.55]),x),1);
+    await drag("cancel");
+  }
   assert.equal(await drag("start"),1);
   const offsets=[];
   for (const ratio of [.25,.5,.75]) {

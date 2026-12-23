@@ -1,7 +1,7 @@
 import UIKit
 import WebKit
 
-/// Left-edge rightward and full-screen leftward gestures are mutually
+/// Full-screen rightward and full-screen leftward gestures are mutually
 /// exclusive. The account sheet never navigates to
 /// the Internet. Left pans use only the current official Muse document.
 @MainActor
@@ -78,7 +78,6 @@ private let museSidebarProbe = #"""
   private let overlay = UIView()
   private let shade = UIButton(type: .custom)
   // Native progress only. This view never contains or stands in for a conversation.
-  private let leftProgressCue = UIView(frame: .zero)
   private let sheet: WKWebView
   private let html: String
   private var ready = false
@@ -167,12 +166,6 @@ private let museSidebarProbe = #"""
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     overlay.clipsToBounds = true
     host.addSubview(overlay)
-    leftProgressCue.backgroundColor = Ocean.cyan
-    leftProgressCue.layer.cornerRadius = 2
-    leftProgressCue.isHidden = true
-    leftProgressCue.isUserInteractionEnabled = false
-    leftProgressCue.accessibilityElementsHidden = true
-    host.addSubview(leftProgressCue)
     overlay.addSubview(shade)
     overlay.addSubview(sheet)
     overlay.addSubview(tide)
@@ -205,7 +198,6 @@ private let museSidebarProbe = #"""
 
   func layout() {
     guard let host = host else { return }
-    if mode == "accounts" { clearLeftProgressCue() }
     overlay.frame = host.bounds
     shade.frame = overlay.bounds
     sheet.bounds = CGRect(x: 0, y: 0, width: width, height: host.bounds.height)
@@ -219,7 +211,7 @@ private let museSidebarProbe = #"""
     guard let host = host, overlay.isHidden, !probing, let web = page?(),
           let target = touch.view, target === web || target.isDescendant(of: web) else { return false }
     let point = touch.location(in: host)
-    guard host.bounds.contains(point), point.x <= 36 else { return false }
+    guard host.bounds.contains(point) else { return false }
     leftOrigin = point
     return true
   }
@@ -341,7 +333,6 @@ private let museSidebarProbe = #"""
   private func finishOfficial(_ id: UInt64, opened: Bool, report: Bool = true) {
     guard probing && requestId == id else { return }
     waitingForRows = false
-    clearLeftProgressCue()
     if !opened { script("cancel") }
     officialPage = nil
     officialURL = nil
@@ -439,7 +430,6 @@ private let museSidebarProbe = #"""
     officialEvidence = [:]
     officialDocumentRevision &+= 1
     leftSwipe = nil
-    clearLeftProgressCue()
     preparedOfficialPage = nil
     preparedOfficialNonce = nil
     guard probing && mode == "officialMuse" else { return }
@@ -470,7 +460,6 @@ private let museSidebarProbe = #"""
   func accounts(previous: Bool = false) {
     right.invalidate()
     leftSwipe = nil
-    clearLeftProgressCue()
     if probing { script("cancel"); probing = false }
     if !overlay.isHidden && mode == "accounts" { close(); return }
     begin("accounts")
@@ -606,37 +595,16 @@ private let museSidebarProbe = #"""
       && requestId == (swipe.request ?? swipe.entryRequestId)
   }
 
-  private func clearLeftProgressCue() {
-    leftProgressCue.isHidden = true
-    leftProgressCue.frame = .zero
-  }
-
-  private func drawLeftProgressCue(_ swipe: LeftSwipe) {
-    // Let a real mounted Muse panel supply the preview as soon as it can.
-    // Until then show only a thin, passive indication of finger displacement.
-    guard let host = host, ownsLeftSwipe(swipe), !swipe.committed, !swipe.webPreview,
-          let status = swipe.startResult, status >= 0,
-          swipe.progress > 0, host.bounds.height >= 48 else { clearLeftProgressCue(); return }
-    let length = min(96, max(5, swipe.progress * width))
-    let y = min(max(20, swipe.point.y * host.bounds.height), host.bounds.height - 20)
-    leftProgressCue.frame = CGRect(x: 6, y: y - 2, width: length, height: 4)
-    leftProgressCue.alpha = swipe.progress >= 0.22 ? 0.88 : 0.60
-    host.bringSubviewToFront(leftProgressCue)
-    leftProgressCue.isHidden = false
-  }
-
   private func moveLeftPreview(_ swipe: LeftSwipe) {
     guard ownsLeftSwipe(swipe), !swipe.committed, let status = swipe.startResult, status >= 0 else { return }
     update(swipe.progress)
-    drawLeftProgressCue(swipe)
     swipe.moveSequence &+= 1
     let sequence = swipe.moveSequence
     script("move") { [weak self, weak swipe] result in
       guard let self = self, let swipe = swipe, self.ownsLeftSwipe(swipe), !swipe.committed,
             swipe.moveSequence == sequence else { return }
-      if result < 0 { swipe.startResult = result; self.clearLeftProgressCue(); return }
+      if result < 0 { swipe.startResult = result; return }
       swipe.webPreview = result == 1
-      self.drawLeftProgressCue(swipe)
     }
   }
 
@@ -650,7 +618,6 @@ private let museSidebarProbe = #"""
         swipe.startResult = status
         swipe.webPreview = status == 1
         if status < 0 {
-          self.clearLeftProgressCue()
           // -3 is an interactive or horizontal gesture, not a failed drawer.
           if swipe.committed { self.completeLeftSwipe(swipe) }
           return
@@ -709,10 +676,9 @@ private let museSidebarProbe = #"""
       swipe.progress = max(0, min(1, translation.x / max(width, 1)))
       moveLeftPreview(swipe)
     case .ended, .cancelled, .failed:
-      clearLeftProgressCue()
       guard let swipe = leftSwipe else { return }
       guard ownsLeftSwipe(swipe) else { leftSwipe = nil; return }
-      let threshold = max(36, min(68, width * 0.21))
+      let threshold = min(max(24, host.bounds.width * (1 - swipe.point.x) * 0.45), max(36, min(68, width * 0.21)))
       guard pan.state == .ended, translation.x >= threshold else {
         leftSwipe = nil
         if let id = swipe.request { finishOfficial(id, opened: false, report: false) }
