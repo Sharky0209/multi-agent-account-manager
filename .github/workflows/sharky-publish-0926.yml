@@ -1,0 +1,59 @@
+name: Publish Sharky 0.9.26 unsigned iOS IPA
+
+on:
+  push:
+    branches: [sharky-release/v0.9.26-7819d8f]
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    if: github.repository == 'Sharky0209/multi-agent-account-manager' && github.ref == 'refs/heads/sharky-release/v0.9.26-7819d8f'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      SOURCE_SHA: 7819d8f5b05fd85946b4f67197e8c991595550a1
+      RUN_ID: '51636160682'
+      IPA_SHA256: 8de4f19bcd43fa5a741b332591338c9a1fae0c79b204556d2046918bb79b323e
+      TAG: v0.9.26-sharky
+      VERSION: 0.9.26
+    steps:
+      - name: Verify source, artifact, unsigned IPA, release, and download
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '[.head_sha,.conclusion,.status]|join(" ")')" = "$SOURCE_SHA success completed"
+          gh run download "$RUN_ID" -n sharky-ios-unsigned-ipa -D artifact
+          ipa=$(find artifact -type f -name '*.ipa' -print -quit)
+          test -n "$ipa"
+          printf '%s  Sharky-unsigned.ipa\n' "$IPA_SHA256" > SHA256SUMS.txt
+          test "$(sha256sum "$ipa" | cut -d' ' -f1)" = "$IPA_SHA256"
+          cp "$ipa" Sharky-unsigned.ipa
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Sharky-unsigned.ipa
+          python - <<'PY'
+          import os, plistlib, re, zipfile
+          with zipfile.ZipFile('Sharky-unsigned.ipa') as z:
+              names = z.namelist()
+              p, = [f for f in names if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', f)]
+              info = plistlib.loads(z.read(p))
+              assert info['CFBundleShortVersionString'] == '0.9.26', info
+              assert info['CFBundleDisplayName'] == 'Sharky', info
+              assert not any('_CodeSignature/' in f or f.endswith('/embedded.mobileprovision') for f in names)
+              binary = z.read(p.rsplit('/', 1)[0] + '/' + info['CFBundleExecutable'])
+              assert binary[:4] in (b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf')
+          print('verified 0.9.26 unsigned IPA bytes:', os.path.getsize('Sharky-unsigned.ipa'))
+          PY
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" Sharky-unsigned.ipa SHA256SUMS.txt --target "$SOURCE_SHA" --title "Sharky v$VERSION-sharky · iOS" --notes "Sharky $VERSION unsigned iOS IPA (arm64), built by Actions run $RUN_ID from $SOURCE_SHA."
+          gh release upload "$TAG" Sharky-unsigned.ipa SHA256SUMS.txt --clobber
+          gh api "repos/$GH_REPO/releases/tags/$TAG" --jq '[.draft,.prerelease,.tag_name,.target_commitish,.html_url,([.assets[]|.name+":"+(.size|tostring)+":"+.digest]|join(","))]|@tsv'
+          mkdir verify
+          gh release download "$TAG" -D verify
+          cd verify
+          cmp ../SHA256SUMS.txt SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          cmp ../Sharky-unsigned.ipa Sharky-unsigned.ipa
+          stat -c%s Sharky-unsigned.ipa
