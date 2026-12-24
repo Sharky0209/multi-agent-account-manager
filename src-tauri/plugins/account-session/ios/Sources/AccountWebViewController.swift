@@ -498,10 +498,37 @@ final class AccountSessionCoordinator {
   }
 }
 
-/// Pixel chip button: 32pt visual, >=44pt hit area.
+/// Real 44pt hit target. Draw a separate stepped face so UIKit cannot
+/// restyle the visible surface as a system capsule on newer iOS releases.
 final class SharkyPixelButton: UIButton {
-  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-    bounds.insetBy(dx: -6, dy: -6).contains(point)
+  private let face = CAShapeLayer()
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    if face.superlayer == nil {
+      layer.insertSublayer(face, at: 0)
+      face.fillColor = Ocean.tile.cgColor
+      face.strokeColor = Ocean.cyan.withAlphaComponent(0.8).cgColor
+      face.lineWidth = 1
+      face.shadowColor = Ocean.cyan.cgColor
+      face.shadowOpacity = 0.28
+      face.shadowRadius = 0
+      face.shadowOffset = CGSize(width: 1, height: 2)
+    }
+    let w = bounds.width
+    guard w > 12 else { return }
+    face.frame = CGRect(x: 0, y: (bounds.height - 28)/2, width: w, height: 28)
+    let path = UIBezierPath()
+    path.move(to: CGPoint(x: 4, y: 0))
+    let points: [(CGFloat, CGFloat)] = [(w-4,0),(w-4,2),(w-2,2),(w-2,4),(w,4),
+      (w,24),(w-2,24),(w-2,26),(w-4,26),(w-4,28),(4,28),(4,26),(2,26),
+      (2,24),(0,24),(0,4),(2,4),(2,2),(4,2)]
+    for (x,y) in points { path.addLine(to: CGPoint(x: x, y: y)) }
+    path.close()
+    face.path = path.cgPath
+  }
+  var chipEvidence: [String: Any] {
+    ["style": "pixel-step-28", "face": Int(face.bounds.height), "hit": Int(bounds.height),
+     "visible": window != nil && !isHidden && alpha > 0 && face.path != nil]
   }
 }
 
@@ -521,8 +548,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
   private let titleLabel = UILabel()
-  private let reloadButton = SharkyPixelButton(type: .system)
-  private let switchButton = SharkyPixelButton(type: .system)
+  private let reloadButton = SharkyPixelButton(frame: .zero)
+  private let switchButton = SharkyPixelButton(frame: .zero)
   private var drawer: SharkyDrawer?
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let contentContainer = UIView()
@@ -642,21 +669,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     headerView.addSubview(switchButton)
     switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
     for button in [reloadButton, switchButton] {
-      Ocean.button(button)
-      // 精致像素按钮 (2026-12-24 君迁令): small pixel-cut chip instead of
-      // the fat capsule. Visual height 32, hit area stays >=44 via
-      // SharkyPixelButton.point(inside:). Stepped corners come from the
-      // 2px border + 3pt radius + hard offset shadow (no blur).
-      button.backgroundColor = Ocean.cyan.withAlphaComponent(0.08)
-      button.layer.cornerRadius = 3
-      button.layer.borderWidth = 1.5
-      button.layer.borderColor = Ocean.cyan.withAlphaComponent(0.55).cgColor
-      button.layer.shadowColor = Ocean.cyan.withAlphaComponent(0.35).cgColor
-      button.layer.shadowOpacity = 1
-      button.layer.shadowRadius = 0
-      button.layer.shadowOffset = CGSize(width: 2, height: 2)
-      button.heightAnchor.constraint(equalToConstant: 32).isActive = true
-      button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+      button.setContentCompressionResistancePriority(.required, for: .horizontal)
+      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
+      button.widthAnchor.constraint(greaterThanOrEqualToConstant: 46).isActive = true
+      button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 9, bottom: 0, right: 9)
       button.titleLabel?.font = Ocean.font(13)
       button.setTitleColor(Ocean.cyan, for: .normal)
     }
@@ -818,6 +834,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         projected = ["bridge": "report-evaluation-error", "code": (error as NSError).code]
       }
       let result: [String: Any] = ["schema": 3,
+          "header": [self.reloadButton.chipEvidence, self.switchButton.chipEvidence],
           "native": self.drawer?.officialEvidence ?? [:],
           "handoff": self.museSidebarHandoffEvidence,
           "web": projected]

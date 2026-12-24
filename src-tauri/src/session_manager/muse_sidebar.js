@@ -310,6 +310,9 @@
       geometry(el).box.width >= Math.min(140, innerWidth * .45) &&
       geometry(el).box.height >= Math.min(160, innerHeight * .40) &&
       conversationItems(el).length);
+    // A portal above a still-mounted desktop sidebar owns hit testing.
+    const dialogs = relevant.filter(el => el.matches('[role="dialog"],dialog') && geometry(el).x >= 72);
+    if (dialogs.length === 1) return dialogs[0];
     const outer = relevant.filter(el => !relevant.some(other => other !== el && other.contains(el)));
     return outer.length === 1 ? outer[0] : null;
   }
@@ -433,8 +436,8 @@
     for (const ms of [120,480,1400,2800,4400]) setTimeout(() => {
       if (tap !== record || !documentNonce || record.url !== location.href || blocked()) return;
       if (record.diagnostic) evidence('manual-after-'+ms,record.node?.isConnected ? record.node : null);
-      if (record.node && officialVisible()) {
-        learned = {node:record.node,url:record.url,name:record.name};
+      if (officialVisible()) {
+        if (record.node) learned = {node:record.node,url:record.url,name:record.name};
         tap = null;
         armed = null;
         outcome('manual-verified');
@@ -566,10 +569,33 @@
   function stalePending() {
     return pending && (pending.url !== location.href || performance.now() >= pending.expires);
   }
+  // Only after a native snapshot found ONE hamburger. A badge can
+  // intercept the icon hit and the button may point to an unmounted portal.
+  function conversationButton(x,y) {
+    if (pageKind() !== 'conversation-route') return null;
+    const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(el => {
+      const r=el.getBoundingClientRect();
+      return r.left>=0 && r.top>=0 && r.left+r.width/2<=76 && r.top+r.height/2<=122 &&
+        r.width>=24 && r.width<=52 && r.height>=24 && r.height<=52 && clickable(el);
+    });
+    if (buttons.length!==1) return null;
+    const b=buttons[0], r=b.getBoundingClientRect(), name=label(b);
+    if (!isOpening(b) || b.closest(unrelated+',aside') ||
+        b.querySelector('a,button,input,select,textarea,[role="button"]') ||
+        b.matches('[aria-haspopup]:not([aria-haspopup="dialog"]):not([aria-haspopup="menu"])') ||
+        (name && !controlLabels.has(name) && !menuName.test(name) &&
+          !/^(聊天记录|历史会话|对话历史|会话历史|sidebar menu|history|chats)$/i.test(name)) ||
+        /back|close|new.chat|profile|settings|delete/i.test(b.dataset.testid || '') ||
+        (b.innerText || '').trim().length>1 ||
+        x<r.left || x>r.right || y<r.top || y>r.bottom) return null;
+    return b;
+  }
   function checkedIcon(point) {
     if (!Array.isArray(point) || point.length!==2 || !point.every(v=>Number.isFinite(v) && v>0 && v<1)) return null;
     const x=point[0]*innerWidth, y=point[1]*innerHeight;
     if (x>76 || y>122 || openers().length!==0) return null;
+    const button=conversationButton(x,y);
+    if (button) return button;
     const owner=cornerOwner(hitAt(x,y));
     if (!owner || !isOpening(owner) || owner.closest('aside') ||
         owner.matches('[aria-haspopup="listbox"],[aria-haspopup="tree"]')) return null;
@@ -585,6 +611,15 @@
     if (stalePending()) { outcome('scope-or-deadline'); return -1; }
     if (officialVisible()) { pending = undefined; outcome('visible-confirmed'); return 1; }
     if (pending) return 2;   // one request already issued, never toggle again
+    // A manual or provider swipe can mount a sheet before its rows.
+    // Never toggle it shut while hydration/animation is in progress.
+    if (pageKind()==='conversation-route' && [...document.querySelectorAll('[role="dialog"],dialog[open]')].some(el=>{
+      const r=el.getBoundingClientRect();
+      return drawable(el) && r.left<48 && r.right>0 && r.width>=140 && r.height>=160;
+    })) {
+      pending={url:location.href,expires:performance.now()+4700};
+      return 2;
+    }
     const control = menu() || (iconPoint && checkedIcon(iconPoint));
     if (!control) { outcome('awaiting-unique-control'); return 0; }
     pending = { url: location.href, expires: performance.now() + 4700 };
