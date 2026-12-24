@@ -18,7 +18,9 @@ async function setup(html, route='/chat/fake-private-url') {
   await p.addScriptTag({path:testPath});
   return p;
 }
-const command=(p,a,pt,nonce,request)=>p.evaluate(([action,point,token,id])=>window.__sharkySidebar(action,0,token??window.__sharkySidebarDocumentNonce,point,id??undefined),[a,pt,nonce,request]);
+const command=(p,a,pt,nonce,request,route)=>p.evaluate(([action,point,token,id,url])=>
+  window.__sharkySidebar(action,0,token??window.__sharkySidebarDocumentNonce,point,id??undefined,id==null?undefined:url??location.href),
+  [a,pt,nonce,request,route]);
 const report=p=>p.evaluate(()=>JSON.parse(window.__sharkySidebarReport()));
 const counts=p=>p.evaluate(()=>[window.opens,window.back]);
 const awaitRows=p=>p.evaluate(()=>window.__sharkySidebarAwaitRows(window.__sharkySidebarDocumentNonce));
@@ -44,6 +46,7 @@ try {
     } else {
       assert.deepEqual(await report(p).then(r=>r.iconProbe),
         {reason:'icon-button-verified',rawButtons:2,remainingButtons:1,pointOwned:true});
+      assert.equal(await command(p,'icon',hint()),2);  // original idempotent pending acknowledgment
       assert.equal(await command(p,'open'),2);
       assert.equal(await awaitRows(p),1);
       assert.equal(await command(p,'visible'),1);
@@ -103,6 +106,73 @@ try {
       assert.equal(await command(p,'icon',hint(),undefined,'52'),2);
       assert.equal(await awaitRows(p),1);
       assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('late-entry-open-and-cancel-cannot-cross-new-request',menu+guard,async p=>{
+      assert.equal(await command(p,'request',undefined,undefined,'501'),0);
+      assert.equal(await command(p,'request',undefined,undefined,'502'),0);
+      for (const a of ['request','start','open','move','finish','visible']) {
+        assert.equal(await command(p,a,[.05,.7],undefined,'501'),-4);
+      }
+      assert.equal(await command(p,'cancel',undefined,undefined,'501'),0);
+      assert.equal(await command(p,'icon',hint(),undefined,'501'),0);
+      const oldRows=await p.evaluate(()=>window.__sharkySidebarAwaitRows(window.__sharkySidebarDocumentNonce,'501',location.href));
+      assert.equal(oldRows,-4);
+      assert.deepEqual(await counts(p),[0,0]);
+      assert.equal(await command(p,'icon',hint(),undefined,'502'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('decimal-UInt64-sequence-does-not-use-unsafe-Number',menu+guard,async p=>{
+      assert.equal(await command(p,'request',undefined,undefined,'18446744073709551616'),-4);
+      assert.equal(await command(p,'request',undefined,undefined,'9007199254740992'),0);
+      assert.equal(await command(p,'request',undefined,undefined,'9007199254740993'),0);
+      assert.equal(await command(p,'icon',hint(),undefined,'9007199254740992'),0);
+      assert.equal(await command(p,'icon',hint(),undefined,'9007199254740993'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('cancel-tombstone-before-delayed-first-entry',menu+guard,async p=>{
+      assert.equal(await command(p,'cancel',undefined,undefined,'81'),0);
+      assert.equal(await command(p,'start',[.07,.66],undefined,'81'),-4);
+      assert.equal(await command(p,'request',undefined,undefined,'81'),-4);
+      assert.equal(await command(p,'open',undefined,undefined,'81'),-4);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('captured-route-and-commit-window-required',menu+guard,async p=>{
+      const original=p.url();
+      await p.evaluate(()=>history.pushState({},'','/chat/not-the-captured-page'));
+      assert.equal(await command(p,'request',undefined,undefined,'90',original),-4);
+      assert.equal(await command(p,'request',undefined,undefined,'91'),0);
+      await p.evaluate(()=>{
+        const base=performance.now.bind(performance);
+        Object.defineProperty(performance,'now',{value:()=>base()+7100});
+      });
+      assert.equal(await command(p,'open',undefined,undefined,'91'),-4);
+      assert.equal(await command(p,'icon',hint(),undefined,'91'),0);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('preserve-Android-legacy-three-argument-bridge',menu.replace('聊天记录','Open sidebar'),async p=>{
+      assert.equal(await p.evaluate(()=>window.__sharkySidebar('request',0,window.__sharkySidebarDocumentNonce)),2);
+      assert.equal(await p.evaluate(()=>window.__sharkySidebar('open',0,window.__sharkySidebarDocumentNonce)),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('ordinary-semantic-menu-does-not-repeat-trusted-manual-press',menu.replace('聊天记录','Open sidebar'),async p=>{
+      await p.evaluate(()=>{
+        const button=document.querySelector('#owner'), old=button.onclick;
+        window.manualCalls=0;
+        button.onclick=event=>{
+          if (event.isTrusted) { manualCalls++; setTimeout(()=>old.call(button,event),500); }
+          else old.call(button,event);
+        };
+      });
+      await p.locator('#owner').click();
+      assert.equal(await p.locator('section').count(),0);
+      assert.equal(await command(p,'request',undefined,undefined,'718'),2);
+      assert.deepEqual(await counts(p),[0,0]);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+      assert.equal(await p.evaluate(()=>manualCalls),1);
     });
     await test('manual-wins-during-sheet-hydration',menu+guard,async p=>{
       await p.locator('#owner').click();

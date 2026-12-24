@@ -338,6 +338,7 @@
   let cancelRowWait;
   let iconScope;
   let iconProbe = null;
+  let nativeAuthority; // process-issued request on this provider document
 
   // Local, in-memory evidence only. No DOM HTML, text, full URLs, cookies, storage, or network.
   const samples = [];
@@ -661,7 +662,7 @@
     if (!control) { outcome('awaiting-unique-control'); return 0; }
     // An actual press of this same owner can precede portal insertion.
     // Await that user's action; a second click could immediately close it.
-    if (iconPoint && tap?.url === location.href && performance.now()-tap.started < 4400 &&
+    if (tap?.url === location.href && performance.now()-tap.started < 4400 &&
         (tap.node === control || within(control,tap.hit))) {
       pending = {request,url:location.href,expires:tap.started+4700};
       outcome('awaiting-visible-rows');
@@ -734,6 +735,8 @@
     }
     if (action === 'open') return issueOpen(undefined,request);
     if (action === 'icon') {
+      // A repeated callback of this owner is read-only while its shot is pending.
+      if (pending && pending.request === request && !stalePending()) return issueOpen(startPoint,request);
       if (!iconScope || iconScope.request !== request || iconScope.url !== location.href || performance.now() >= iconScope.expires) {
         iconProbe = {reason:'icon-no-current-commit'};
         return 0;
@@ -784,28 +787,68 @@
     cancelRowWait?.();
     documentNonce = null;
     learned = tap = null;
-    stopPreview(); pending = iconScope = undefined; iconProbe = null; armed = null; attempt = null;
+    stopPreview(); pending = iconScope = undefined; if (nativeAuthority) nativeAuthority.phase='closed';
+    iconProbe = null; armed = null; attempt = null;
     samples.length = 0;
   });
   addEventListener('pageshow', event => {
     if (event.persisted && documentNonce === null) documentNonce = newDocumentNonce();
   });
-  function routeChanged() { iconScope = undefined; stopPreview(); }
+  function routeChanged() { iconScope = undefined; if (nativeAuthority) nativeAuthority.phase='closed'; stopPreview(); }
   addEventListener('popstate', routeChanged);
   addEventListener('hashchange', routeChanged);
 
-  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint, request) => {
+  function freshNativeRequest(id) {
+    const prev=nativeAuthority?.id;
+    return !prev || id.length>prev.length || (id.length===prev.length && id>prev);
+  }
+  function nativeRouteMatches(route) {
+    if (typeof route!=='string') return false;
+    try { return new URL(route,location.href).href===location.href; } catch { return false; }
+  }
+  function nativeOwns(id, route, phase) {
+    return nativeAuthority?.id===id && nativeAuthority.url===location.href &&
+      nativeRouteMatches(route) && nativeAuthority.phase===phase &&
+      performance.now()<nativeAuthority.deadline;
+  }
+  function dispatchNative(action,p,point,id,route) {
+    // Android/legacy has no scoped request argument; maintain its receiver
+    // protocol. iOS always sends a process-monotonic decimal ID and a URL.
+    if (id===undefined) return operate(action,p,point,undefined);
+    if (typeof id!=='string' || !/^[1-9][0-9]{0,19}$/.test(id) ||
+        (id.length===20 && id>'18446744073709551615') || !nativeRouteMatches(route)) return -4;
+    const now=performance.now();
+    if (action==='start' || action==='request') {
+      if (!freshNativeRequest(id)) return -4;
+      nativeAuthority={id,url:location.href,phase:action==='start'?'gesture':'committed',
+        deadline:now+(action==='start'?12000:7000)};
+    } else if (action==='cancel') {
+      // Cancel may beat its queued start, so keep a tombstone for this ID.
+      if (nativeAuthority?.id!==id && !freshNativeRequest(id)) return 0;
+      nativeAuthority={id,url:location.href,phase:'closed',deadline:now};
+    } else if (action==='move' || action==='finish') {
+      if (!nativeOwns(id,route,'gesture')) return -4;
+      if (action==='finish') { nativeAuthority.phase='committed'; nativeAuthority.deadline=now+7000; }
+    } else if (action==='open' || action==='icon' || action==='visible') {
+      if (!nativeOwns(id,route,'committed')) return action==='icon' ? 0 : -4;
+    } else return -4;
+    const status=operate(action,p,point,id);
+    if (status===-2 || status===-3) nativeAuthority.phase='closed';
+    return status;
+  }
+  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint, request, route) => {
     if (documentNonce === null || issuedDocumentNonce !== documentNonce) return -4;
-    try { return operate(action, p, startPoint, request); }
+    try { return dispatchNative(action,p,startPoint,request,route); }
     catch { stopPreview(); return -1; }
   }});
   // iOS awaits one result in the isolated document. A provider DOM update
   // can mount the row while the app's main thread is busy. Never click here.
-  Object.defineProperty(window,'__sharkySidebarAwaitRows', {value:nonce => {
-    if (!documentNonce || nonce !== documentNonce) return -4;
+  Object.defineProperty(window,'__sharkySidebarAwaitRows', {value:(nonce,scopedId,route) => {
+    if (!documentNonce || nonce !== documentNonce ||
+        (scopedId!==undefined && !nativeOwns(scopedId,route,'committed'))) return -4;
     cancelRowWait?.();
     const request = pending;
-    const read = () => window.__sharkySidebar('visible',0,nonce);
+    const read = () => window.__sharkySidebar('visible',0,nonce,undefined,scopedId,route);
     const first = read();
     if (first !== 0 || !request) return first;
     return new Promise(resolve => {

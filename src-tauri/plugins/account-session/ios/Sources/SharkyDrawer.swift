@@ -239,6 +239,19 @@ private let museSidebarProbe = #"""
   private weak var preparedOfficialPage: WKWebView?
   private var preparedOfficialNonce: String?
   private var officialDocumentRevision: UInt64 = 0
+  private var officialBridgeRequest: UInt64?
+  // Unlike a single drawer's UI sequence, never reset this across reuse of
+  // the same WKWebView by another drawer/controller in this process.
+  private static let bridgeSequenceLock = NSLock()
+  private static var bridgeSequence: UInt64 = 0
+
+  private static func nextBridgeRequest() -> UInt64? {
+    bridgeSequenceLock.lock()
+    defer { bridgeSequenceLock.unlock() }
+    guard bridgeSequence < UInt64.max else { return nil }
+    bridgeSequence += 1
+    return bridgeSequence
+  }
 
   // A finger can reach the left rail before WK has acknowledged the bridge.
   // Keep that gesture strictly tied to its original view, URL and revision.
@@ -311,16 +324,17 @@ private let museSidebarProbe = #"""
 
   private func script(_ action: String, startPoint: CGPoint? = nil, _ done: ((Int) -> Void)? = nil) {
     guard let web = officialPage, let url = officialURL, let nonce = officialDocumentNonce,
-          page?() === web, web.url == url else { done?(-1); return }
+          let bridgeRequest = officialBridgeRequest, page?() === web, web.url == url,
+          let urlBytes = try? JSONEncoder().encode(url.absoluteString),
+          let jsURL = String(data: urlBytes, encoding: .utf8) else { done?(-1); return }
     // A queued WK evaluation cannot be recalled by didStart. The receiver
     // checks the captured token in its own document before taking any action.
-    let bridgeRequest = requestId
     let point = startPoint.map { ",[\(Double($0.x)),\(Double($0.y))]" } ?? ",undefined"
-    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point),'\(bridgeRequest)') : -4"
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point),'\(bridgeRequest)',\(jsURL)) : -4"
     Self.evaluate(js, on: web) { [weak self, weak web] result, error in
       guard let self = self, let web = web, self.page?() === web,
             self.officialPage === web, self.officialURL == url, self.officialDocumentNonce == nonce,
-            self.requestId == bridgeRequest, web.url == url else { done?(-1); return }
+            self.officialBridgeRequest == bridgeRequest, web.url == url else { done?(-1); return }
       let status = (result as? NSNumber)?.intValue ?? -1
       if action != "cancel" {
         self.officialEvidence["action"] = action
@@ -339,6 +353,7 @@ private let museSidebarProbe = #"""
     officialPage = nil
     officialURL = nil
     officialDocumentNonce = nil
+    officialBridgeRequest = nil
     probing = false
     mode = ""
     progress = 0
@@ -347,15 +362,17 @@ private let museSidebarProbe = #"""
 
   private func verifyOfficial(_ id: UInt64) {
     guard probing, requestId == id, let web = officialPage, let url = officialURL,
-          let nonce = officialDocumentNonce, page?() === web, web.url == url else { return }
+          let nonce = officialDocumentNonce, let bridgeRequest = officialBridgeRequest,
+          page?() === web, web.url == url else { return }
     waitingForRows = true
     // Register one same-document wait. JS verifies a hit-testable row on
     // mount and after animation; no round trip for each display update.
-    let check = "return await window.__sharkySidebarAwaitRows(nonce)"
-    web.callAsyncJavaScript(check, arguments: ["nonce":nonce], in:nil, in: Self.sidebarWorld) { [weak self, weak web] result in
+    let check = "return await window.__sharkySidebarAwaitRows(nonce, request, route)"
+    web.callAsyncJavaScript(check, arguments: ["nonce":nonce, "request":String(bridgeRequest), "route":url.absoluteString], in:nil, in: Self.sidebarWorld) { [weak self, weak web] result in
       guard let self = self, let web = web, self.probing, self.requestId == id,
             self.page?() === web, self.officialPage === web, web.url == url,
-            self.officialURL == url, self.officialDocumentNonce == nonce else { return }
+            self.officialURL == url, self.officialDocumentNonce == nonce,
+            self.officialBridgeRequest == bridgeRequest else { return }
       let status: Int
       switch result {
       case .success(let value):
@@ -397,10 +414,12 @@ private let museSidebarProbe = #"""
     guard !probing, overlay.isHidden, let web = page?(), let url = web.url,
           url.scheme == "https", let host = url.host?.lowercased(),
           host == "muse.ai" || host == "www.muse.ai",
-          preparedOfficialPage === web, let nonce = preparedOfficialNonce else { return nil }
+          preparedOfficialPage === web, let nonce = preparedOfficialNonce,
+          let bridgeRequest = Self.nextBridgeRequest() else { return nil }
     officialPage = web
     officialURL = url
     officialDocumentNonce = nonce
+    officialBridgeRequest = bridgeRequest
     waitingForRows = false
     officialEvidence = officialEvidence.filter { $0.key == "binding" || $0.key == "bindingCode" }
     requestId &+= 1
