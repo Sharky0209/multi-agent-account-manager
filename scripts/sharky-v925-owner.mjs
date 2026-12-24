@@ -29,7 +29,35 @@ async function test(name, html, fn, route) {
   const p=await setup(html,route);
   try { await fn(p); checks.push(name); } finally { await p.close(); }
 }
+async function completedRequest(reproduce) {
+  await test('completed-scope-cannot-reopen-after-trusted-close',menu.replace('聊天记录','Open sidebar'),async p=>{
+    await p.evaluate(()=>document.addEventListener('keydown',event=>{
+      if (event.isTrusted && event.key==='Escape') document.querySelector('section')?.remove();
+    }));
+    assert.equal(await command(p,'request',undefined,undefined,'881'),2);
+    assert.equal(await p.evaluate(()=>window.__sharkySidebarAwaitRows(window.__sharkySidebarDocumentNonce,'881',location.href)),1);
+    assert.equal(await command(p,'visible',undefined,undefined,'881'),1);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('section').count(),0);
+    assert.deepEqual(await counts(p),[1,0]);
+    assert.equal(await command(p,'open',undefined,undefined,'881'),reproduce?2:0);
+    assert.deepEqual(await counts(p),[reproduce?2:1,0]);
+    if (!reproduce) {
+      assert.equal(await command(p,'icon',hint(),undefined,'881'),0);
+      assert.equal(await command(p,'request',undefined,undefined,'881'),-4);
+      assert.equal(await command(p,'visible',undefined,undefined,'881'),0);
+      assert.deepEqual(await counts(p),[1,0]);
+      assert.equal(await command(p,'request',undefined,undefined,'882'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[2,0]);
+    }
+  });
+}
 try {
+  if (process.argv.includes('--settled-repro')) {
+    await completedRequest(true);
+    console.log('SETTLED_REPRO: old completed id reopened once after trusted Escape; same id clicked twice overall');
+  } else {
   await test('official-history-plus-proven-Back',menu+guard,async p=>{
     assert.equal(await command(p,'start',[.06,.5]),0);
     assert.equal(await command(p,'finish'),0);
@@ -221,6 +249,8 @@ try {
       assert.equal(await command(p,'icon',hint()),0);
       assert.deepEqual(await counts(p),[0,0]);
     });
+    await completedRequest(false);
     console.log('PATCHED_PASS '+JSON.stringify(checks));
+  }
   }
 } finally { await browser.close(); }

@@ -830,10 +830,14 @@
       if (!nativeOwns(id,route,'gesture')) return -4;
       if (action==='finish') { nativeAuthority.phase='committed'; nativeAuthority.deadline=now+7000; }
     } else if (action==='open' || action==='icon' || action==='visible') {
+      // Once a real row confirms an open, this ID is permanently read-only.
+      // A user can close the panel before a queued duplicate open reaches JS.
+      if (nativeOwns(id,route,'settled')) return blocked() ? -2 : officialVisible() ? 1 : 0;
       if (!nativeOwns(id,route,'committed')) return action==='icon' ? 0 : -4;
     } else return -4;
     const status=operate(action,p,point,id);
     if (status===-2 || status===-3) nativeAuthority.phase='closed';
+    else if (status===1 && nativeAuthority.phase==='committed') nativeAuthority.phase='settled';
     return status;
   }
   Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint, request, route) => {
@@ -844,8 +848,11 @@
   // iOS awaits one result in the isolated document. A provider DOM update
   // can mount the row while the app's main thread is busy. Never click here.
   Object.defineProperty(window,'__sharkySidebarAwaitRows', {value:(nonce,scopedId,route) => {
-    if (!documentNonce || nonce !== documentNonce ||
-        (scopedId!==undefined && !nativeOwns(scopedId,route,'committed'))) return -4;
+    if (!documentNonce || nonce !== documentNonce) return -4;
+    if (scopedId!==undefined && nativeOwns(scopedId,route,'settled')) {
+      return dispatchNative('visible',0,undefined,scopedId,route);
+    }
+    if (scopedId!==undefined && !nativeOwns(scopedId,route,'committed')) return -4;
     cancelRowWait?.();
     const request = pending;
     const read = () => window.__sharkySidebar('visible',0,nonce,undefined,scopedId,route);
