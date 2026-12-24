@@ -709,7 +709,14 @@ private let museSidebarProbe = #"""
       if pan.state == .ended {
         update(closingFrom + direction * pan.translation(in: host).x / max(width, 1))
       }
-      animate(to: (pan.state == .ended ? progress > 0.5 : true) ? 1 : 0)
+      // 2026-12-24 君迁令: 右滑收回阻力小点. Was: must drag past 50% of
+      // drawer width or it springs back. Now a light swipe closes:
+      // fling velocity in the closing direction, or drag past 22%.
+      let closingVelocity = -direction * pan.velocity(in: host).x
+      let shouldClose = pan.state == .ended
+        ? (closingVelocity > 260 || progress < 0.78)
+        : false
+      animate(to: shouldClose ? 0 : 1)
     default: break
     }
   }

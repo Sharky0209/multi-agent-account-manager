@@ -498,6 +498,13 @@ final class AccountSessionCoordinator {
   }
 }
 
+/// Pixel chip button: 32pt visual, >=44pt hit area.
+final class SharkyPixelButton: UIButton {
+  override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+    bounds.insetBy(dx: -6, dy: -6).contains(point)
+  }
+}
+
 final class AccountWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   private var currentSpec: MobileAccountSessionSpec
   private var committedSent = false
@@ -514,8 +521,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
   private let titleLabel = UILabel()
-  private let reloadButton = UIButton(type: .system)
-  private let switchButton = UIButton(type: .system)
+  private let reloadButton = SharkyPixelButton(type: .system)
+  private let switchButton = SharkyPixelButton(type: .system)
   private var drawer: SharkyDrawer?
   private let spinner = UIActivityIndicatorView(style: .medium)
   private let contentContainer = UIView()
@@ -636,13 +643,22 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     switchButton.setTitle(AccountSessionLanguage.text("切号", "Switch"), for: .normal)
     for button in [reloadButton, switchButton] {
       Ocean.button(button)
-      button.backgroundColor = Ocean.cyan.withAlphaComponent(0.10)
-      button.layer.cornerRadius = 22
-      button.layer.borderWidth = 1
-      button.layer.borderColor = Ocean.cyan.withAlphaComponent(0.32).cgColor
-      button.layer.shadowOpacity = 0
-      button.heightAnchor.constraint(equalToConstant: 44).isActive = true
-      button.titleLabel?.font = .systemFont(ofSize: 15, weight: .semibold)
+      // 精致像素按钮 (2026-12-24 君迁令): small pixel-cut chip instead of
+      // the fat capsule. Visual height 32, hit area stays >=44 via
+      // SharkyPixelButton.point(inside:). Stepped corners come from the
+      // 2px border + 3pt radius + hard offset shadow (no blur).
+      button.backgroundColor = Ocean.cyan.withAlphaComponent(0.08)
+      button.layer.cornerRadius = 3
+      button.layer.borderWidth = 1.5
+      button.layer.borderColor = Ocean.cyan.withAlphaComponent(0.55).cgColor
+      button.layer.shadowColor = Ocean.cyan.withAlphaComponent(0.35).cgColor
+      button.layer.shadowOpacity = 1
+      button.layer.shadowRadius = 0
+      button.layer.shadowOffset = CGSize(width: 2, height: 2)
+      button.heightAnchor.constraint(equalToConstant: 32).isActive = true
+      button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 10, bottom: 0, right: 10)
+      button.titleLabel?.font = Ocean.font(13)
+      button.setTitleColor(Ocean.cyan, for: .normal)
     }
     backButton.setTitleColor(Ocean.cyan, for: .normal)
     spinner.color = Ocean.cyan
