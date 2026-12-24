@@ -1,0 +1,156 @@
+// Authorized offline WebView-bridge regression; no real provider or account.
+import { chromium } from 'playwright-core';
+import assert from 'node:assert/strict';
+const patched = !process.argv.includes('--baseline');
+const testPath = process.env.SHARKY_SIDEBAR || 'src-tauri/src/session_manager/muse_sidebar.js';
+const browser = await chromium.launch({executablePath:process.env.SHARKY_CHROMIUM});
+const bars = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 14 14"><path d="M1 3H13 M1 7H13 M1 11H13" stroke="currentColor"/></svg>';
+const menu = '<button id="owner" aria-label="聊天记录" aria-haspopup="dialog">'+bars+'</button>';
+const guard = '<button id="second" aria-label="Back">'+bars+'</button>';
+const pageMarkup = controls => '<style>body{height:100vh;margin:0}button{position:absolute;left:14px;top:12px;width:32px;height:32px;z-index:1}#second{left:53px}#mask{position:absolute;left:18px;top:19px;width:9px;height:7px;z-index:3}section{position:fixed;z-index:4;inset:0 auto 0 0;width:302px;background:white}section a{display:block;padding:20px}textarea{position:absolute;left:130px;top:600px;width:120px;height:74px}</style>' + controls + '<textarea></textarea><script>window.opens=0;window.back=0;owner.onclick=()=>{if(document.querySelector("section")){document.querySelector("section").remove();return}opens++;const sheet=document.createElement("section");sheet.setAttribute("role","dialog");document.body.append(sheet);setTimeout(()=>sheet.innerHTML="<a href=\'/chat/main\'>Main</a><a href=\'/chat/side\'>Side</a>",350)};if(window.second)second.onclick=()=>back++;</script>';
+const viewport={width:402,height:760};
+const hint=(x=30,y=28)=>[x/viewport.width,y/viewport.height];
+
+async function setup(html, route='/chat/fake-private-url') {
+  const p=await browser.newPage({viewport});
+  await p.route('**/*',r=>r.fulfill({contentType:'text/html;charset=utf-8',body:pageMarkup(html)}));
+  await p.goto('https://muse.ai'+route);
+  await p.addScriptTag({path:testPath});
+  return p;
+}
+const command=(p,a,pt,nonce,request)=>p.evaluate(([action,point,token,id])=>window.__sharkySidebar(action,0,token??window.__sharkySidebarDocumentNonce,point,id??undefined),[a,pt,nonce,request]);
+const report=p=>p.evaluate(()=>JSON.parse(window.__sharkySidebarReport()));
+const counts=p=>p.evaluate(()=>[window.opens,window.back]);
+const awaitRows=p=>p.evaluate(()=>window.__sharkySidebarAwaitRows(window.__sharkySidebarDocumentNonce));
+const checks=[];
+async function test(name, html, fn, route) {
+  const p=await setup(html,route);
+  try { await fn(p); checks.push(name); } finally { await p.close(); }
+}
+try {
+  await test('official-history-plus-proven-Back',menu+guard,async p=>{
+    assert.equal(await command(p,'start',[.06,.5]),0);
+    assert.equal(await command(p,'finish'),0);
+    const pre=await report(p);
+    assert.equal(pre.armed,false);
+    assert.equal(pre.phase,'awaiting-unique-control');
+    assert.equal(pre.samples.at(-1).openingCandidates,0);
+    assert.equal(await command(p,'icon',hint()),patched?2:0);
+    if (!patched) {
+      assert.deepEqual(await counts(p),[0,0]);
+      await p.locator('#owner').click();
+      await p.locator('a').first().waitFor({state:'visible'});
+      assert.equal(await command(p,'visible'),1);
+    } else {
+      assert.deepEqual(await report(p).then(r=>r.iconProbe),
+        {reason:'icon-button-verified',rawButtons:2,remainingButtons:1,pointOwned:true});
+      assert.equal(await command(p,'open'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.equal(await command(p,'visible'),1);
+    }
+    assert.deepEqual(await counts(p),[1,0]);
+  });
+  if (!patched) {
+    console.log('BASELINE_REPRO: committed gesture + exact icon + known Back -> no control and zero clicks; manual -> visible');
+  } else {
+    const rejected=async(p,point,reason)=>{
+      assert.equal(await command(p,'request'),0);
+      assert.equal(await command(p,'icon',point),0);
+      assert.equal((await report(p)).iconProbe.reason,reason);
+      assert.deepEqual(await counts(p),[0,0]);
+    };
+    await test('never-click-Back-itself',menu+guard,p=>rejected(p,hint(69,28),'icon-hit-mismatch'));
+    await test('unknown-competitor-keeps-ambiguity',menu+guard.replace('Back','Unclassified action'),p=>rejected(p,hint(),'icon-ambiguous-button'));
+    await test('two-history-controls-keeps-ambiguity',menu+guard.replace('Back','历史会话'),p=>rejected(p,hint(),'icon-ambiguous-button'));
+    await test('never-widen-unlabeled-primary',menu.replace(' aria-label="聊天记录"','').replace('M1 3H13 M1 7H13 M1 11H13','M7 1V13')+guard,p=>rejected(p,hint(),'icon-ambiguous-button'));
+    await test('topmost-real-hit-must-belong-to-owner',menu+'<div id="mask"></div>',p=>rejected(p,hint(22,22),'icon-hit-mismatch'));
+    await test('legacy-single-official-owner-still-opens',menu,async p=>{
+      assert.equal(await command(p,'request'),0);
+      assert.equal(await command(p,'icon',hint()),2);
+      assert.equal(await command(p,'open'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('cancelled-gesture-and-old-document-nonce',menu+guard,async p=>{
+      assert.equal(await command(p,'start',[.07,.6]),0);
+      assert.equal(await command(p,'cancel'),0);
+      assert.equal(await command(p,'icon',hint()),0);
+      assert.equal((await report(p)).iconProbe.reason,'icon-no-current-commit');
+      assert.equal(await command(p,'icon',hint(),'expired-nonce'),-4);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('cancel-after-commit-prevents-delayed-icon',menu+guard,async p=>{
+      assert.equal(await command(p,'request'),0);
+      assert.equal(await command(p,'cancel'),0);
+      assert.equal(await command(p,'icon',hint()),0);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('same-document-navigation-expires-image-hint',menu+guard,async p=>{
+      assert.equal(await command(p,'request'),0);
+      await p.evaluate(()=>history.pushState({},'','/chat/another-private-path'));
+      assert.equal(await command(p,'icon',hint()),0);
+      const e=await report(p);
+      assert.equal(e.iconProbe.reason,'icon-no-current-commit');
+      assert.ok(!JSON.stringify(e).includes('another-private-path'));
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('same-url-two-requests-reject-old-image-and-cancel',menu+guard,async p=>{
+      assert.equal(await command(p,'request',undefined,undefined,'51'),0);
+      assert.equal(await command(p,'request',undefined,undefined,'52'),0);
+      assert.equal(await command(p,'icon',hint(),undefined,'51'),0);
+      assert.equal(await command(p,'cancel',undefined,undefined,'51'),0);
+      assert.deepEqual(await counts(p),[0,0]);
+      assert.equal(await command(p,'icon',hint(),undefined,'52'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('manual-wins-during-sheet-hydration',menu+guard,async p=>{
+      await p.locator('#owner').click();
+      assert.equal(await command(p,'request'),2);
+      assert.equal(await awaitRows(p),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('same-owner-trusted-tap-before-portal-not-toggled',menu+guard,async p=>{
+      await p.evaluate(() => {
+        const button=document.querySelector('#owner'), old=button.onclick;
+        window.manualCalls=0;
+        button.onclick=event=>{
+          if (event.isTrusted) {
+            manualCalls++;
+            setTimeout(()=>old.call(button,event),500);
+          } else old.call(button,event);
+        };
+      });
+      await p.locator('#owner').click();
+      assert.equal(await p.locator('section').count(),0);
+      assert.equal(await command(p,'request',undefined,undefined,'71'),0);
+      assert.equal(await command(p,'icon',hint(),undefined,'71'),2);
+      assert.deepEqual(await counts(p),[0,0]);
+      assert.equal(await awaitRows(p),1);
+      assert.equal(await p.evaluate(()=>manualCalls),1);
+      assert.deepEqual(await counts(p),[1,0]);
+    });
+    await test('authentication-block-drops-previous-image-scope',menu+guard,async p=>{
+      assert.equal(await command(p,'request',undefined,undefined,'61'),0);
+      await p.evaluate(()=>{
+        const box=document.createElement('input');
+        box.type='password'; box.id='fake-auth-field'; document.body.append(box);
+      });
+      assert.equal(await command(p,'icon',hint(),undefined,'61'),-2);
+      await p.locator('#fake-auth-field').evaluate(el=>el.remove());
+      assert.equal(await command(p,'icon',hint(),undefined,'61'),0);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    await test('preserve-form-edit-and-authentication',menu+guard,async p=>{
+      assert.equal(await command(p,'start',[.5,.85]),-2);
+      assert.equal(await command(p,'request'),-2);
+      assert.deepEqual(await counts(p),[0,0]);
+    },'/login');
+    await test('rejected-gesture-over-editor',menu+guard,async p=>{
+      assert.equal(await command(p,'start',[.5,.85]),-3);
+      assert.equal(await command(p,'icon',hint()),0);
+      assert.deepEqual(await counts(p),[0,0]);
+    });
+    console.log('PATCHED_PASS '+JSON.stringify(checks));
+  }
+} finally { await browser.close(); }

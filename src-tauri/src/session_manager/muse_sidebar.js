@@ -336,6 +336,7 @@
   let gesture;
   let pending;
   let cancelRowWait;
+  let iconScope;
   let iconProbe = null;
 
   // Local, in-memory evidence only. No DOM HTML, text, full URLs, cookies, storage, or network.
@@ -635,7 +636,15 @@
     iconProbe.pointOwned=true;
     return owner;
   }
-  function issueOpen(iconPoint) {
+  function commitOpen(request) {
+    // An asynchronous screenshot is valid only for this committed page
+    // request, never a cancelled gesture or the next same-document URL.
+    iconProbe = null;
+    const status = issueOpen(undefined,request);
+    iconScope = status === 0 ? {request,url:location.href,expires:performance.now()+4700} : undefined;
+    return status;
+  }
+  function issueOpen(iconPoint, request) {
     if (stalePending()) { outcome('scope-or-deadline'); return -1; }
     if (officialVisible()) { pending = undefined; outcome('visible-confirmed'); return 1; }
     if (pending) return 2;   // one request already issued, never toggle again
@@ -645,12 +654,21 @@
       const r=el.getBoundingClientRect();
       return drawable(el) && r.left<48 && r.right>0 && r.width>=140 && r.height>=160;
     })) {
-      pending={url:location.href,expires:performance.now()+4700};
+      pending={request,url:location.href,expires:performance.now()+4700};
       return 2;
     }
     const control = menu() || (iconPoint && checkedIcon(iconPoint));
     if (!control) { outcome('awaiting-unique-control'); return 0; }
-    pending = { url: location.href, expires: performance.now() + 4700 };
+    // An actual press of this same owner can precede portal insertion.
+    // Await that user's action; a second click could immediately close it.
+    if (iconPoint && tap?.url === location.href && performance.now()-tap.started < 4400 &&
+        (tap.node === control || within(control,tap.hit))) {
+      pending = {request,url:location.href,expires:tap.started+4700};
+      outcome('awaiting-visible-rows');
+      return 2;
+    }
+    iconScope = undefined;
+    pending = { request, url: location.href, expires: performance.now() + 4700 };
     outcome('single-click-issued',control);
     // Dispatch one normal DOM activation. Preserve delegated handlers on an
     // inner HTML icon without dispatching a second click on its parent.
@@ -683,9 +701,16 @@
     }
     return true;
   }
-  function operate(action, fraction, startPoint) {
-    if (action === 'cancel') { cancelRowWait?.(); stopPreview(); return 0; }
-    if (blocked()) { stopPreview(); outcome('blocked-authentication'); return -2; }
+  function operate(action, fraction, startPoint, request) {
+    if (action === 'cancel') {
+      const current = iconScope || gesture || pending;
+      if (request !== undefined && current?.request !== undefined && current.request !== request) return 0;
+      iconScope = undefined;
+      cancelRowWait?.();
+      stopPreview();
+      return 0;
+    }
+    if (blocked()) { iconScope = undefined; stopPreview(); outcome('blocked-authentication'); return -2; }
     if (action === 'visible') {
       // A busy WebKit process may deliver the first check after the
       // deadline. Only a read of the same route can confirm late rows.
@@ -705,24 +730,34 @@
       stopPreview();
       if (!pending || stalePending()) attempt = {started:performance.now(),phase:'requested'};
       if (stalePending()) pending = undefined;
-      return issueOpen();
+      return commitOpen(request);
     }
-    if (action === 'open') return issueOpen();
-    if (action === 'icon') return issueOpen(startPoint);
+    if (action === 'open') return issueOpen(undefined,request);
+    if (action === 'icon') {
+      if (!iconScope || iconScope.request !== request || iconScope.url !== location.href || performance.now() >= iconScope.expires) {
+        iconProbe = {reason:'icon-no-current-commit'};
+        return 0;
+      }
+      iconScope = undefined; // a native image gets one resolution attempt
+      return issueOpen(startPoint,request);
+    }
     if (action === 'start') {
       // R5 iOS sends normalized touch coordinates. Existing Android entry
       // uses its existing native exclusions and the same nonce check.
+      iconScope = undefined;
+      iconProbe = null;
       if (startPoint !== undefined && !canBeginNativeDrag(startPoint)) return -3;
       stopPreview();
       if (stalePending()) pending = undefined;
       const now = performance.now();
       if (!pending) attempt = {started:now,phase:'gesture'};
-      const g = gesture = { url: location.href, styles: new Map(),
+      const g = gesture = { request, url: location.href, styles: new Map(),
         idleEnd: now + 2000, hardEnd: now + 12000 };
       watchPreview(g);
       return preview(g, fraction);
     }
     const g = gesture;
+    if (g && g.request !== request) return -1;
     if (!g || g.url !== location.href || performance.now() >= g.hardEnd) {
       stopPreview();
       return -1;
@@ -735,7 +770,7 @@
       const idle = performance.now() >= g.idleEnd;
       stopPreview();
       if (idle) return -1; // a paused gesture needs new movement before release
-      return issueOpen(); // only the committed native gesture can issue a click
+      return commitOpen(request); // only the committed native gesture can issue a click
     }
     return -1;
   }
@@ -749,18 +784,19 @@
     cancelRowWait?.();
     documentNonce = null;
     learned = tap = null;
-    stopPreview(); pending = undefined; armed = null; attempt = null;
+    stopPreview(); pending = iconScope = undefined; iconProbe = null; armed = null; attempt = null;
     samples.length = 0;
   });
   addEventListener('pageshow', event => {
     if (event.persisted && documentNonce === null) documentNonce = newDocumentNonce();
   });
-  addEventListener('popstate', stopPreview);
-  addEventListener('hashchange', stopPreview);
+  function routeChanged() { iconScope = undefined; stopPreview(); }
+  addEventListener('popstate', routeChanged);
+  addEventListener('hashchange', routeChanged);
 
-  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint) => {
+  Object.defineProperty(window,'__sharkySidebar', {value:(action, p, issuedDocumentNonce, startPoint, request) => {
     if (documentNonce === null || issuedDocumentNonce !== documentNonce) return -4;
-    try { return operate(action, p, startPoint); }
+    try { return operate(action, p, startPoint, request); }
     catch { stopPreview(); return -1; }
   }});
   // iOS awaits one result in the isolated document. A provider DOM update

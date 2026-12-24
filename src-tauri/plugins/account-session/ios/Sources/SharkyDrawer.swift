@@ -314,16 +314,18 @@ private let museSidebarProbe = #"""
           page?() === web, web.url == url else { done?(-1); return }
     // A queued WK evaluation cannot be recalled by didStart. The receiver
     // checks the captured token in its own document before taking any action.
-    let point = startPoint.map { ",[\(Double($0.x)),\(Double($0.y))]" } ?? ""
-    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point)) : -4"
+    let bridgeRequest = requestId
+    let point = startPoint.map { ",[\(Double($0.x)),\(Double($0.y))]" } ?? ",undefined"
+    let js = "window.__sharkySidebar ? window.__sharkySidebar('\(action)',\(Double(progress)),'\(nonce)'\(point),'\(bridgeRequest)') : -4"
     Self.evaluate(js, on: web) { [weak self, weak web] result, error in
       guard let self = self, let web = web, self.page?() === web,
             self.officialPage === web, self.officialURL == url, self.officialDocumentNonce == nonce,
-            web.url == url else { done?(-1); return }
+            self.requestId == bridgeRequest, web.url == url else { done?(-1); return }
       let status = (result as? NSNumber)?.intValue ?? -1
       if action != "cancel" {
         self.officialEvidence["action"] = action
         self.officialEvidence["status"] = status
+        if action == "icon" { self.officialEvidence["iconStatus"] = status }
         if let error = error { self.officialEvidence["actionCode"] = (error as NSError).code }
       }
       done?(status)
