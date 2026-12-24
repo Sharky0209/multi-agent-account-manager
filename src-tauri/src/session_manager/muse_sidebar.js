@@ -600,19 +600,52 @@
       return {control:null,veto:true};
     }
     const b=remaining[0], r=b.getBoundingClientRect(), name=label(b);
-    if (!isOpening(b) || b.closest(unrelated+',aside') ||
-        b.querySelector('a,button,input,select,textarea,[role="button"]') ||
-        b.matches('[aria-haspopup]:not([aria-haspopup="dialog"]):not([aria-haspopup="menu"])') ||
-        (name && !controlLabels.has(name) && !menuName.test(name) && !historyName.test(name)) ||
-        /back|close|new.chat|profile|settings|delete/i.test(b.dataset.testid || '') ||
-        (b.innerText || '').trim().length>1) {
-      iconProbe.reason = 'icon-owner-rejected';
+    // Measure ownership before applying policy. A false default used to
+    // masquerade as a miss even when only the accessible name was unfamiliar.
+    const inside = box => x>=box.left && x<box.right && y>=box.top && y<box.bottom;
+    iconProbe.pointOwned = inside(r) && within(b,hit);
+    const reject = reason => {
+      iconProbe.reason = reason;
       return {control:null,veto:true};
+    };
+    if (!iconProbe.pointOwned) return reject('icon-hit-mismatch');
+    if (!isOpening(b) || b.closest(unrelated+',aside') ||
+        b.querySelector('a,button,input,select,textarea,[role="button"]'))
+      return reject('icon-unsafe-context');
+    const popup = b.getAttribute('aria-haspopup');
+    if (popup && !['dialog','menu','true','false'].includes(popup))
+      return reject('icon-other-popup');
+    const known = controlLabels.has(name) || menuName.test(name) || historyName.test(name);
+    const other = /back|close|dismiss|new[ _-]?(chat|conversation)|profile|settings|delete|account|search|more|share|archive|logout|返回|后退|新建|新对话|新聊天|个人资料|设置|删除|账号|账户|搜索|更多|分享|归档|关闭|退出/i;
+    if (other.test(b.dataset.testid || '') || (!known && other.test(name)))
+      return reject('icon-other-action');
+    // Muse's localized tooltip and screen-reader copy can change. For
+    // unknown names accept only the single compact top-left SVG enclosing
+    // the *native* hamburger, with an independent live center hit.
+    const glyph = buttons.length===1 && r.width>=28 && r.width<=40 &&
+      r.height>=28 && r.height<=40 && r.left<=24 && r.top<=36 &&
+      [...b.querySelectorAll('svg')].some(svg=>{
+        const g=svg.getBoundingClientRect();
+        return getComputedStyle(svg).visibility==='visible' && Number(getComputedStyle(svg).opacity)>0 && g.width>=16 && g.width<=32 && g.height>=16 && g.height<=32 &&
+          inside(g) && Math.abs(g.left+g.width/2-r.left-r.width/2)<=4 &&
+          Math.abs(g.top+g.height/2-r.top-r.height/2)<=4 &&
+          within(b,hitAt(g.left+g.width/2,g.top+g.height/2));
+      });
+    if (name && !known && !glyph) return reject('icon-name-unverified');
+    if ((b.innerText || '').trim().length>1) {
+      // Ignore SVG titles and clipped accessibility text, never a text action.
+      const walker=document.createTreeWalker(b,NodeFilter.SHOW_TEXT);
+      for(let t=walker.nextNode();t;t=walker.nextNode()) {
+        if (!t.data.trim() || t.parentElement.closest('svg')) continue;
+        const range=document.createRange();
+        range.selectNodeContents(t);
+        const box=range.getBoundingClientRect(), parent=t.parentElement.getBoundingClientRect();
+        if (!glyph || (box.width>4 && box.height>4 && parent.width>2 && parent.height>2))
+          return reject('icon-text-action');
+      }
     }
-    const pointOwned = x>=r.left && x<=r.right && y>=r.top && y<=r.bottom && within(b,hit);
-    iconProbe.pointOwned = pointOwned;
-    iconProbe.reason = pointOwned ? 'icon-button-verified' : 'icon-hit-mismatch';
-    return {control:pointOwned ? b : null,veto:!pointOwned};
+    iconProbe.reason=known || !name ? 'icon-button-verified' : 'icon-svg-verified';
+    return {control:b,veto:false};
   }
   function checkedIcon(point) {
     iconProbe = {reason:'icon-invalid-point', rawButtons:null, remainingButtons:null, pointOwned:false};

@@ -90,6 +90,20 @@ try {
       assert.equal((await report(p)).iconProbe.reason,reason);
       assert.deepEqual(await counts(p),[0,0]);
     };
+    const mobile = (top,name) => '<button id="owner" style="padding:4px;border:0;left:12px;top:'+top+'px" aria-label="'+name+'" aria-haspopup="true">'+bars.replaceAll('14','24')+'</button>';
+    for (const top of [14,20]) {
+      await test('localized-sidebar-'+top,mobile(top,'浏览全部聊天'),async p=>{
+        assert.equal(await command(p,'start',[.68,.5],undefined,'71'),0);
+        assert.equal(await command(p,'finish',undefined,undefined,'71'),0);
+        assert.equal(await command(p,'icon',hint(28,36),undefined,'71'),2);
+        assert.equal((await report(p)).iconProbe.reason,'icon-svg-verified');
+        assert.equal(await awaitRows(p),1);
+        await p.locator('a').last().click({trial:true});
+        assert.deepEqual(await counts(p),[1,0]);
+      });
+    }
+    await test('compact-profile-rejected',mobile(14,'Account menu'),p=>rejected(p,hint(),'icon-other-action'));
+    await test('compact-offset-rejected',mobile(14,'浏览全部聊天'),p=>rejected(p,hint(13,30),'icon-name-unverified'));
     await test('never-click-Back-itself',menu+guard,p=>rejected(p,hint(69,28),'icon-hit-mismatch'));
     await test('unknown-competitor-keeps-ambiguity',menu+guard.replace('Back','Unclassified action'),p=>rejected(p,hint(),'icon-ambiguous-button'));
     await test('two-history-controls-keeps-ambiguity',menu+guard.replace('Back','历史会话'),p=>rejected(p,hint(),'icon-ambiguous-button'));
