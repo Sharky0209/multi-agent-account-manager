@@ -336,6 +336,7 @@
   let gesture;
   let pending;
   let cancelRowWait;
+  let iconProbe = null;
 
   // Local, in-memory evidence only. No DOM HTML, text, full URLs, cookies, storage, or network.
   const samples = [];
@@ -569,34 +570,59 @@
   function stalePending() {
     return pending && (pending.url !== location.href || performance.now() >= pending.expires);
   }
-  // Only after a native snapshot found ONE hamburger. A badge can
-  // intercept the icon hit and the button may point to an unmounted portal.
-  function conversationButton(x,y) {
-    if (pageKind() !== 'conversation-route') return null;
+  // Only after a native snapshot found ONE hamburger. Pixel evidence
+  // is a locator; the DOM must still attest an unobstructed, unique owner.
+  const historyName = /^(聊天记录|历史会话|对话历史|会话历史|sidebar menu|history|chats)$/i;
+  const explicitOtherName = /^(?:back|go back|close|dismiss|new chat|new conversation|profile|account|settings|delete|返回|返回上一页|关闭|新对话|新建对话|账户|账号|个人资料|设置|删除)$/i;
+  function explicitlyNotSidebar(el) {
+    return !knownControls.has(el.dataset.testid) && !knownSidebar(mapped(el)) &&
+      (explicitOtherName.test(label(el)) || closeLabels.has(label(el)) ||
+       el.matches('[aria-haspopup="listbox"],[aria-haspopup="tree"]'));
+  }
+  function conversationButton(x,y,hit) {
+    if (pageKind() !== 'conversation-route') return {control:null, veto:false};
     const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(el => {
       const r=el.getBoundingClientRect();
       return r.left>=0 && r.top>=0 && r.left+r.width/2<=76 && r.top+r.height/2<=122 &&
         r.width>=24 && r.width<=52 && r.height>=24 && r.height<=52 && clickable(el);
     });
-    if (buttons.length!==1) return null;
-    const b=buttons[0], r=b.getBoundingClientRect(), name=label(b);
+    iconProbe.rawButtons = Math.min(99,buttons.length);
+    if (!buttons.length) return {control:null,veto:false};
+    const remaining = buttons.filter(b => !explicitlyNotSidebar(b));
+    iconProbe.remainingButtons = Math.min(99,remaining.length);
+    // Only an explicitly named history owner can exclude proven unrelated
+    // siblings. An unknown button is never treated as a harmless sibling,
+    // and an anonymous owner still needs the original single-button gate.
+    if (remaining.length !== 1 || (buttons.length !== 1 && !historyName.test(label(remaining[0])))) {
+      iconProbe.reason = 'icon-ambiguous-button';
+      return {control:null,veto:true};
+    }
+    const b=remaining[0], r=b.getBoundingClientRect(), name=label(b);
     if (!isOpening(b) || b.closest(unrelated+',aside') ||
         b.querySelector('a,button,input,select,textarea,[role="button"]') ||
         b.matches('[aria-haspopup]:not([aria-haspopup="dialog"]):not([aria-haspopup="menu"])') ||
-        (name && !controlLabels.has(name) && !menuName.test(name) &&
-          !/^(聊天记录|历史会话|对话历史|会话历史|sidebar menu|history|chats)$/i.test(name)) ||
+        (name && !controlLabels.has(name) && !menuName.test(name) && !historyName.test(name)) ||
         /back|close|new.chat|profile|settings|delete/i.test(b.dataset.testid || '') ||
-        (b.innerText || '').trim().length>1 ||
-        x<r.left || x>r.right || y<r.top || y>r.bottom) return null;
-    return b;
+        (b.innerText || '').trim().length>1) {
+      iconProbe.reason = 'icon-owner-rejected';
+      return {control:null,veto:true};
+    }
+    const pointOwned = x>=r.left && x<=r.right && y>=r.top && y<=r.bottom && within(b,hit);
+    iconProbe.pointOwned = pointOwned;
+    iconProbe.reason = pointOwned ? 'icon-button-verified' : 'icon-hit-mismatch';
+    return {control:pointOwned ? b : null,veto:!pointOwned};
   }
   function checkedIcon(point) {
+    iconProbe = {reason:'icon-invalid-point', rawButtons:null, remainingButtons:null, pointOwned:false};
     if (!Array.isArray(point) || point.length!==2 || !point.every(v=>Number.isFinite(v) && v>0 && v<1)) return null;
     const x=point[0]*innerWidth, y=point[1]*innerHeight;
-    if (x>76 || y>122 || openers().length!==0) return null;
-    const button=conversationButton(x,y);
-    if (button) return button;
-    const owner=cornerOwner(hitAt(x,y));
+    if (x>76 || y>122) { iconProbe.reason='icon-outside-corner'; return null; }
+    if (openers().length!==0) { iconProbe.reason='icon-existing-openers'; return null; }
+    const hit=hitAt(x,y);
+    const button=conversationButton(x,y,hit);
+    if (button.control || button.veto) return button.control;
+    const owner=cornerOwner(hit);
+    iconProbe.reason='icon-owner-rejected';
     if (!owner || !isOpening(owner) || owner.closest('aside') ||
         owner.matches('[aria-haspopup="listbox"],[aria-haspopup="tree"]')) return null;
     // Do not turn a text chip, arbitrary tool, or form action into a menu
@@ -605,6 +631,8 @@
         (owner.textContent || '').trim().length > 1) return null;
     const r=owner.getBoundingClientRect();
     if (Math.abs(x-r.left-r.width/2)>r.width*.36 || Math.abs(y-r.top-r.height/2)>r.height*.36) return null;
+    iconProbe.reason='icon-corner-owner-verified';
+    iconProbe.pointOwned=true;
     return owner;
   }
   function issueOpen(iconPoint) {
@@ -786,7 +814,7 @@
     if (blocked()) return JSON.stringify({schema:1,blocked:true,page:pageKind()});
     if (armed && (performance.now()>=armed.until || armed.url!==location.href)) expireArm(armed);
     evidence('report-now');
-    const report = {schema:2,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,samples:samples.slice()};
+    const report = {schema:2,page:pageKind(),phase:attempt?.phase ?? null,armed:!!armed,iconProbe,samples:samples.slice()};
     while (report.samples.length > 1 && JSON.stringify(report).length > 18000) report.samples.shift();
     return JSON.stringify(report);
   };

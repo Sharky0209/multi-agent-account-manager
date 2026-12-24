@@ -855,12 +855,15 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   // or extra fields; keep only the structural protocol emitted by our bridge.
   private func projectMuseSidebarReport(_ value: Any?) -> [String: Any] {
     let allowedKeys: Set<String> = ["schema","page","phase","armed","samples","event","ms","blocked",
+      "iconProbe","reason","rawButtons","remainingButtons","pointOwned",
       "hits","rect","named","touchable","corner","glyph","svg","raster","pressed","menuCandidates","openingCandidates","taggedPanels","confirmedVisible","manualOrClickedControl",
       "tag","role","labelClass","testId","expanded","dataState","clickable","dims","hasAriaControls",
       "target","visible","conversationRows"]
     let literals: Set<String> = ["authentication-route","conversation-route","other-muse-route",
       "scope-or-deadline","visible-confirmed","awaiting-unique-control","single-click-issued",
       "blocked-authentication","awaiting-visible-rows","requested","gesture","report-now","manual-before",
+      "icon-invalid-point","icon-outside-corner","icon-existing-openers","icon-ambiguous-button",
+      "icon-owner-rejected","icon-button-verified","icon-hit-mismatch","icon-corner-owner-verified","icon-no-current-commit",
       "svg","path","canvas","img","nav","iframe","manual-outside","manual-down","manual-expired","manual-verified","manual-no-rows","manual-after-4400",
       "manual-click","manual-after-120","manual-after-480","manual-after-1400","manual-after-2800",
       "button","a","div","span","other","sidebar-structural","navigation","complementary","dialog",
