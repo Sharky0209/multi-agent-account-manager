@@ -1,0 +1,291 @@
+name: Sharky 0.9.27 · guarded IPA release
+on:
+  push:
+    branches: [sharky-release/027-auto-a5a9c38]
+permissions: {}
+concurrency: sharky-027-auto
+env:
+  GH_REPO: ${{ github.repository }}
+  SHA: a5a9c38b46295c1bd93e11ba1992ce09c666c490
+  REF: sharky-build/027-a5a9c38
+  TAG: v0.9.27-sharky
+jobs:
+  try1:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: '51772686466'
+          NEXT: 0
+          TRY: 1
+          MAC: macos-26
+        run: &monitorScript |
+          set -euo pipefail
+          api() { gh api "repos/$GH_REPO/$1" "${@:2}"; }
+          if [[ -z "$RUN" ]]; then
+            sleep "$(( NEXT > $(date +%s) ? NEXT - $(date +%s) : 0 ))"
+            test "$(api git/ref/heads/$REF --jq .object.sha)" = "$SHA"
+            test -z "$(api releases --jq '.[] | select(.tag_name=="v0.9.27-sharky") | .id')"
+            old=$(api "actions/workflows/sharky.yml/runs?branch=$REF&per_page=1" --jq '.workflow_runs[0].id')
+            gh workflow run sharky.yml -r "$REF" -f target=ios -f mac="$MAC"
+            for i in {1..20}; do
+              sleep 6
+              RUN=$(api "actions/workflows/sharky.yml/runs?branch=$REF&per_page=1" --jq '.workflow_runs[0].id')
+              if [[ "$RUN" != "$old" && "$RUN" =~ ^[0-9]+$ ]]; then break; fi
+            done
+            test "$RUN" != "$old"
+          fi
+          echo "Monitoring $RUN"
+          while true; do
+            api actions/runs/$RUN >run.json
+            jq -e '.head_sha==env.SHA and .head_branch==env.REF and .path==".github/workflows/sharky.yml"' run.json >/dev/null
+            if [[ $(jq -r .status run.json) == completed ]]; then break; fi
+            sleep 45
+          done
+          result=$(jq -r .conclusion run.json)
+          if [[ "$result" == success ]]; then echo "build=$RUN" >> "$GITHUB_OUTPUT"; exit 0; fi
+          test "$result" = failure
+          id=$(api actions/runs/$RUN/jobs | jq -er '.jobs[]|select(.conclusion=="failure" and (.name|startswith("iOS")) and (.steps|length)==0)|.id')
+          api check-runs/$id/annotations | jq -e 'any(.[]; .message|contains("job was not acquired by Runner"))'
+          if [[ "$TRY" == 12 ]]; then echo "::error::Runner capacity exhausted"; exit 1; fi
+          start=$(date -d "$(jq -r .created_at run.json)" +%s)
+          echo "next=$((start+1800))" >> "$GITHUB_OUTPUT"
+  try2:
+    needs: try1
+    if: needs.try1.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try1.outputs.next }}
+          TRY: 2
+          MAC: macos-15-intel
+        run: *monitorScript
+  try3:
+    needs: try2
+    if: needs.try2.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try2.outputs.next }}
+          TRY: 3
+          MAC: macos-15
+        run: *monitorScript
+  try4:
+    needs: try3
+    if: needs.try3.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try3.outputs.next }}
+          TRY: 4
+          MAC: macos-26
+        run: *monitorScript
+  try5:
+    needs: try4
+    if: needs.try4.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try4.outputs.next }}
+          TRY: 5
+          MAC: macos-15-intel
+        run: *monitorScript
+  try6:
+    needs: try5
+    if: needs.try5.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try5.outputs.next }}
+          TRY: 6
+          MAC: macos-15
+        run: *monitorScript
+  try7:
+    needs: try6
+    if: needs.try6.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try6.outputs.next }}
+          TRY: 7
+          MAC: macos-26
+        run: *monitorScript
+  try8:
+    needs: try7
+    if: needs.try7.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try7.outputs.next }}
+          TRY: 8
+          MAC: macos-15-intel
+        run: *monitorScript
+  try9:
+    needs: try8
+    if: needs.try8.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try8.outputs.next }}
+          TRY: 9
+          MAC: macos-15
+        run: *monitorScript
+  try10:
+    needs: try9
+    if: needs.try9.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try9.outputs.next }}
+          TRY: 10
+          MAC: macos-26
+        run: *monitorScript
+  try11:
+    needs: try10
+    if: needs.try10.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try10.outputs.next }}
+          TRY: 11
+          MAC: macos-15-intel
+        run: *monitorScript
+  try12:
+    needs: try11
+    if: needs.try11.outputs.next != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 145
+    permissions: {actions: write, checks: read, contents: read}
+    outputs:
+      next: ${{ steps.monitor.outputs.next }}
+      build: ${{ steps.monitor.outputs.build }}
+    steps:
+      - id: monitor
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ''
+          NEXT: ${{ needs.try11.outputs.next }}
+          TRY: 12
+          MAC: macos-15
+        run: *monitorScript
+  publish:
+    needs: [try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12]
+    if: always() && !cancelled() && contains(needs.*.result, 'success')
+    runs-on: ubuntu-24.04
+    permissions: {actions: read, contents: write}
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ needs.try1.outputs.build || needs.try2.outputs.build || needs.try3.outputs.build || needs.try4.outputs.build || needs.try5.outputs.build || needs.try6.outputs.build || needs.try7.outputs.build || needs.try8.outputs.build || needs.try9.outputs.build || needs.try10.outputs.build || needs.try11.outputs.build || needs.try12.outputs.build }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$RUN" ]]; then exit 1; fi
+          test "$(gh run view "$RUN" --json headSha,conclusion --jq '.headSha+" "+.conclusion')" = "$SHA success"
+          digest=$(gh run view "$RUN" --json jobs --jq '.jobs[].steps[].name'|sed -n 's/^Upload IPA · SHA256 //p')
+          [[ $digest =~ ^[a-f0-9]{64}$ ]]
+          gh run download "$RUN" -n sharky-ios-unsigned-ipa
+          echo "$digest  Sharky-unsigned.ipa" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          unzip -tq Sharky-unsigned.ipa
+          python - <<'PY'
+          import plistlib, zipfile, re
+          with zipfile.ZipFile('Sharky-unsigned.ipa') as z:
+              p,=[f for f in z.namelist() if re.fullmatch('Payload/[^/]+[.]app/Info.plist',f)]
+              assert plistlib.loads(z.read(p))['CFBundleShortVersionString']=='0.9.27'
+              assert not any('_CodeSignature/' in f or 'embedded.mobileprovision' in f for f in z.namelist())
+          PY
+          test -z "$(gh api repos/$GH_REPO/git/matching-refs/tags/$TAG --jq '.[].ref')"
+          gh release create "$TAG" --draft --target "$SHA" --title "Sharky $TAG · iOS" --notes "未签名 IPA。改进 Muse 旁聊右滑时的菜单图标命中验证与诊断。离线回归通过，真机待验收。" Sharky-unsigned.ipa SHA256SUMS.txt
+          gh release download "$TAG" -D verify
+          cmp verify/Sharky-unsigned.ipa Sharky-unsigned.ipa
+          cmp verify/SHA256SUMS.txt SHA256SUMS.txt
+          gh release edit "$TAG" --draft=false
+          curl -fsSL --retry 6 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/Sharky-unsigned.ipa" -o public.ipa
+          cmp public.ipa Sharky-unsigned.ipa
+          { wc -c public.ipa; cat SHA256SUMS.txt; } >> "$GITHUB_STEP_SUMMARY"
