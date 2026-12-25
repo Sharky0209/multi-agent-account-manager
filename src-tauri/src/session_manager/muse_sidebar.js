@@ -228,7 +228,7 @@
   }
   function isAction(el) {
     return !el.closest('[disabled],[aria-disabled="true"],[inert],article,form,[contenteditable="true"]') &&
-      (el.matches(actionRow) || typeof el.onclick === 'function' || getComputedStyle(el).cursor === 'pointer' ||
+      (el.matches(actionRow+', [tabindex="-1"][aria-current], [role="listitem"][tabindex]') || typeof el.onclick === 'function' || getComputedStyle(el).cursor === 'pointer' ||
         getComputedStyle(el).touchAction === 'manipulation');
   }
   function conversationItems(panel) {
@@ -249,14 +249,18 @@
     if ([...rows].some(r=>drawable(r) && geometry(r).x >= 12)) return [...rows];
     // The Chinese mobile sheet uses a clickable main row followed by a
     // side-chat heading. Search, a title, a loading mask or + alone is not a row.
-    const words = [...panel.querySelectorAll('button,span,div,p,h2,h3,[role="heading"]')]
-      .filter(el => el.childElementCount < 2 && el.childNodes.length > 0 && el.childNodes.length < 6);
-    if (!words.some(el => sideTitle.test(caption(el)) && drawable(el))) return [...rows];
+    const words = [...panel.querySelectorAll('button,span,div,p,h2,h3,li,strong,label,[role="heading"],[role="button"]')];
+    // React rows can put the title, timestamp and actions into one div.
+    // Match direct text independently of those siblings.
+    const titled=(el,re)=>re.test(caption(el)) || re.test(label(el)) ||
+      [...el.childNodes].some(n=>n.nodeType===3 && re.test(n.data.trim()));
+    if (!words.some(el => titled(el,sideTitle) && drawable(el))) return [...rows];
     for (const word of words) {
-      if (!mainTitle.test(caption(word))) continue;
+      if (!titled(word,mainTitle)) continue;
       for (let el = word; el && el !== panel; el = el.parentElement) {
         const rect = el.getBoundingClientRect();
-        if (isAction(el) && localAnchor(el) && rect.width >= 64 && rect.height <= 104) {
+        if (isAction(el) &&
+            localAnchor(el) && rect.width >= 64 && rect.height <= 104) {
           rows.add(el);
           break;
         }
@@ -326,10 +330,8 @@
       const { x, y, box } = geometry(el);
       if (!isAction(el) || !drawable(el) || x < 12 || y < 12 ||
           getComputedStyle(el).pointerEvents === 'none') return false;
-      const onTop = hitAt(
-        (Math.max(0,box.left) + Math.min(innerWidth,box.right)) / 2,
-        (Math.max(0,box.top) + Math.min(innerHeight,box.bottom)) / 2);
-      return within(el,onTop);
+      const left=Math.max(0,box.left), top=Math.max(0,box.top);
+      return [.5,.25,.75].some(f=>within(el,hitAt(left+x*f,top+y/2)));
     });
   }
 
@@ -581,13 +583,31 @@
       (explicitOtherName.test(label(el)) || closeLabels.has(label(el)) ||
        el.matches('[aria-haspopup="listbox"],[aria-haspopup="tree"]'));
   }
-  function conversationButton(x,y,hit) {
-    if (pageKind() !== 'conversation-route') return {control:null, veto:false};
-    const buttons = [...document.querySelectorAll('button,[role="button"]')].filter(el => {
+  function cornerButtons() {
+    return [...document.querySelectorAll('button,[role="button"]')].filter(el => {
       const r=el.getBoundingClientRect();
       return r.left>=0 && r.top>=0 && r.left+r.width/2<=76 && r.top+r.height/2<=122 &&
         r.width>=24 && r.width<=52 && r.height>=24 && r.height<=52 && clickable(el);
     });
+  }
+  // Pin the snapshot to the actual element, never the first bars in a
+  // screen-sized header. The snapshot itself is never passed to the page.
+  let snapshotOwner;
+  Object.defineProperty(window,'__sharkySidebarIconBox',{value:(nonce,id,url)=>{
+    if (!documentNonce || nonce!==documentNonce || !nativeOwns(id,url,'committed') ||
+        !iconScope || iconScope.request!==id || url!==location.href || blocked() ||
+        pageKind()!=='conversation-route') return null;
+    const buttons=cornerButtons();
+    if (buttons.length!==1) return null;
+    const b=buttons[0], r=b.getBoundingClientRect();
+    if (explicitlyNotSidebar(b) || !isOpening(b) || !b.querySelector('svg') ||
+        r.width<28 || r.width>40 || r.height<28 || r.height>40) return null;
+    snapshotOwner={id,b,name:label(b)};
+    return [r.left/innerWidth,r.top/innerHeight,r.width/innerWidth,r.height/innerHeight];
+  }});
+  function conversationButton(x,y,hit) {
+    if (pageKind() !== 'conversation-route') return {control:null, veto:false};
+    const buttons=cornerButtons();
     iconProbe.rawButtons = Math.min(99,buttons.length);
     if (!buttons.length) return {control:null,veto:false};
     const remaining = buttons.filter(b => !explicitlyNotSidebar(b));
@@ -608,7 +628,17 @@
       iconProbe.reason = reason;
       return {control:null,veto:true};
     };
-    if (!iconProbe.pointOwned) return reject('icon-hit-mismatch');
+    if (snapshotOwner && (snapshotOwner.b!==b || snapshotOwner.name!==name))
+      return reject('icon-owner-changed');
+    const liveGlyph=b.querySelector('svg');
+    const g=liveGlyph?.getBoundingClientRect();
+    // If the header moved between frames, require independent DOM bar
+    // geometry and a clear current center. A masked point is always a veto.
+    const recentered=!inside(r) && buttons.length===1 && name && g &&
+      !hit?.closest(trigger+','+unrelated) && r.left<=24 && r.top<=36 &&
+      g.width>=18 && g.width<=30 && g.height>=18 && g.height<=30 &&
+      within(b,hitAt(g.left+g.width/2,g.top+g.height/2)) && hasMenuGlyph(b);
+    if (!iconProbe.pointOwned && !recentered) return reject('icon-hit-mismatch');
     if (!isOpening(b) || b.closest(unrelated+',aside') ||
         b.querySelector('a,button,input,select,textarea,[role="button"]'))
       return reject('icon-unsafe-context');
@@ -627,7 +657,7 @@
       [...b.querySelectorAll('svg')].some(svg=>{
         const g=svg.getBoundingClientRect();
         return getComputedStyle(svg).visibility==='visible' && Number(getComputedStyle(svg).opacity)>0 && g.width>=16 && g.width<=32 && g.height>=16 && g.height<=32 &&
-          inside(g) && Math.abs(g.left+g.width/2-r.left-r.width/2)<=4 &&
+          (inside(g) || recentered) && Math.abs(g.left+g.width/2-r.left-r.width/2)<=4 &&
           Math.abs(g.top+g.height/2-r.top-r.height/2)<=4 &&
           within(b,hitAt(g.left+g.width/2,g.top+g.height/2));
       });
@@ -644,7 +674,7 @@
           return reject('icon-text-action');
       }
     }
-    iconProbe.reason=known || !name ? 'icon-button-verified' : 'icon-svg-verified';
+    iconProbe.reason=recentered ? 'icon-live-glyph' : known || !name ? 'icon-button-verified' : 'icon-svg-verified';
     return {control:b,veto:false};
   }
   function checkedIcon(point) {
@@ -673,6 +703,7 @@
   function commitOpen(request) {
     // An asynchronous screenshot is valid only for this committed page
     // request, never a cancelled gesture or the next same-document URL.
+    snapshotOwner = undefined;
     iconProbe = null;
     const status = issueOpen(undefined,request);
     iconScope = status === 0 ? {request,url:location.href,expires:performance.now()+4700} : undefined;
@@ -766,7 +797,20 @@
       if (stalePending()) pending = undefined;
       return commitOpen(request);
     }
-    if (action === 'open') return issueOpen(undefined,request);
+    if (action === 'open') {
+      // A crop can lack sufficient contrast. Permit a live SVG hamburger
+      // only for the same scoped, unobstructed button measured before capture.
+      if (snapshotOwner && snapshotOwner.id===request && iconScope?.request===request &&
+          iconScope.url===location.href && performance.now()<iconScope.expires) {
+        const {b}=snapshotOwner;
+        if (b.isConnected && clickable(b) && hasMenuGlyph(b)) {
+          const r=b.getBoundingClientRect();
+          iconScope=undefined;
+          return issueOpen([(r.left+r.width/2)/innerWidth,(r.top+r.height/2)/innerHeight],request);
+        }
+      }
+      return issueOpen(undefined,request);
+    }
     if (action === 'icon') {
       // A repeated callback of this owner is read-only while its shot is pending.
       if (pending && pending.request === request && !stalePending()) return issueOpen(startPoint,request);

@@ -6,7 +6,7 @@ export function installGroupSwipe(
   makeUnderlay: () => HTMLElement,
   settled: (exit: boolean) => void,
 ): () => boolean {
-  let candidate: { id: number; x: number; y: number; front: HTMLElement } | undefined;
+  let candidate: { id: number; x: number; y: number; started: number; peak: number; front: HTMLElement } | undefined;
   let drag: { front: HTMLElement; back: HTMLElement; width: number } | undefined;
   let settling = false;
   let suppressClick = false;
@@ -53,7 +53,7 @@ export function installGroupSwipe(
     if (drag || ev.button !== 0 || !(target instanceof Element) || target.closest(controls)) return;
     const front = target.closest<HTMLElement>(".wx-mobile.sharky-group-screen");
     if (!front || !canStart() || window.getSelection()?.isCollapsed === false) return;
-    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, front };
+    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, started: ev.timeStamp, peak: 0, front };
   }, true);
 
   root.addEventListener("pointermove", (ev) => {
@@ -62,8 +62,8 @@ export function installGroupSwipe(
     const dx = ev.clientX - x;
     const dy = Math.abs(ev.clientY - y);
     if (!drag) {
-      if (Math.max(Math.abs(dx), dy) < 9) return;
-      if (dx <= dy * 1.25 || !front.isConnected || !canStart() || window.getSelection()?.isCollapsed === false) {
+      if (Math.max(Math.abs(dx), dy) < 6) return;
+      if (dx <= dy * 1.1 || !front.isConnected || !canStart() || window.getSelection()?.isCollapsed === false) {
         candidate = undefined;
         return;
       }
@@ -74,13 +74,17 @@ export function installGroupSwipe(
       suppressClick = true;
     }
     ev.preventDefault();
+    candidate.peak = Math.max(candidate.peak, dx);
     offset(dx);
   }, { passive: false, capture: true });
 
   root.addEventListener("pointerup", ev => {
     if (candidate?.id !== ev.pointerId) return;
-    // Do not use fling velocity. Exactly halfway is still a cancelled gesture.
-    finish(Boolean(drag && ev.clientX - candidate.x > drag.width / 2));
+    const dx = ev.clientX - candidate.x;
+    const elapsed = Math.max(1, ev.timeStamp - candidate.started);
+    const flick = dx >= 48 && dx / elapsed >= 0.45;
+    const reversed = candidate.peak - dx > 16;
+    finish(Boolean(drag && !reversed && (dx >= Math.min(120, drag.width * 0.26) || flick)));
   }, true);
   for (const name of ["pointercancel", "lostpointercapture"] as const) {
     root.addEventListener(name, ev => {

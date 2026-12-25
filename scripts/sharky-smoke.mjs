@@ -176,10 +176,10 @@ async function checkSwipe(page) {
     await end(cancel);
     await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
   };
-  await swipe(166, false, true);
+  await swipe(40, false, true);
   assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
   await page.setViewportSize({ width: 392, height: 852 });
-  await swipe(196);
+  await swipe(46);
   assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
   await page.setViewportSize({ width: 393, height: 852 });
   await swipe(232, true);
@@ -192,7 +192,7 @@ async function checkSwipe(page) {
   await end();
   await page.waitForFunction(() => document.querySelector(".group-target-chips").scrollLeft > 0);
   assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
-  await swipe(230);
+  await swipe(110);
   await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);
   await page.locator('[data-select-group-id="coast"]').first().click();

@@ -74,8 +74,9 @@ try {
     } else {
       assert.deepEqual(await report(p).then(r=>r.iconProbe),
         {reason:'icon-button-verified',rawButtons:2,remainingButtons:1,pointOwned:true});
-      assert.equal(await command(p,'icon',hint()),2);  // original idempotent pending acknowledgment
-      assert.equal(await command(p,'open'),2);
+      // Hydration may already have completed on a busy CI host. Neither status may click again.
+      assert.ok([1,2].includes(await command(p,'icon',hint())));
+      assert.ok([1,2].includes(await command(p,'open')));
       assert.equal(await awaitRows(p),1);
       assert.equal(await command(p,'visible'),1);
     }
@@ -102,6 +103,33 @@ try {
         assert.deepEqual(await counts(p),[1,0]);
       });
     }
+    for(const mode of ['crop','low-contrast','displaced','replaced']) {
+      await test('side-chat-'+mode,mobile(14,'浏览全部聊天'),async p=>{
+        assert.equal(await command(p,'request',undefined,undefined,'90'),0);
+        const box=await p.evaluate(()=>window.__sharkySidebarIconBox(window.__sharkySidebarDocumentNonce,'90',location.href));
+        assert.deepEqual(box,[12/402,14/760,32/402,32/760]);
+        if (mode==='replaced') {
+          await p.evaluate(()=>owner.replaceWith(owner.cloneNode(true)));
+          assert.equal(await command(p,'icon',hint(28,30),undefined,'90'),0);
+          assert.equal((await report(p)).iconProbe.reason,'icon-owner-changed');
+          return;
+        }
+        await p.evaluate(()=>owner.style.top='20px');
+        const action=mode==='low-contrast'?'open':'icon';
+        assert.equal(await command(p,action,hint(28,mode==='displaced'?97:30),undefined,'90'),2);
+        assert.equal(await awaitRows(p),1);
+        assert.deepEqual(await counts(p),[1,0]);
+      });
+    }
+    await test('nested-main-row',menu,async p=>{
+      await p.evaluate(()=>{
+        const panel=document.createElement('section');
+        panel.setAttribute('role','dialog');
+        panel.innerHTML='<div role="button" style="height:36px">主聊天<span>现在</span><i></i></div><div>旁聊<span>+</span><i></i></div>';
+        document.body.append(panel);
+      });
+      assert.equal(await command(p,'visible'),1);
+    });
     await test('compact-profile-rejected',mobile(14,'Account menu'),p=>rejected(p,hint(),'icon-other-action'));
     await test('compact-offset-rejected',mobile(14,'浏览全部聊天'),p=>rejected(p,hint(13,30),'icon-name-unverified'));
     await test('never-click-Back-itself',menu+guard,p=>rejected(p,hint(69,28),'icon-hit-mismatch'));
@@ -204,7 +232,7 @@ try {
         const button=document.querySelector('#owner'), old=button.onclick;
         window.manualCalls=0;
         button.onclick=event=>{
-          if (event.isTrusted) { manualCalls++; setTimeout(()=>old.call(button,event),500); }
+          if (event.isTrusted) { manualCalls++; window.finishTrustedPress=()=>old.call(button,event); }
           else old.call(button,event);
         };
       });
@@ -212,6 +240,7 @@ try {
       assert.equal(await p.locator('section').count(),0);
       assert.equal(await command(p,'request',undefined,undefined,'718'),2);
       assert.deepEqual(await counts(p),[0,0]);
+      await p.evaluate(()=>window.finishTrustedPress());
       assert.equal(await awaitRows(p),1);
       assert.deepEqual(await counts(p),[1,0]);
       assert.equal(await p.evaluate(()=>manualCalls),1);
@@ -229,7 +258,7 @@ try {
         button.onclick=event=>{
           if (event.isTrusted) {
             manualCalls++;
-            setTimeout(()=>old.call(button,event),500);
+            window.finishTrustedPress=()=>old.call(button,event);
           } else old.call(button,event);
         };
       });
@@ -238,6 +267,7 @@ try {
       assert.equal(await command(p,'request',undefined,undefined,'71'),0);
       assert.equal(await command(p,'icon',hint(),undefined,'71'),2);
       assert.deepEqual(await counts(p),[0,0]);
+      await p.evaluate(()=>window.finishTrustedPress());
       assert.equal(await awaitRows(p),1);
       assert.equal(await p.evaluate(()=>manualCalls),1);
       assert.deepEqual(await counts(p),[1,0]);

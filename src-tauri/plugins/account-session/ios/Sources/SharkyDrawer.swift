@@ -396,11 +396,31 @@ private let museSidebarProbe = #"""
       } else if status == 0, (action == "request" || action == "finish"), let web = self.officialPage {
         // Only when the DOM has no unique opener. A late callback cannot
         // activate another document or a newly selected account.
-        SharkyMenuIcon.locate(in: web) { [weak self, weak web] point in
+        guard let nonce = self.officialDocumentNonce, let request = self.officialBridgeRequest else {
+          self.finishOfficial(id, opened: false)
+          return
+        }
+        let lookup = "window.__sharkySidebarIconBox?.('\(nonce)','\(request)',location.href)"
+        Self.evaluate(lookup, on: web) { [weak self, weak web] value, _ in
           guard let self = self, let web = web, self.probing, self.requestId == id,
-                self.page?() === web, self.officialPage === web, web.url == self.officialURL else { return }
-          self.officialEvidence["cornerBars"] = point != nil
-          self.openOfficial(id, action: point == nil ? "open" : "icon", remaining: remaining, icon: point)
+                self.officialPage === web, web.url == self.officialURL else { return }
+          var crop: CGRect?
+          if let box = value as? [NSNumber], box.count == 4 {
+            let size = web.bounds.size
+            let rect = CGRect(x: CGFloat(box[0].doubleValue) * size.width, y: CGFloat(box[1].doubleValue) * size.height,
+                              width: CGFloat(box[2].doubleValue) * size.width, height: CGFloat(box[3].doubleValue) * size.height)
+            if rect.minX >= 0 && rect.minY >= 0 && rect.maxX <= 104 && rect.maxY <= 148 &&
+               rect.width >= 26 && rect.width <= 48 && rect.height >= 26 && rect.height <= 48 {
+              crop = rect
+            }
+          }
+          self.officialEvidence["buttonCrop"] = crop != nil
+          SharkyMenuIcon.locate(in: web, region: crop) { [weak self, weak web] point in
+            guard let self = self, let web = web, self.probing, self.requestId == id,
+                  self.page?() === web, self.officialPage === web, web.url == self.officialURL else { return }
+            self.officialEvidence["cornerBars"] = point != nil
+            self.openOfficial(id, action: point == nil ? "open" : "icon", remaining: remaining, icon: point)
+          }
         }
       } else if status == 0 && remaining > 0 {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in

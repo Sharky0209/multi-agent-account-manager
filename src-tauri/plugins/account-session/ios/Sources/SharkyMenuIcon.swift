@@ -16,24 +16,26 @@ enum SharkyMenuIcon {
     var y: Int { (top + bottom) / 2 }
   }
 
-  @MainActor static func locate(in page: WKWebView, completion: @escaping (CGPoint?) -> Void) {
+  @MainActor static func locate(in page: WKWebView, region: CGRect? = nil, completion: @escaping (CGPoint?) -> Void) {
     let size = page.bounds.size
     guard size.width >= 150, size.height >= 150, !page.scrollView.isZooming else {
       completion(nil)
       return
     }
     let config = WKSnapshotConfiguration()
-    config.rect = CGRect(x: 0, y: 0, width: 96, height: 132)
+    let crop = region ?? CGRect(x: 0, y: 0, width: 96, height: 132)
+    config.rect = crop
     config.afterScreenUpdates = true
     page.takeSnapshot(with: config) { [weak page] image, _ in
       guard page?.bounds.size == size, let pixels = image?.cgImage,
-            let p = center(pixels, width: 96, height: 132) else { completion(nil); return }
-      completion(CGPoint(x: p.x / size.width, y: p.y / size.height))
+            let p = center(pixels, width: Int(crop.width.rounded()), height: Int(crop.height.rounded())) else { completion(nil); return }
+      let point = region == nil ? p : CGPoint(x: crop.midX, y: crop.midY)
+      completion(CGPoint(x: point.x / size.width, y: point.y / size.height))
     }
   }
 
   static func center(_ image: CGImage, width w: Int, height h: Int) -> CGPoint? {
-    guard w >= 32, h >= 32 else { return nil }
+    guard w >= 26, h >= 26 else { return nil }
     var rgba = [UInt8](repeating: 0, count: w*h*4)
     let drawn = rgba.withUnsafeMutableBytes { buffer -> Bool in
       let bitmap = CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.premultipliedLast.rawValue
