@@ -161,7 +161,7 @@ async function checkSwipe(page) {
   for (const y of [407, 388, 343, 299]) await move(55, y);
   await end();
   assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
-  const swipe = async (dx, cancel = false, capture = false) => {
+  const swipe = async (dx, cancel = false, capture = false, release = dx) => {
     const original = await page.locator(".sharky-group-screen").boundingBox();
     const input = await page.locator("#group-chat-input").boundingBox();
     await start(53, 425);
@@ -173,6 +173,7 @@ async function checkSwipe(page) {
     assert.equal(rect.height, original.height);
     assert.equal((await page.locator("#group-chat-input").boundingBox()).y, input.y);
     if (capture) await shot(page, "mobile-swipe");
+    if (release !== dx) await move(53 + release, 425);
     await end(cancel);
     await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
   };
@@ -192,6 +193,12 @@ async function checkSwipe(page) {
   await end();
   await page.waitForFunction(() => document.querySelector(".group-target-chips").scrollLeft > 0);
   assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
+  await swipe(196, false, false, 50);
+  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  await swipe(196, false, true, 166);
+  await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
+  await page.locator('[data-select-group-id="coast"]').first().click();
+  await page.waitForSelector("#group-chat-input");
   await swipe(110);
   await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);

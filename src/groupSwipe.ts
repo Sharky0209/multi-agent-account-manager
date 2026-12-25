@@ -6,7 +6,7 @@ export function installGroupSwipe(
   makeUnderlay: () => HTMLElement,
   settled: (exit: boolean) => void,
 ): () => boolean {
-  let candidate: { id: number; x: number; y: number; started: number; peak: number; front: HTMLElement } | undefined;
+  let candidate: { id: number; x: number; y: number; started: number; last: number; armed: boolean; peak: number; front: HTMLElement } | undefined;
   let drag: { front: HTMLElement; back: HTMLElement; width: number } | undefined;
   let settling = false;
   let suppressClick = false;
@@ -15,17 +15,21 @@ export function installGroupSwipe(
   function offset(dx: number) {
     if (!drag) return;
     const x = Math.max(0, Math.min(dx, drag.width));
+    drag.back.style.setProperty("--edge-x", x + "px");
+    drag.back.style.setProperty("--edge-alpha", String(Math.min(1, x / 100)));
     drag.front.style.transform = "translate3d(" + x + "px,0,0)";
     drag.back.style.setProperty("--swipe-shade", String(0.26 * (1 - x / drag.width)));
   }
 
-  function finish(exit: boolean) {
+  function finish(exit: boolean, reason = "interrupted") {
+    if (import.meta.env.DEV && drag && !settling) console.debug("group swipe", reason, candidate?.last);
     candidate = undefined;
     if (!drag || settling) return;
     settling = true;
     const { front, back, width } = drag;
     const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190;
     front.style.transition = "transform " + duration + "ms cubic-bezier(.19,.7,.26,1)";
+    back.classList.add("swipe-settling");
     offset(exit ? width : 0);
     function cleanup() {
       if (drag?.back !== back) return;
@@ -53,7 +57,7 @@ export function installGroupSwipe(
     if (drag || ev.button !== 0 || !(target instanceof Element) || target.closest(controls)) return;
     const front = target.closest<HTMLElement>(".wx-mobile.sharky-group-screen");
     if (!front || !canStart() || window.getSelection()?.isCollapsed === false) return;
-    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, started: ev.timeStamp, peak: 0, front };
+    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, started: ev.timeStamp, last: 0, armed: false, peak: 0, front };
   }, true);
 
   root.addEventListener("pointermove", (ev) => {
@@ -74,21 +78,26 @@ export function installGroupSwipe(
       suppressClick = true;
     }
     ev.preventDefault();
+    candidate.last = dx;
     candidate.peak = Math.max(candidate.peak, dx);
+    const threshold = Math.min(120, drag.width * 0.26);
+    candidate.armed = dx >= threshold || (candidate.armed && dx >= threshold * .55);
     offset(dx);
   }, { passive: false, capture: true });
 
   root.addEventListener("pointerup", ev => {
     if (candidate?.id !== ev.pointerId) return;
-    const dx = ev.clientX - candidate.x;
+    // Some WebViews report the origin at release. Keep the last drag sample.
+    const dx = ev.clientX === 0 && ev.clientY === 0 ? candidate.last : ev.clientX - candidate.x;
+    const threshold = Math.min(120, (drag?.width ?? Infinity) * .26);
     const elapsed = Math.max(1, ev.timeStamp - candidate.started);
-    const flick = dx >= 48 && dx / elapsed >= 0.45;
-    const reversed = candidate.peak - dx > 16;
-    finish(Boolean(drag && !reversed && (dx >= Math.min(120, drag.width * 0.26) || flick)));
+    const flick = dx >= 48 && dx / elapsed >= .45 && dx >= candidate.peak - 12;
+    const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .55 : flick);
+    finish(exit, exit ? "commit" : "short-or-retracted");
   }, true);
   for (const name of ["pointercancel", "lostpointercapture"] as const) {
     root.addEventListener(name, ev => {
-      if (candidate?.id === ev.pointerId && (name === "pointercancel" || ev.target === root)) finish(false);
+      if (candidate?.id === ev.pointerId && (name === "pointercancel" || ev.target === root)) finish(false, name);
     }, true);
   }
   root.addEventListener("click", ev => {

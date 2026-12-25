@@ -205,7 +205,14 @@
     return named;
   }
   const isOpening = el => !closeLabels.has(label(el)) && el.getAttribute('aria-expanded') !== 'true';
+  const hatchHeader = '[data-testid="hatch-chat-leading-controls"]';
   function openers() {
+    // Muse renders Back to main chat beside the switcher on thread routes.
+    // A hidden or ambiguous switcher must never redirect activation to Back.
+    if (document.querySelector(hatchHeader)) {
+      return [...document.querySelectorAll(hatchHeader + ' button[data-testid="hatch-chat-switcher-trigger"]')]
+        .filter(el => !el.closest(unrelated) && isOpening(el) && clickable(el));
+    }
     const remembered = learnedOpener();
     if (remembered) return [remembered];
     const named = controls().filter(el => isOpening(el) && clickable(el));
@@ -233,6 +240,11 @@
   }
   function conversationItems(panel) {
     const rows = new Set();
+    if (panel.matches('[role="dialog"]') && panel.querySelector('[data-testid="hatch-chat-search-toolbar"]')) {
+      for (const row of panel.querySelectorAll('[data-testid="hatch-thread-row"][role="button"]')) {
+        if (isAction(row)) rows.add(row);
+      }
+    }
     for (const el of panel.querySelectorAll(idRow + ',a[href]')) {
       if (el.tagName === 'A') {
         try {
@@ -597,6 +609,7 @@
     if (!documentNonce || nonce!==documentNonce || !nativeOwns(id,url,'committed') ||
         !iconScope || iconScope.request!==id || url!==location.href || blocked() ||
         pageKind()!=='conversation-route') return null;
+    if (document.querySelector(hatchHeader)) return null;
     const buttons=cornerButtons();
     if (buttons.length!==1) return null;
     const b=buttons[0], r=b.getBoundingClientRect();
@@ -683,6 +696,7 @@
     const x=point[0]*innerWidth, y=point[1]*innerHeight;
     if (x>76 || y>122) { iconProbe.reason='icon-outside-corner'; return null; }
     if (openers().length!==0) { iconProbe.reason='icon-existing-openers'; return null; }
+    if (document.querySelector(hatchHeader)) return null;
     const hit=hitAt(x,y);
     const button=conversationButton(x,y,hit);
     if (button.control || button.veto) return button.control;

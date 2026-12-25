@@ -38,5 +38,28 @@ try {
   assert.equal(await p.evaluate(()=>opens),4);
   await p.locator('a').first().click();
   assert.equal(new URL(p.url()).pathname,'/chat/main');
+  // Sanitized Rio header and portal. Back and the switcher coexist on threads.
+  await p.route('https://muse.ai/thread/fixture', r => r.fulfill({contentType:'text/html',body:`
+    <style>body{margin:0}header{display:flex;gap:8px;padding:12px}button{width:32px;height:32px}
+    section{position:fixed;inset:0 auto 0 0;width:302px;background:white}
+    [role=button]{width:278px;height:36px;margin:12px}</style>
+    <header data-testid="hatch-chat-leading-controls">
+      <button aria-label="Back to main chat" onclick="backs++"><svg width="24" height="24"></svg></button>
+      <button data-testid="hatch-chat-switcher-trigger" style="width:36px;height:36px"><svg width="24" height="24"></svg></button>
+    </header>
+    <script>
+      window.backs=window.opens=0;
+      document.querySelector('button:last-child').onclick=()=>{
+        opens++;
+        document.body.insertAdjacentHTML('beforeend','<section role="dialog"><div data-testid="hatch-chat-search-toolbar"></div><div role="button" data-testid="hatch-thread-row" tabindex="0">Fixture</div></section>');
+      };
+    </script>`}));
+  await p.goto('https://muse.ai/thread/fixture');
+  await p.addScriptTag({path:process.env.SHARKY_SIDEBAR||'src-tauri/src/session_manager/muse_sidebar.js'});
+  assert.equal(await send('start',[.5,.5]),0);
+  assert.equal(await send('finish'),2);
+  assert.equal(await send('visible'),1);
+  assert.equal(await send('request'),1);
+  assert.deepEqual(await p.evaluate(()=>[opens,backs]),[1,0]);
   console.log('PASS: three origins, delayed rows, no second toggle, manual overlap, back guard, row navigation');
 } finally { await browser.close(); }
