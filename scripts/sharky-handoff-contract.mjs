@@ -9,7 +9,7 @@ for (const path of ["/work/handoff", "/work/{operation_id}", "/work/{operation_i
   assert.ok(docs.includes(path), `missing documented endpoint ${path}`);
 }
 for (const action of ["handoff", "work-status", "work-complete"]) {
-  assert.match(rust, new RegExp(`action === "${action}"`));
+  assert.match(rust, new RegExp(`action == "${action}"`));
 }
 for (const field of ["operation_id", "task_card_id", "target_account_id", "instruction"]) {
   assert.match(rust, new RegExp(`p\\["${field}"\\]`));
