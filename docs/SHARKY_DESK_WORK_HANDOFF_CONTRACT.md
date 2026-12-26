@@ -67,3 +67,14 @@ expose the same operation so the mobile client can independently read it back.
 - HTTP timeout leaves state `unknown` and never replays automatically
 - a real desktop and a real iPhone verify the complete chain
 
+## Existing desktop workbench mapping
+
+The installed Sharky workbench already has a guarded Muse handoff path. Its
+current local contract uses `participantId`, `conversationId`, `stateDir`,
+`resultFile`, and a prompt sent through the verified Muse CLI. The mobile API
+adapter must map the HTTP operation to that path rather than create a second
+Muse sender. The adapter must preserve the target account identity, the
+operation ID, the result file, and the existing no-replay guard. A successful
+HTTP response means only that the workbench accepted the handoff. Completion
+still requires the existing Muse receipt and a Desk snapshot readback.
+
