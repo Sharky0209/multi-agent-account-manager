@@ -1,0 +1,30 @@
+name: Sharky handoff contract
+
+on:
+  pull_request:
+    paths:
+      - "src/**"
+      - "src-tauri/src/**"
+      - "docs/SHARKY_DESK_WORK_HANDOFF_CONTRACT.md"
+      - "scripts/sharky-handoff-contract.mjs"
+      - "package*.json"
+      - ".github/workflows/sharky-handoff-contract.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: dtolnay/rust-toolchain@stable
+      - run: npm ci
+      - run: npm run build
+      - run: node scripts/sharky-handoff-contract.mjs
+      - run: cargo check --manifest-path src-tauri/Cargo.toml
