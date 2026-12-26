@@ -983,6 +983,17 @@ async fn set_muse_message_gesture_area(app: AppHandle, webview: tauri::Webview, 
 }
 
 #[tauri::command]
+async fn haptic_feedback(app: AppHandle, webview: tauri::Webview, kind: Option<String>) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅允许消息列表触发触感反馈".to_string());
+  }
+  #[cfg(mobile)]
+  return platform::mobile::haptic_feedback(&app, kind.as_deref().unwrap_or("light")).await;
+  #[cfg(not(mobile))]
+  { let _ = (app, kind); Ok(()) }
+}
+
+#[tauri::command]
 async fn set_modal_active(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -3448,6 +3459,7 @@ pub fn run() {
       switch_account,
       set_modal_active,
       set_muse_message_gesture_area,
+      haptic_feedback,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,

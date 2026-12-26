@@ -1,3 +1,5 @@
+import { haptic } from "./ui/motion";
+
 /** Install once on the persistent application root. Native vertical scrolling
  * and selection keep priority. The member carousel owns its entire gesture. */
 export function installGroupSwipe(
@@ -23,7 +25,7 @@ export function installGroupSwipe(
 
   function finish(exit: boolean, reason = "interrupted") {
     if (import.meta.env.DEV && drag && !settling) console.debug("group swipe", reason, candidate?.last);
-    try { navigator.vibrate?.(exit ? 12 : 6); } catch { /* optional haptic feedback */ }
+    if (candidate) haptic(exit ? "medium" : "light");
     candidate = undefined;
     if (!drag || settling) return;
     settling = true;

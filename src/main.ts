@@ -39,7 +39,7 @@ import "./ui/profile.css";
 import "./ui/finish.css";
 import "./ui/secondary.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
-import {rowMotion, tapFeedback, glint, confirmation} from "./ui/motion";
+import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
 import {linkPanel,bindLink,deskWorkReady} from "./ui/link";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
@@ -23622,9 +23622,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             dragActive = true;
             dragRow.classList.add("mob-dragging");
             dragParent.classList.add("mob-drag-active");
-            try {
-              navigator.vibrate?.(15);
-            } catch {}
+            haptic("medium");
           }, 350);
         },
         { passive: true }
