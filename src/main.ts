@@ -7585,6 +7585,10 @@ async function setModal(
 
 let navSwitchGen = 0;
 const handoffPollTimers = new Map<string, number>();
+function normalizeSharkyWorkStatus(raw: unknown): string {
+  const value = String(raw ?? "unknown");
+  return ({ pending: "queued", in_progress: "running", completed: "done", success: "done", cancelled: "expired" } as Record<string, string>)[value] ?? value;
+}
 
 function watchSharkyHandoff(groupId: string, cardId: string, operationId: string): void {
   const key = `${groupId}:${cardId}`;
@@ -7596,7 +7600,7 @@ function watchSharkyHandoff(groupId: string, cardId: string, operationId: string
       const receipt = await invoke<Record<string, unknown>>("desk_request", {
         action: "work-status", payload: { operation_id: operationId },
       });
-      const status = String(receipt.status ?? "unknown");
+      const status = normalizeSharkyWorkStatus(receipt.status);
       const current = snapshot?.groupChats.find((g) => g.id === groupId)?.taskCards?.find((c) => c.id === cardId);
       if (current) {
         await callCommand("update_group_task_card_handoff", {
@@ -18259,7 +18263,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
           },
         });
         const operation = String(receipt.operation_id ?? operationId);
-        const status = String(receipt.status ?? "queued");
+        const status = normalizeSharkyWorkStatus(receipt.status ?? "queued");
         await callCommand("update_group_task_card_handoff", {
           groupId: gid,
           cardId: card.id,
