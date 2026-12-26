@@ -37,6 +37,10 @@ private struct UiLanguageArgs: Decodable {
   let english: Bool
 }
 
+private struct HapticArgs: Decodable {
+  let kind: String?
+}
+
 private struct SubscribeEventsArgs: Decodable {
   let channel: Channel
 }
@@ -420,6 +424,28 @@ public class AccountSessionPlugin: Plugin {
       }
     } catch {
       invoke.reject(error.localizedDescription)
+    }
+  }
+
+  @objc public func hapticFeedback(_ invoke: Invoke) {
+    let kind = (try? invoke.parseArgs(HapticArgs.self))?.kind ?? "light"
+    // WKWebView has no Vibration API; the manager page calls this for touch feedback.
+    DispatchQueue.main.async {
+      switch kind {
+      case "selection":
+        UISelectionFeedbackGenerator().selectionChanged()
+      case "medium":
+        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+      case "success":
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
+      case "warning":
+        UINotificationFeedbackGenerator().notificationOccurred(.warning)
+      case "error":
+        UINotificationFeedbackGenerator().notificationOccurred(.error)
+      default:
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      }
+      invoke.resolve()
     }
   }
 

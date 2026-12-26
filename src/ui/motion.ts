@@ -1,3 +1,5 @@
+import { invoke } from "@tauri-apps/api/core";
+
 // Capture only explicit actions. Background snapshots must never animate the list.
 export function rowMotion(rows: HTMLElement[], skip?: HTMLElement) {
   const first = new Map(rows.filter(r=>r!==skip).map(r=>[r.dataset.chatEntryId || r.dataset.switchUuid,r.getBoundingClientRect().top]));
@@ -11,9 +13,28 @@ export function rowMotion(rows: HTMLElement[], skip?: HTMLElement) {
   };
 }
 
-export function tapFeedback(){
-  try { navigator.vibrate?.(9) } catch { /* optional */ }
+export type HapticKind = "light" | "medium" | "selection" | "success" | "warning" | "error";
+
+let lastHapticAt = 0;
+
+/** iOS WKWebView has no navigator.vibrate and Android WebView needs the VIBRATE
+ * permission, so the mobile shell routes touch feedback through the native
+ * account-session bridge. Desktop keeps the browser Vibration API fallback. */
+export function haptic(kind: HapticKind = "light"){
+  const now = Date.now();
+  if(now - lastHapticAt < 40) return;
+  lastHapticAt = now;
+  const platform = document.documentElement.dataset.platform;
+  if(platform === "ios" || platform === "android"){
+    void invoke("haptic_feedback", { kind }).catch(() => {
+      try { navigator.vibrate?.(kind === "light" ? 8 : 14) } catch { /* optional */ }
+    });
+    return;
+  }
+  try { navigator.vibrate?.(kind === "light" ? 8 : 14) } catch { /* optional */ }
 }
+
+export function tapFeedback(){ haptic("light") }
 
 export function glint(target: Element | null){
   if(!target || matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.reduceMotion==='true')return;

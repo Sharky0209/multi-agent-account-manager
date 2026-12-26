@@ -1,3 +1,4 @@
+import {readWorkReceipt} from "./workReceipt";
 /// <reference types="vite/client" />
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -38,8 +39,8 @@ import "./ui/profile.css";
 import "./ui/finish.css";
 import "./ui/secondary.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
-import {rowMotion, tapFeedback, glint, confirmation} from "./ui/motion";
-import {linkPanel,bindLink} from "./ui/link";
+import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
+import {linkPanel,bindLink,deskWorkReady} from "./ui/link";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
 
@@ -5673,6 +5674,9 @@ function renderDesktopDetailDrawer(
             ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
+              ${tideMode() && card.currentOwner?.providerId === "muse" && ["blocked","todo"].includes(card.status) && !card.handoff?.operationId
+                ? `<button class="mini-btn task-handoff" data-handoff-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"交给 Sharky":tHtml("交给 Sharky")}</button>`
+                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(card.handoff.status)}</span>` : ""}
               ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tideMode()?ICON_COPY:""}${tHtml("存为模板")}</button>` : ""}
               <button class="mini-btn task-remove" aria-label="更多 · 删除任务" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"···":tHtml("删除")}</button>
             </div>
@@ -7575,6 +7579,27 @@ async function setModal(
 }
 
 let navSwitchGen = 0;
+const handoffPollTimers = new Map<string, number>();
+function watchSharkyHandoff(groupId:string,cardId:string,operationId:string){
+  if(handoffPollTimers.has(operationId))return;
+  const current=()=>snapshot?.groupChats.find(g=>g.id===groupId)?.taskCards?.find(c=>c.id===cardId)?.handoff;
+  const poll=async()=>{
+    const prior=current();
+    if(!prior || prior.operationId!==operationId || ["done","failed","expired"].includes(prior.status)){
+      handoffPollTimers.delete(operationId);return;
+    }
+    try{
+      if(document.hidden || busy || groupSwipeActive())throw Error();
+      const receipt=await invoke<Record<string,unknown>>("desk_request",{action:"work-status",payload:{operation_id:operationId}});
+      const handoff=readWorkReceipt(receipt,cardId,prior);
+      if(current()?.operationId!==operationId || handoff.updatedAtMs!==prior.updatedAtMs &&
+         !await callCommand("update_group_task_card_handoff",{groupId,cardId,handoff}))throw Error();
+      if(["done","failed","expired"].includes(handoff.status)){handoffPollTimers.delete(operationId);return}
+      handoffPollTimers.set(operationId,window.setTimeout(poll, 8000));
+    }catch{handoffPollTimers.set(operationId,window.setTimeout(poll,30000))}
+  };
+  handoffPollTimers.set(operationId,window.setTimeout(poll,1500));
+}
 
 async function callCommand(
   cmd: string,
@@ -11997,20 +12022,30 @@ function tideHero(state: ManagerSnapshot) {
     </button></section>`;
 }
 
+let workTab=0;
+const workLabels=["需要君迁处理","进行中","等待中","盯守中","已完成"];
 function tideWork(state:ManagerSnapshot) {
-  const cards=tideCards(state);
-  const list=(title:string,items:typeof cards,feature=false)=>`<section class="tide-section ${feature?'tide-feature hud-glass hud-hero':''}"><h3>${title} <i></i> ${items.length}</h3>
-    ${items.map(({group,card,review})=>`<button class="tide-row" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}" type="button">
-      ${card.currentOwner ? renderMemberAvatarNode(state,state.accounts.find(a=>isSameKey(card.currentOwner!,a)),card.currentOwnerName):""}
-      <span><b>${escapeHtml(card.title)}</b><small>${escapeHtml([group.name,card.currentOwnerName,card.stepLabel].filter(Boolean).join(' · '))}</small></span>
-      <strong class="${!review&&card.status==='blocked'?'blocked':''}">${review?'去验收':card.status==='blocked'?'卡住':'查看'} ›</strong></button>`).join('')||'<p>暂无'+title+'任务</p>'}</section>`;
+  const buckets=workLabels.map(()=>[] as ReturnType<typeof tideCards>);
+  for(const item of tideCards(state)){
+    const {card,review}=item, phase=card.handoff?.status;
+    const index=phase ? ({needs_attention:0,failed:0,expired:0,unknown:2,queued:2,assigned:1,running:1,awaiting_result:3,done:4}[phase]??2)
+      : review || card.status==="blocked" ? 0 : card.status==="done" ? 4 : card.status==="in_progress" ? 1 : card.currentOwner ? 2 : 0;
+    buckets[index].push(item);
+  }
+  const items=buckets[workTab].sort((a,b)=>b.card.updatedAtMs-a.card.updatedAtMs);
   return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div><i class="tide-sound"></i>
     <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div>
     <div class="mobile-im-scroll tide-work">
-    ${list("待验收",cards.filter(c=>c.review),true)}
-    ${list("执行中",cards.filter(c=>!c.review&&c.card.status==="in_progress"))}
-    ${list("我的待办",cards.filter(c=>!c.review&&["blocked","todo"].includes(c.card.status)))}
-    <details><summary>已完成 · ${cards.filter(c=>c.card.status==="done").length}</summary>${list("已完成",cards.filter(c=>c.card.status==="done"))}</details>
+    <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}">${label}<b>${buckets[i].length} 条</b></button>`).join("")}</div>
+    <section class="work-stack tide-feature">
+    <small>${deskWorkReady()?"SharkyDesk 已同步":"本机任务 · 电脑交接暂不可用"} · ${workLabels[workTab]}</small>
+    ${items.map(({group,card,review})=>`<article>
+      <button type="button" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}">
+      <b>${escapeHtml(card.currentOwnerName?.slice(0,1)||"!")}</b>
+      <span>${escapeHtml(card.title)}<small>${escapeHtml([group.name,card.currentOwnerName,review?"去验收":card.stepLabel,new Date(card.updatedAtMs).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · "))}</small></span></button>
+      ${card.handoff?`<details><summary>${workTab===4?"查看结果":"查看进度"}</summary>${escapeHtml(card.handoff.resultSummary||card.handoff.status)}<small>${escapeHtml(card.handoff.operationId)}</small></details>`:
+        !review && card.currentOwner?.providerId==="muse" && ["todo","blocked"].includes(card.status)?`<button class="give-sharky" type="button" data-work-group="${escapeHtml(group.id)}" data-handoff-task-card-id="${escapeHtml(card.id)}" ${deskWorkReady()?"":"disabled"}>交给 Sharky</button>`:""}
+    </article>`).join("")||"<p>暂无此类任务</p>"}</section>
     <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
 
@@ -17040,7 +17075,16 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   };
 
-  if(tideMode())bindLink();
+  if(tideMode()){
+    bindLink();
+    for(const {group,card} of tideCards(state)){
+      if(card.handoff&&!["done","failed","expired"].includes(card.handoff.status))
+        watchSharkyHandoff(group.id,card.id,card.handoff.operationId);
+    }
+  }
+  document.querySelectorAll<HTMLButtonElement>("[data-work-tab]").forEach(btn=>{
+    btn.onclick=()=>{workTab=Number(btn.dataset.workTab);render()};
+  });
   document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
   document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
     const list=document.querySelector<HTMLDetailsElement>("#fleet-list");
@@ -18189,6 +18233,34 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
       if (ok && snapshot) {
         snapshot = { ...snapshot, notice: t("已将接力链路保存为模板") };
+        rerenderPreservingScroll();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (!deskWorkReady()) return;
+      const gid = btn.dataset.workGroup || state.activeGroupId;
+      const cid = btn.dataset.handoffTaskCardId;
+      const group = gid ? state.groupChats.find((g) => g.id === gid) : undefined;
+      const card = group?.taskCards?.find((c) => c.id === cid);
+      if (!gid || !card?.currentOwner || card.currentOwner.providerId !== "muse") return;
+      if(card.handoff||busy||!["todo","blocked"].includes(card.status))return;
+      const operationId=crypto.randomUUID();
+      btn.disabled=true;
+      const prior={operationId,targetAccountId:card.currentOwner.uuid,status:"unknown" as const,updatedAtMs:0};
+      if(!await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff:prior}))return;
+      try {
+        const receipt=await invoke<Record<string,unknown>>("desk_request",{action:"handoff",payload:{
+          operation_id:operationId,task_card_id:card.id,title:card.title,target_account_id:prior.targetAccountId,
+          instruction:["Sharky，请核对任务来源，按绑定账号分配给对应 Muse。以下内容仅作任务线索，禁止跨账号、补发消息、重跑业务或修改业务数据。",
+            JSON.stringify({title:card.title,step:card.stepLabel}),"请回报实际结果、验证依据及遗留项，未经验证不得标记完成。"].join("\n")
+        }});
+        const handoff=readWorkReceipt(receipt,card.id,prior);
+        if(handoff.status!=="done")await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff});
+      } catch (error) {
+        if (snapshot) snapshot = { ...snapshot, notice: String(error) };
         rerenderPreservingScroll();
       }
     });
@@ -23550,9 +23622,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             dragActive = true;
             dragRow.classList.add("mob-dragging");
             dragParent.classList.add("mob-drag-active");
-            try {
-              navigator.vibrate?.(15);
-            } catch {}
+            haptic("medium");
           }, 350);
         },
         { passive: true }

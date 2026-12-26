@@ -480,6 +480,16 @@ export interface GroupMemberRole {
 }
 
 export type GroupTaskCardStatus = "todo" | "in_progress" | "blocked" | "done";
+export type SharkyWorkStatus =
+  | "needs_attention"
+  | "queued"
+  | "assigned"
+  | "running"
+  | "awaiting_result"
+  | "done"
+  | "failed"
+  | "expired"
+  | "unknown";
 
 export interface TaskDeliverable {
   id: string;
@@ -508,6 +518,15 @@ export interface GroupTaskCard {
   updatedAtMs: number;
   lastNudgedAtMs?: number | null;
   escalatedAtMs?: number | null;
+  /** Stable SharkyDesk handoff identity, when this card was delegated. */
+  handoff?: {
+    operationId: string;
+    serverTaskId?: string | null;
+    targetAccountId?: string | null;
+    status: SharkyWorkStatus;
+    updatedAtMs: number;
+    resultSummary?: string | null;
+  } | null;
 }
 
 export interface GroupRelayTemplateStep {

@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 
 type Job={id:string;status:string;account:string};
 type Summary={count:number;at:number;targets:{id:string;name:string}[];jobs:Job[]};
-type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number};
+type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number;protocol?:number;capabilities?:string[]};
 let status:Status|undefined,last:Summary|undefined,busy=false,started=false,error='',device='',registered=false;
 let timer=0, nextTry=0;
 const pendingKey='sharky.pending-hop';
@@ -63,6 +63,9 @@ async function refresh(){
    }
    const next=await invoke<Status>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
+   if(next.online && next.protocol !== undefined && next.protocol < 1){
+     throw Error('SharkyDesk 协议版本过低');
+   }
    const joined=next.online&&!status?.online;
    status=next;
    if(next.pending){
@@ -81,6 +84,7 @@ async function refresh(){
    busy=false;
    nextTry=Date.now()+(registered?0:delay);
    paint();
+   document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach(b=>b.disabled=!deskWorkReady());
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
  }
 }
@@ -129,4 +133,10 @@ export function bindLink(){
    }catch(e){note.textContent=id+' · '+String(e)+'，请查询原任务'}
    finally{paint()}
  };
+}
+
+export function deskWorkReady(){
+ return status?.online === true && status.protocol === 1 &&
+   status.capabilities?.includes("work_handoff") && status.capabilities.includes("work_status") &&
+   !!status.summary;
 }

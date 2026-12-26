@@ -1,0 +1,218 @@
+{
+  "public/logos/sharky-512.png": [
+    512,
+    "d6bbd5af5b02f4fe55683bab8f2f9bcfee17c08803528b036b6de6c657132d4e"
+  ],
+  "public/logos/sharky.png": [
+    256,
+    "c86f9b6ec9c55853fe3f09aa9765f0ba26f7f2501043ac967007318afb65b3bc"
+  ],
+  "src-tauri/icons/128x128.png": [
+    128,
+    "335a142ed079bc6a4f0bb6b0fde6ff7347c5efec6665f594fbf2aed6e43582d4"
+  ],
+  "src-tauri/icons/128x128@2x.png": [
+    256,
+    "c86f9b6ec9c55853fe3f09aa9765f0ba26f7f2501043ac967007318afb65b3bc"
+  ],
+  "src-tauri/icons/32x32.png": [
+    32,
+    "6f4e204f01c72a8cb52a77cb6370afc2d0133da15a1e8a19976d082292ef6f1a"
+  ],
+  "src-tauri/icons/64x64.png": [
+    64,
+    "bd6116e3c18828ce557f26b9b172d8ca4ef765c287ab15ed6e6b7d606a760ab7"
+  ],
+  "src-tauri/icons/Square107x107Logo.png": [
+    107,
+    "798dbbfb64fe314a42253fa0872824d4fef149e77f5622d4a967d807d35e4237"
+  ],
+  "src-tauri/icons/Square142x142Logo.png": [
+    142,
+    "e3823c25451c6978016faeb15bd67ab199015cd5b192e7070654bc72d1d802f6"
+  ],
+  "src-tauri/icons/Square150x150Logo.png": [
+    150,
+    "de56fe5c37eea435e74665ea3c1ecd2c8185705a2aaa4a62df46781e762c99a1"
+  ],
+  "src-tauri/icons/Square284x284Logo.png": [
+    284,
+    "f986d221b6437b50e2e2c995598fa689afefef7de0fe964c7d95a6330ad876ab"
+  ],
+  "src-tauri/icons/Square30x30Logo.png": [
+    30,
+    "53c2677f0e301113cfd661420e6afbba08332af689c4fb83e6fc6f1e0a43da5a"
+  ],
+  "src-tauri/icons/Square310x310Logo.png": [
+    310,
+    "58f8b589712df501754b20fa46b25f0643ac0018af38a25e289bdb98baaeac31"
+  ],
+  "src-tauri/icons/Square44x44Logo.png": [
+    44,
+    "6e2d389adabad53625149788ccf57814f3ebee877479b20c8e9fcaede9f451f6"
+  ],
+  "src-tauri/icons/Square71x71Logo.png": [
+    71,
+    "42b4398db2ddd9cfa2129d4ffd0d4114a8960d849ae9d6862633ca89178b062a"
+  ],
+  "src-tauri/icons/Square89x89Logo.png": [
+    89,
+    "d6896eeffe9c3076e22f98d59e22821bebb57d137909ce619330e9ff0b42138b"
+  ],
+  "src-tauri/icons/StoreLogo.png": [
+    50,
+    "afa869d7accfa9d17a1f4ba6695f4ad0f811dd71e807c9ddb032ac95daa77294"
+  ],
+  "src-tauri/icons/android/mipmap-hdpi/ic_launcher.png": [
+    72,
+    "5d548d373b74b6f227ab667db888a3a46c64c27496aeb32039bf79eed0b7775d"
+  ],
+  "src-tauri/icons/android/mipmap-hdpi/ic_launcher_foreground.png": [
+    162,
+    "d5b19dbcf47516598e5275f174a9a1767744eaa43c5fd578457c9a25cf47cad5"
+  ],
+  "src-tauri/icons/android/mipmap-hdpi/ic_launcher_round.png": [
+    72,
+    "0b5620b8e773baf2bb07d64ab8f6eb3ef4b0dd5c6317b2dfa5b97df90118b2fb"
+  ],
+  "src-tauri/icons/android/mipmap-mdpi/ic_launcher.png": [
+    48,
+    "d980bd00ac98c3fed2612d2351bfbae0488d7137f9702360ba7e1d746238f5be"
+  ],
+  "src-tauri/icons/android/mipmap-mdpi/ic_launcher_foreground.png": [
+    108,
+    "87ea115646c7c8384f75e5b54857fc9a2992e5d9eb8da3bb99efd7c0bd48d77e"
+  ],
+  "src-tauri/icons/android/mipmap-mdpi/ic_launcher_round.png": [
+    48,
+    "eb1cb97bc5cc3306e6ccac181c28ca9ed07e7c9ced04c6ede77353f82e2ca9cd"
+  ],
+  "src-tauri/icons/android/mipmap-xhdpi/ic_launcher.png": [
+    96,
+    "52975b6edcc20d6825859d6c90fcba6797493de8eaccae7b0a6542491ad39f41"
+  ],
+  "src-tauri/icons/android/mipmap-xhdpi/ic_launcher_foreground.png": [
+    216,
+    "c5b5b18c462d99460c302848d934f4d696b560d180f617092d762a527c922275"
+  ],
+  "src-tauri/icons/android/mipmap-xhdpi/ic_launcher_round.png": [
+    96,
+    "6be43050d603fa052ee2785f5e6d0efa053d952d1ccc522906861ac31e0e97c4"
+  ],
+  "src-tauri/icons/android/mipmap-xxhdpi/ic_launcher.png": [
+    144,
+    "144e8949b2a5ce0477eac32c6fdc7c912e95e857960c5540959c2d8d22855926"
+  ],
+  "src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_foreground.png": [
+    324,
+    "e609dbbbdc6ccce77f7419abcd4112675ad1f3328df804999b9fa63e5512adbf"
+  ],
+  "src-tauri/icons/android/mipmap-xxhdpi/ic_launcher_round.png": [
+    144,
+    "0049612e11af337654455acb8c872cf4d05556dcc7469568fdc293a39aa6ab65"
+  ],
+  "src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher.png": [
+    192,
+    "69f5118aac415c65cd0597ee1b741ae81fdbe8bfce275fcb50f4e2f32fef6223"
+  ],
+  "src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_foreground.png": [
+    432,
+    "de3d10884a9840c6fc14e96dad619d9f74b23a5ffb7f37df844d4730c41c43b2"
+  ],
+  "src-tauri/icons/android/mipmap-xxxhdpi/ic_launcher_round.png": [
+    192,
+    "c3e04528cc02eff6f25d9d0364c210dc41a4d832c2676ea8a46b0a9ace4b7afe"
+  ],
+  "src-tauri/icons/icon.icns": [
+    null,
+    "266640e0a33516c0e259f3607c337c17e9e908bf46196edc544dabaa4c1fec78"
+  ],
+  "src-tauri/icons/icon.ico": [
+    null,
+    "2cb7656b564fffcdaf13e037aec69f849e350cea1f92ca83b2e7290bc8aebdcf"
+  ],
+  "src-tauri/icons/icon.png": [
+    512,
+    "d6bbd5af5b02f4fe55683bab8f2f9bcfee17c08803528b036b6de6c657132d4e"
+  ],
+  "src-tauri/icons/ios/AppIcon-20x20@1x.png": [
+    20,
+    "3490edc4f2d64ca97eeebb3772067a27950f29c19511494be7fbd950f67853dd"
+  ],
+  "src-tauri/icons/ios/AppIcon-20x20@2x-1.png": [
+    40,
+    "045ca42cade12bddd1525cf5e4bceeac0ebbb6de50b54dfe2ce98e08063913a5"
+  ],
+  "src-tauri/icons/ios/AppIcon-20x20@2x.png": [
+    40,
+    "045ca42cade12bddd1525cf5e4bceeac0ebbb6de50b54dfe2ce98e08063913a5"
+  ],
+  "src-tauri/icons/ios/AppIcon-20x20@3x.png": [
+    60,
+    "8f3ddfb25f761e02e99c27264ef1ea420452b650eb4c4a93e6d362f17e49cc88"
+  ],
+  "src-tauri/icons/ios/AppIcon-29x29@1x.png": [
+    29,
+    "22c27d04b1f9e24c6ae13c1e274e72b0c7f5098a61002b85f33e167e5cf80bb6"
+  ],
+  "src-tauri/icons/ios/AppIcon-29x29@2x-1.png": [
+    58,
+    "b7728ccf46182a9fb0b98e263d9c0b60850036b1d9cb31d4cebe9f312c2d6e22"
+  ],
+  "src-tauri/icons/ios/AppIcon-29x29@2x.png": [
+    58,
+    "b7728ccf46182a9fb0b98e263d9c0b60850036b1d9cb31d4cebe9f312c2d6e22"
+  ],
+  "src-tauri/icons/ios/AppIcon-29x29@3x.png": [
+    87,
+    "b0e09db8be4a63c3d7e37f8b74d1ca79f00fa427dc7accd190c8ec922d19977e"
+  ],
+  "src-tauri/icons/ios/AppIcon-40x40@1x.png": [
+    40,
+    "045ca42cade12bddd1525cf5e4bceeac0ebbb6de50b54dfe2ce98e08063913a5"
+  ],
+  "src-tauri/icons/ios/AppIcon-40x40@2x-1.png": [
+    80,
+    "d40d0bf0966750f2bb1a1381cc3369fa970fe8050dcfcb25c23a3b9ce42c8eb7"
+  ],
+  "src-tauri/icons/ios/AppIcon-40x40@2x.png": [
+    80,
+    "d40d0bf0966750f2bb1a1381cc3369fa970fe8050dcfcb25c23a3b9ce42c8eb7"
+  ],
+  "src-tauri/icons/ios/AppIcon-40x40@3x.png": [
+    120,
+    "1e5a463e13496babcb178d2adaf93bc2f6d68c67b95abd5a93a585bfdb1c980f"
+  ],
+  "src-tauri/icons/ios/AppIcon-512@2x.png": [
+    1024,
+    "f44cdc2e595d6dce51f6bfe314df62d7c80c56850b659380812a285f5f70887e"
+  ],
+  "src-tauri/icons/ios/AppIcon-60x60@2x.png": [
+    120,
+    "1e5a463e13496babcb178d2adaf93bc2f6d68c67b95abd5a93a585bfdb1c980f"
+  ],
+  "src-tauri/icons/ios/AppIcon-60x60@3x.png": [
+    180,
+    "48d28f834f1248e91138e072ae83c0428ff9ef9952c757974bdfc2876a9e9923"
+  ],
+  "src-tauri/icons/ios/AppIcon-76x76@1x.png": [
+    76,
+    "8c5410a237a947ae3208de05b9297c13f73e56bf944b04b1dea1b013212cf92c"
+  ],
+  "src-tauri/icons/ios/AppIcon-76x76@2x.png": [
+    152,
+    "ac7e86e32909d25d0a4108cdd84dbe31a5bb4711da1f5353ad049ed2732f529e"
+  ],
+  "src-tauri/icons/ios/AppIcon-83.5x83.5@2x.png": [
+    167,
+    "589ff78b074c95a393b51fdf240065ed344bca690c8a58212edfd1b74e63bb8b"
+  ],
+  "src-tauri/icons/sharky-icon-1024.png": [
+    1024,
+    "f44cdc2e595d6dce51f6bfe314df62d7c80c56850b659380812a285f5f70887e"
+  ],
+  "website/assets/sharky.png": [
+    256,
+    "c86f9b6ec9c55853fe3f09aa9765f0ba26f7f2501043ac967007318afb65b3bc"
+  ]
+}

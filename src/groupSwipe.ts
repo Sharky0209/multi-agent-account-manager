@@ -1,3 +1,5 @@
+import { haptic } from "./ui/motion";
+
 /** Install once on the persistent application root. Native vertical scrolling
  * and selection keep priority. The member carousel owns its entire gesture. */
 export function installGroupSwipe(
@@ -23,6 +25,7 @@ export function installGroupSwipe(
 
   function finish(exit: boolean, reason = "interrupted") {
     if (import.meta.env.DEV && drag && !settling) console.debug("group swipe", reason, candidate?.last);
+    if (candidate) haptic(exit ? "medium" : "light");
     candidate = undefined;
     if (!drag || settling) return;
     settling = true;
@@ -71,7 +74,7 @@ export function installGroupSwipe(
         candidate = undefined;
         return;
       }
-      root.setPointerCapture(ev.pointerId);
+      try { root.setPointerCapture(ev.pointerId); } catch { /* WKWebView may reject capture after a native handoff. */ }
       const back = makeUnderlay();
       drag = { front, back, width: front.getBoundingClientRect().width };
       front.classList.add("sharky-swiping");
@@ -95,11 +98,16 @@ export function installGroupSwipe(
     const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .55 : flick);
     finish(exit, exit ? "commit" : "short-or-retracted");
   }, true);
-  for (const name of ["pointercancel", "lostpointercapture"] as const) {
-    root.addEventListener(name, ev => {
-      if (candidate?.id === ev.pointerId && (name === "pointercancel" || ev.target === root)) finish(false, name);
-    }, true);
-  }
+  root.addEventListener("pointercancel", ev => {
+    if (candidate?.id === ev.pointerId) finish(false, "pointercancel");
+  }, true);
+  // iOS can emit lostpointercapture while the finger is still down. It is
+  // bookkeeping, not a cancellation signal. Let pointerup decide the result.
+  root.addEventListener("lostpointercapture", ev => {
+    if (candidate?.id === ev.pointerId && drag && !settling) {
+      candidate.last = Math.max(candidate.last, 0);
+    }
+  }, true);
   root.addEventListener("click", ev => {
     if (!suppressClick || !ev.detail) return;
     ev.preventDefault();
