@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 
 type Job={id:string;status:string;account:string};
 type Summary={count:number;at:number;targets:{id:string;name:string}[];jobs:Job[]};
-type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number};
+type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number;protocol?:number;capabilities?:string[]};
 let status:Status|undefined,last:Summary|undefined,busy=false,started=false,error='',device='',registered=false;
 let timer=0, nextTry=0;
 const pendingKey='sharky.pending-hop';
@@ -63,6 +63,9 @@ async function refresh(){
    }
    const next=await invoke<Status>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
+   if(next.online && next.protocol !== undefined && next.protocol < 1){
+     throw Error('SharkyDesk 协议版本过低');
+   }
    const joined=next.online&&!status?.online;
    status=next;
    if(next.pending){

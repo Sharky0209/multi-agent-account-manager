@@ -1164,6 +1164,8 @@ pub struct GroupTaskCard {
   pub last_nudged_at_ms: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub escalated_at_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub handoff: Option<SharkyWorkHandoff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1189,6 +1191,22 @@ pub struct GroupRelayTemplate {
   pub created_at_ms: u64,
   #[serde(default)]
   pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharkyWorkHandoff {
+  pub operation_id: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_task_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub target_account_id: Option<String>,
+  #[serde(default)]
+  pub status: String,
+  #[serde(default)]
+  pub updated_at_ms: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub result_summary: Option<String>,
 }
 
 fn default_stall_mins() -> u32 {

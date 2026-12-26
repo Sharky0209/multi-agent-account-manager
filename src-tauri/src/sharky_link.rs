@@ -130,7 +130,14 @@ pub async fn desk_request(
                 }
             }
         }
-        Ok(json!({"online":data["relay_ok"]==true,"ms":ms,"summary":summary,"device":d.id}))
+        Ok(json!({
+            "online": data["relay_ok"] == true,
+            "ms": ms,
+            "summary": summary,
+            "device": d.id,
+            "protocol": data["protocol"].clone(),
+            "capabilities": data["capabilities"].clone(),
+        }))
     }
 }
 fn operation(value: &Value) -> Result<&str, String> {

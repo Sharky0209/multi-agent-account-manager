@@ -223,6 +223,7 @@ fn change(
           last_error: None,
           created_at_ms: now,
           updated_at_ms: now,
+          handoff: None,
           last_nudged_at_ms: None,
           escalated_at_ms: None,
         });
