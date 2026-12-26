@@ -24,7 +24,7 @@ jobs:
           RUN: '51870355001'
           NEXT: 0
           TRY: 1
-          MAC: macos-26
+          MAC: macos-15-intel
         run: &monitorScript |
           set -euo pipefail
           api() { gh api "repos/$GH_REPO/$1" "${@:2}"; }
@@ -72,7 +72,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try1.outputs.next }}
           TRY: 2
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try3:
     needs: try2
@@ -90,7 +90,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try2.outputs.next }}
           TRY: 3
-          MAC: macos-15
+          MAC: macos-15-intel
         run: *monitorScript
   try4:
     needs: try3
@@ -108,7 +108,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try3.outputs.next }}
           TRY: 4
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try5:
     needs: try4
@@ -290,4 +290,5 @@ jobs:
           curl -fsSL --retry 6 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/Sharky-unsigned.ipa" -o public.ipa
           cmp public.ipa Sharky-unsigned.ipa
           { wc -c public.ipa; cat SHA256SUMS.txt; } >> "$GITHUB_STEP_SUMMARY"
+
 
