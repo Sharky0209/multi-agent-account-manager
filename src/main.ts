@@ -7584,6 +7584,41 @@ async function setModal(
 }
 
 let navSwitchGen = 0;
+const handoffPollTimers = new Map<string, number>();
+
+function watchSharkyHandoff(groupId: string, cardId: string, operationId: string): void {
+  const key = `${groupId}:${cardId}`;
+  const old = handoffPollTimers.get(key);
+  if (old) window.clearTimeout(old);
+  const terminal = new Set(["done", "failed", "expired"]);
+  const poll = async () => {
+    try {
+      const receipt = await invoke<Record<string, unknown>>("desk_request", {
+        action: "work-status", payload: { operation_id: operationId },
+      });
+      const status = String(receipt.status ?? "unknown");
+      const current = snapshot?.groupChats.find((g) => g.id === groupId)?.taskCards?.find((c) => c.id === cardId);
+      if (current) {
+        await callCommand("update_group_task_card_handoff", {
+          groupId, cardId,
+          handoff: {
+            operationId,
+            serverTaskId: receipt.server_task_id ?? current.handoff?.serverTaskId ?? null,
+            targetAccountId: receipt.target_account_id ?? current.handoff?.targetAccountId ?? null,
+            status,
+            updatedAtMs: Date.now(),
+            resultSummary: typeof receipt.result_summary === "string" ? receipt.result_summary : current.handoff?.resultSummary ?? null,
+          },
+        });
+      }
+      if (!terminal.has(status)) handoffPollTimers.set(key, window.setTimeout(poll, 8000));
+      else handoffPollTimers.delete(key);
+    } catch {
+      handoffPollTimers.set(key, window.setTimeout(poll, 12000));
+    }
+  };
+  handoffPollTimers.set(key, window.setTimeout(poll, 1500));
+}
 
 async function callCommand(
   cmd: string,
@@ -18240,6 +18275,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
         await callCommand("update_group_task_card_status", {
           groupId: gid, cardId: card.id, status: "in_progress", owner: card.currentOwner,
         });
+        watchSharkyHandoff(gid, card.id, operation);
       } catch (error) {
         if (snapshot) snapshot = { ...snapshot, notice: String(error) };
         rerenderPreservingScroll();
