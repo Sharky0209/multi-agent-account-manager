@@ -7,7 +7,7 @@ on:
       - "src-tauri/src/**"
       - "docs/SHARKY_DESK_WORK_HANDOFF_CONTRACT.md"
       - "scripts/sharky-handoff-contract.mjs"
-      - "package*.json"
+      - "package*.json"`n      - "src-tauri/icons/**"`n      - "public/logos/**"
       - ".github/workflows/sharky-handoff-contract.yml"
 
 permissions:
@@ -32,3 +32,4 @@ jobs:
       - run: npm run build
       - run: node scripts/sharky-handoff-contract.mjs
       - run: cargo check --manifest-path src-tauri/Cargo.toml
+
