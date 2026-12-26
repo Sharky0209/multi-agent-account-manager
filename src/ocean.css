@@ -556,13 +556,6 @@
   padding: 12px;
 }
 #app .wx-task-cards-list { gap: 10px; }
-#app .wx-work-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin:8px 0; }
-#app .wx-work-summary span { padding:7px 6px; border:1px solid #3c6a80; background:#0b2435; color:#b8d8e4; font-size:11px; text-align:center; }
-#app .wx-work-summary b { display:block; color:#fff; font-size:16px; margin-top:2px; }
-#app .wx-work-summary .needs-attention { border-color:#b77b22; color:#ffc65a; }
-#app .wx-work-summary .in-progress { border-color:#2b8c9b; color:#70ebf2; }
-#app .wx-work-summary .waiting { border-color:#476b9a; color:#9fc3ff; }
-#app .wx-work-summary .done { border-color:#3e806d; color:#8fe4bd; }
 #app .wx-task-handoff-status { color:#70ebf2; font-size:11px; margin-right:auto; }
 #app .wx-task-card { border-left: 3px solid var(--dim); }
 #app .wx-task-card.status-done { border-left-color: var(--kelp); }
@@ -1128,3 +1121,19 @@
     transition: transform 190ms cubic-bezier(.19,.7,.26,1), opacity 190ms;
   }
 }
+
+#app .tide-work { --cut:polygon(7px 0,calc(100% - 7px) 0,100% 7px,100% calc(100% - 7px),calc(100% - 7px) 100%,7px 100%,0 calc(100% - 7px),0 7px); }
+#app .work-tabs { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:5px; margin:14px 0 10px }
+#app .work-tabs button,#app .work-stack article { clip-path:var(--cut); background:repeating-linear-gradient(0deg,#72eaff08 0 1px,transparent 1px 5px),var(--ui-surface,#142e43);color:var(--ui-text,#d3e6f7) }
+#app .work-tabs button {min-height:66px;font-size:12px;padding:4px 2px;box-shadow:inset 0 2px #73daf461}
+#app .work-tabs b {display:block;margin-top:4px;color:var(--polish-aqua,#7fecff)}
+#app .work-tabs button[aria-pressed=true],#app .work-stack .give-sharky,#app .work-stack article b {clip-path:var(--cut);background:#ffac26;color:#281a09;font-weight:700}
+#app .work-tabs [aria-pressed=true] b {color:inherit}
+#app .work-stack {padding:12px;border:1px solid #e7a03888;background:#c98a2214;clip-path:var(--cut)}
+#app .work-stack article {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;padding:10px;margin-top:10px;align-items:start;overflow-wrap:anywhere}
+#app .work-stack article button:first-child {display:flex;text-align:left;color:inherit;gap:8px;background:none;padding:0;line-height:1.55;font-size:15px}
+#app .work-stack article b {flex:none;width:26px;text-align:center}
+#app .work-stack small {display:block;font-size:12px;line-height:1.5;opacity:.78}
+#app .work-stack .give-sharky {padding:6px;min-height:44px;font-size:12px}
+#app .work-stack .give-sharky:disabled {opacity:.55}
+#app .work-stack details {grid-column:1/-1;font-size:13px}

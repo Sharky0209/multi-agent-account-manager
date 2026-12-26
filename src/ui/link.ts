@@ -84,6 +84,7 @@ async function refresh(){
    busy=false;
    nextTry=Date.now()+(registered?0:delay);
    paint();
+   document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach(b=>b.disabled=!deskWorkReady());
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
  }
 }
@@ -132,4 +133,10 @@ export function bindLink(){
    }catch(e){note.textContent=id+' · '+String(e)+'，请查询原任务'}
    finally{paint()}
  };
+}
+
+export function deskWorkReady(){
+ return status?.online === true && status.protocol === 1 &&
+   status.capabilities?.includes("work_handoff") && status.capabilities.includes("work_status") &&
+   !!status.summary;
 }

@@ -1,30 +1,16 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
-
-const rust = await readFile("src-tauri/src/sharky_link.rs", "utf8");
-const types = await readFile("src/types.ts", "utf8");
-const main = await readFile("src/main.ts", "utf8");
-const docs = await readFile("docs/SHARKY_DESK_WORK_HANDOFF_CONTRACT.md", "utf8");
-
-for (const path of ["/work/handoff", "/work/{operation_id}", "/work/{operation_id}/complete"]) {
-  assert.ok(docs.includes(path), `missing documented endpoint ${path}`);
-}
-for (const action of ["handoff", "work-status"]) {
-  assert.match(rust, new RegExp(`action == "${action}"`));
-}
-for (const field of ["operation_id", "task_card_id", "target_account_id", "instruction"]) {
-  assert.match(rust, new RegExp(`p\\["${field}"\\]`));
-}
-for (const status of ["queued", "assigned", "running", "awaiting_result", "done", "failed", "expired", "unknown"]) {
-  assert.match(types, new RegExp(`"${status}"`));
-}
-assert.match(types, /operationId: string/);
-assert.match(types, /serverTaskId\?: string/);
-for (const [from, to] of [["pending", "queued"], ["in_progress", "running"], ["completed", "done"], ["cancelled", "expired"]]) {
-  assert.match(main, new RegExp(`${from}: "${to}"`));
-}
-assert.match(main, /work-status/);
-assert.match(main, /setTimeout\(poll, 8000\)/);
-console.log("Sharky handoff contract regression passed");
-
-assert.ok(!rust.includes("/complete"), "only Desk can confirm completion");
+import {readFile} from "node:fs/promises";
+import {build} from "esbuild";
+const result=await build({entryPoints:["src/workReceipt.ts"],write:false,format:"esm"});
+const {readWorkReceipt:read}=await import("data:text/javascript;base64,"+Buffer.from(result.outputFiles[0].contents).toString("base64"));
+const prior={operationId:"a",targetAccountId:"b",updatedAtMs:0,status:"unknown"};
+const r={operation_id:"a",task_card_id:"card",target_account_id:"b",protocol:1,service:"sharkydesk-mobile",server_task_id:"job",updated_at:1,status:"pending"};
+const queued=read(r,"card",prior);
+assert.equal(queued.status,"queued");
+const done={...r,updated_at:3,status:"completed",result_summary:"ok",evidence:"readback ok"};
+assert.equal(read(done,"card",queued).status,"done");
+for(const bad of [{operation_id:"x"},{target_account_id:"x"},{task_card_id:"x"},{server_task_id:"x"},{updated_at:0},{status:"bogus"},{result_summary:null},{evidence:""}])
+ assert.throws(()=>read({...done,...bad},"card",queued));
+const rust=await readFile("src-tauri/src/sharky_link.rs","utf8");
+assert.ok(!rust.includes("/complete"));
+console.log("Receipt binding and terminal evidence passed");
