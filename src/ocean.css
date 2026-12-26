@@ -1058,6 +1058,7 @@
 }
 
 /* Only a primary rightward gesture on the stage can move the screen. */
+#app .sharky-group-screen,
 #app .sharky-group-screen :is(.group-messages, .wx-mob-group-header) { touch-action: pan-y pinch-zoom; }
 #app .sharky-group-screen .group-messages :is(pre, table) { overflow: auto; }
 #app .sharky-swipe-list { position: fixed; inset: 0; z-index: 1; pointer-events: none; }

@@ -23,6 +23,7 @@ export function installGroupSwipe(
 
   function finish(exit: boolean, reason = "interrupted") {
     if (import.meta.env.DEV && drag && !settling) console.debug("group swipe", reason, candidate?.last);
+    try { navigator.vibrate?.(exit ? 12 : 6); } catch { /* optional haptic feedback */ }
     candidate = undefined;
     if (!drag || settling) return;
     settling = true;
