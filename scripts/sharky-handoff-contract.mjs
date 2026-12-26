@@ -9,7 +9,7 @@ const docs = await readFile("docs/SHARKY_DESK_WORK_HANDOFF_CONTRACT.md", "utf8")
 for (const path of ["/work/handoff", "/work/{operation_id}", "/work/{operation_id}/complete"]) {
   assert.ok(docs.includes(path), `missing documented endpoint ${path}`);
 }
-for (const action of ["handoff", "work-status", "work-complete"]) {
+for (const action of ["handoff", "work-status"]) {
   assert.match(rust, new RegExp(`action == "${action}"`));
 }
 for (const field of ["operation_id", "task_card_id", "target_account_id", "instruction"]) {
@@ -26,3 +26,5 @@ for (const [from, to] of [["pending", "queued"], ["in_progress", "running"], ["c
 assert.match(main, /work-status/);
 assert.match(main, /setTimeout\(poll, 8000\)/);
 console.log("Sharky handoff contract regression passed");
+
+assert.ok(!rust.includes("/complete"), "only Desk can confirm completion");

@@ -162,6 +162,7 @@ const APP_COMMANDS: &[&str] = &[
   "pick_local_attachment_files",
   "upsert_group_task_card",
   "update_group_task_card_status",
+  "update_group_task_card_handoff",
   "delete_group_task_card",
   "save_task_as_relay_template",
   "save_group_relay_template",

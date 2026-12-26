@@ -170,6 +170,7 @@
     "allow-pick-local-attachment-files",
     "allow-upsert-group-task-card",
     "allow-update-group-task-card-status",
+    "allow-update-group-task-card-handoff",
     "allow-delete-group-task-card",
     "allow-save-task-as-relay-template",
     "allow-save-group-relay-template",

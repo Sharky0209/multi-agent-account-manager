@@ -109,16 +109,8 @@ pub async fn desk_request(
             if !(200..300).contains(&status) { return Err(format!("任务状态接口 HTTP {status}")); }
             return Ok(body);
         }
-        if action == "work-complete" {
-            let p = payload.unwrap_or(Value::Null);
-            let op = operation(&p["operation_id"])?;
-            let response = client.post(format!("{ROOT}/work/{op}/complete"))
-                .bearer_auth(&d.token).header("X-Device-Id", &d.id)
-                .json(&p).send().await.map_err(|_| "完成回写不可达")?;
-            let status = response.status().as_u16();
-            let body: Value = response.json().await.map_err(|_| "完成回写响应异常")?;
-            if !(200..300).contains(&status) { return Err(format!("完成回写接口 HTTP {status}")); }
-            return Ok(body);
+        if !matches!(action, "sync" | "relay" | "task") {
+            return Err("不支持的移动端操作".into());
         }
         if action == "relay" || action == "task" {
             let p = payload.unwrap_or(Value::Null);
@@ -163,7 +155,7 @@ pub async fn desk_request(
                                     .filter(|r| r["supported"] == true)
                                     .map(|r| json!({"id":r["id"],"name":r["name"]}))
                                     .collect();
-                                let jobs:Vec<_>=tasks.iter().map(|t|json!({"id":t["operation_id"],"status":t["status"],"account":t["account_id"]})).collect();
+                                let jobs:Vec<_>=tasks.iter().map(|t|json!({"id":t.get("operation_id").or_else(||t.get("task_id")),"status":t["status"],"account":t["account_id"]})).collect();
                                 summary = json!({"count":rows.len(),"at":crate::storage::now_ms(),"targets":targets,"jobs":jobs});
                             }
                         }
@@ -176,8 +168,8 @@ pub async fn desk_request(
             "ms": ms,
             "summary": summary,
             "device": d.id,
-            "protocol": data["protocol"].clone(),
-            "capabilities": data["capabilities"].clone(),
+            "protocol": data.get("protocol").and_then(Value::as_u64).unwrap_or(1),
+            "capabilities": data["capabilities"].as_object().map(|caps| caps.iter().filter(|(_,v)| **v == true).map(|(k,_)| k).collect::<Vec<_>>()).unwrap_or_default(),
         }))
     }
 }
