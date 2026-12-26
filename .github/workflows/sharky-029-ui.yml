@@ -1,0 +1,33 @@
+name: Sharky 029 UI
+on:
+  push:
+    branches: [sharky-release/029-test-cb7f634]
+permissions: {contents: read}
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      SHARKY_CHROMIUM: /usr/bin/google-chrome
+      SHARKY_SHOTS: shots
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: cb7f6348a8220fa5b91a64fa4f6db9903730b939
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci && npm run build && npm run test:assets
+      - run: node scripts/sharky-side-chat.mjs
+      - if: always()
+        run: node scripts/sharky-v925-owner.mjs
+      - if: always()
+        run: node scripts/sharky-v99-official.mjs
+      - if: always()
+        run: npm run test:ui
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui
+          path: shots/mobile-swipe.png
