@@ -204,7 +204,75 @@ async function checkSwipe(page) {
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);
   await page.locator('[data-select-group-id="coast"]').first().click();
   await page.waitForSelector("#group-chat-input");
+  // A thumb that starts slightly diagonal must still pull the screen instead of being dropped.
+  await start(53, 425);
+  await move(59, 433);
+  await move(90, 436);
+  await page.waitForSelector(".sharky-swipe-list .wx-mob-chat-row");
+  await page.waitForFunction(() => Math.abs(document.querySelector(".sharky-group-screen").getBoundingClientRect().x - 37) < 2);
+  await end();
+  await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
+  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  await start(53, 425);
+  await move(59, 433);
+  await move(150, 436);
+  await page.waitForSelector(".sharky-swipe-list .wx-mob-chat-row");
+  await move(230, 438);
+  await end();
+  await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
+  await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
+  assert.equal(await page.locator(".sharky-group-screen").count(), 0);
+  await page.locator('[data-select-group-id="coast"]').first().click();
+  await page.waitForSelector("#group-chat-input");
   await protocol.detach();
+}
+
+async function checkUserAvatar(page) {
+  const openAppearance = async () => {
+    await page.locator('[data-mobile-tab="me"]').click();
+    await page.waitForSelector("#settings-btn");
+    await page.locator("#settings-btn").click();
+    await page.waitForSelector('[data-settings-tab="appearance"]');
+    await page.locator('[data-settings-tab="appearance"]').click();
+    await page.waitForSelector("#modal-pick-avatar-btn");
+  };
+  const backToGroup = async () => {
+    await page.locator("#modal-cancel-btn").click();
+    await page.waitForSelector("#modal-cancel-btn", { state: "detached" });
+    await page.locator('[data-mobile-tab="messages"]').click();
+    await page.waitForSelector('[data-select-group-id="coast"]');
+    await page.locator('[data-select-group-id="coast"]').first().click();
+    await page.waitForSelector("#group-chat-input");
+  };
+  await page.locator("#mobile-group-back-btn").click();
+  await page.waitForSelector('[data-mobile-tab="me"]');
+  await openAppearance();
+  assert.equal(await page.locator(".my-avatar-preview.has-photo").count(), 0);
+  const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAIAAADwyuo0AAAAFElEQVR4nGP4z8DAAMb//0MZUA4Aep8J984HxOcAAAAASUVORK5CYII=", "base64");
+  await page.locator("#modal-user-avatar-file").setInputFiles({ name: "avatar.png", mimeType: "image/png", buffer: png });
+  await page.waitForSelector(".my-avatar-preview.has-photo img");
+  const previewSrc = await page.locator(".my-avatar-preview img").getAttribute("src");
+  assert.ok(previewSrc.startsWith("data:image/"), previewSrc.slice(0, 32));
+  await page.waitForFunction(() => window.__sharkyCalls.some(c => c.cmd === "update_app_settings" && typeof c.args?.userAvatarDataUrl === "string" && c.args.userAvatarDataUrl.startsWith("data:image/")));
+  const saved = await page.evaluate(() => window.__sharkyCalls.filter(c => c.cmd === "update_app_settings").pop());
+  assert.equal(saved.args.userAvatarDataUrl, previewSrc);
+  assert.equal(saved.args.clearUserAvatar, false);
+  assert.ok(saved.args.userAvatarDataUrl.length < 60000, "avatar payload " + saved.args.userAvatarDataUrl.length);
+  await backToGroup();
+  const mine = page.locator(".group-msg.user .chat-user-avatar.has-photo img");
+  assert.equal(await mine.count(), 1);
+  assert.equal(await mine.first().getAttribute("src"), previewSrc);
+  assert.equal(await page.locator(".group-msg.user .chat-user-avatar svg").count(), 0);
+  await shot(page, "mobile-group-avatar");
+  await page.locator("#mobile-group-back-btn").click();
+  await page.waitForSelector('[data-mobile-tab="me"]');
+  await openAppearance();
+  await page.locator("#modal-clear-avatar-btn").click();
+  await page.waitForFunction(() => window.__sharkyCalls.filter(c => c.cmd === "update_app_settings").some(c => c.args?.clearUserAvatar === true));
+  await page.waitForFunction(() => !document.querySelector(".my-avatar-preview.has-photo"));
+  await backToGroup();
+  assert.equal(await page.locator(".chat-user-avatar.has-photo").count(), 0);
+  assert.equal(await page.locator(".group-msg.user .chat-user-avatar svg").count(), 1);
 }
 
 async function checkRelayTargets(page) {
@@ -423,6 +491,7 @@ try {
   assert.deepEqual((await avatars()).slice(0, 2), before.slice(0, 2));
   assert.equal(await group.locator("[data-group-target-uuid=sample-8] img").getAttribute("src"), (await avatars())[2]);
   await checkSwipe(group);
+  await checkUserAvatar(group);
   for (const width of [320, 375, 393]) {
     await group.setViewportSize({ width, height: width === 320 ? 640 : 852 });
     if (width === 320) await shot(group, "small-group");

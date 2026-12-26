@@ -786,6 +786,8 @@ pub struct AppSettings {
   pub reply_sound_custom_name: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub reply_sound_custom_data_url: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub user_avatar_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
   #[serde(default)]
@@ -840,6 +842,7 @@ impl Default for AppSettings {
       reply_sound_volume: default_reply_sound_volume(),
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
+      user_avatar_data_url: None,
       notify_only_when_background: false,
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),

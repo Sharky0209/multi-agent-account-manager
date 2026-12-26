@@ -2942,6 +2942,8 @@ impl SessionManager {
     translation_target_lang: Option<String>,
     translation_secondary_lang: Option<String>,
     translation_muse_uuids: Option<Vec<String>>,
+    user_avatar_data_url: Option<String>,
+    clear_user_avatar: Option<bool>,
   ) -> Result<ManagerSnapshot, String> {
     let shortcut = raw_shortcut.trim().to_string();
     if shortcut.chars().count() > 80 {
@@ -2982,6 +2984,21 @@ impl SessionManager {
     let validated_custom_name = reply_sound_custom_name
       .map(|s| s.trim().chars().take(120).collect::<String>())
       .filter(|s| !s.is_empty());
+
+    let validated_user_avatar = if let Some(raw_data) = user_avatar_data_url {
+      let trimmed = raw_data.trim().to_string();
+      if trimmed.is_empty() {
+        None
+      } else if !trimmed.starts_with("data:image/") {
+        return Err("头像只支持图片文件，请重新选择".to_string());
+      } else if trimmed.len() > 700_000 {
+        return Err("头像图片过大，请换一张更小的图片".to_string());
+      } else {
+        Some(trimmed)
+      }
+    } else {
+      None
+    };
 
     #[cfg(desktop)]
     let (global_shortcut_active, global_shortcut_error) = {
@@ -3098,6 +3115,14 @@ impl SessionManager {
       locked.store.settings.reply_sound_volume = next_reply_volume;
       locked.store.settings.reply_sound_custom_name = next_custom_name;
       locked.store.settings.reply_sound_custom_data_url = next_custom_data;
+      let next_user_avatar = if clear_user_avatar.unwrap_or(false) {
+        None
+      } else if let Some(avatar) = validated_user_avatar {
+        Some(avatar)
+      } else {
+        previous.user_avatar_data_url.clone()
+      };
+      locked.store.settings.user_avatar_data_url = next_user_avatar;
       locked.store.settings.notify_only_when_background = next_notify_bg_only;
       #[cfg(desktop)]
       if let Some(directory) = download_directory {

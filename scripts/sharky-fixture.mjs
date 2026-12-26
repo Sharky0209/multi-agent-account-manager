@@ -182,6 +182,11 @@ export function fixture({ platform, group, review, version }) {
       if (cmd === "select_group_chat") state.activeGroupId = args.groupId;
       if (cmd.includes("pro_license") || cmd.startsWith("plugin:pro")) throw new Error("No overlay");
       if (cmd === "get_manager_state" || cmd === "configure_mobile_pool") return structuredClone(state);
+      if (cmd === "update_app_settings") {
+        if (args.clearUserAvatar) delete state.settings.userAvatarDataUrl;
+        else if (typeof args.userAvatarDataUrl === "string" && args.userAvatarDataUrl.startsWith("data:image/")) state.settings.userAvatarDataUrl = args.userAvatarDataUrl;
+        return structuredClone(state);
+      }
       if (cmd === "switch_account") {
         state.activeGroupId = null;
         state.activeAccount = keys.find(k => k.uuid === args.uuid);

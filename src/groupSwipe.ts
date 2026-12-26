@@ -13,6 +13,22 @@ export function installGroupSwipe(
   let settling = false;
   let suppressClick = false;
   const controls = "button, a, input, textarea, select, summary, details, [contenteditable], [role=button], pre, table, audio, video, .group-composer, .group-member-bar, .group-mention-menu, .sharky-board-overlay";
+  const engage = 6;
+  const scrollLock = 12;
+
+  function thresholdFor(width: number) {
+    return Math.min(76, width * 0.19);
+  }
+
+  /** Finger samples decide slowly on purpose: a diagonal first sample is not a
+   * rejection, only a clearly vertical drag or a leftward pull cancels. */
+  function intent(dx: number, dy: number): "wait" | "start" | "cancel" {
+    const ax = Math.abs(dx);
+    if (dx > 0 && dx >= engage && dx >= dy * 0.8) return "start";
+    if (dx < 0 && ax >= engage && ax > dy * 0.9) return "cancel";
+    if (dy >= scrollLock && dy > ax * 1.1) return "cancel";
+    return "wait";
+  }
 
   function offset(dx: number) {
     if (!drag) return;
@@ -60,8 +76,24 @@ export function installGroupSwipe(
     if (drag || ev.button !== 0 || !(target instanceof Element) || target.closest(controls)) return;
     const front = target.closest<HTMLElement>(".wx-mobile.sharky-group-screen");
     if (!front || !canStart() || window.getSelection()?.isCollapsed === false) return;
-    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, started: ev.timeStamp, last: 0, armed: false, peak: 0, front };
+    candidate = { id: ev.pointerId, x: ev.clientX, y: ev.clientY, started: performance.now(), last: 0, armed: false, peak: 0, front };
   }, true);
+
+  // WKWebView cancels the pointer stream the moment it claims the touch for
+  // scrolling, which kills a right swipe whose first samples drift a little
+  // vertically. Hold the scroll claim while the direction is still undecided or
+  // rightward, and release it as soon as the sample is clearly a vertical drag.
+  root.addEventListener("touchmove", (ev) => {
+    if (settling) return;
+    if (drag) {
+      if (ev.cancelable) ev.preventDefault();
+      return;
+    }
+    if (!candidate || ev.touches.length !== 1) return;
+    const touch = ev.touches[0];
+    const verdict = intent(touch.clientX - candidate.x, Math.abs(touch.clientY - candidate.y));
+    if (verdict !== "cancel" && ev.cancelable) ev.preventDefault();
+  }, { passive: false, capture: true });
 
   root.addEventListener("pointermove", (ev) => {
     if (!candidate || candidate.id !== ev.pointerId || settling) return;
@@ -69,8 +101,9 @@ export function installGroupSwipe(
     const dx = ev.clientX - x;
     const dy = Math.abs(ev.clientY - y);
     if (!drag) {
-      if (Math.max(Math.abs(dx), dy) < 6) return;
-      if (dx <= dy * 1.1 || !front.isConnected || !canStart() || window.getSelection()?.isCollapsed === false) {
+      const verdict = intent(dx, dy);
+      if (verdict === "wait") return;
+      if (verdict === "cancel" || !front.isConnected || !canStart() || window.getSelection()?.isCollapsed === false) {
         candidate = undefined;
         return;
       }
@@ -83,8 +116,8 @@ export function installGroupSwipe(
     ev.preventDefault();
     candidate.last = dx;
     candidate.peak = Math.max(candidate.peak, dx);
-    const threshold = Math.min(120, drag.width * 0.26);
-    candidate.armed = dx >= threshold || (candidate.armed && dx >= threshold * .55);
+    const threshold = thresholdFor(drag.width);
+    candidate.armed = dx >= threshold || (candidate.armed && dx >= threshold * .78);
     offset(dx);
   }, { passive: false, capture: true });
 
@@ -92,10 +125,10 @@ export function installGroupSwipe(
     if (candidate?.id !== ev.pointerId) return;
     // Some WebViews report the origin at release. Keep the last drag sample.
     const dx = ev.clientX === 0 && ev.clientY === 0 ? candidate.last : ev.clientX - candidate.x;
-    const threshold = Math.min(120, (drag?.width ?? Infinity) * .26);
-    const elapsed = Math.max(1, ev.timeStamp - candidate.started);
-    const flick = dx >= 48 && dx / elapsed >= .45 && dx >= candidate.peak - 12;
-    const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .55 : flick);
+    const threshold = thresholdFor(drag?.width ?? Infinity);
+    const elapsed = Math.max(1, performance.now() - candidate.started);
+    const flick = dx >= 48 && dx / elapsed >= .32 && dx >= candidate.peak - 16;
+    const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .78 : flick);
     finish(exit, exit ? "commit" : "short-or-retracted");
   }, true);
   root.addEventListener("pointercancel", ev => {

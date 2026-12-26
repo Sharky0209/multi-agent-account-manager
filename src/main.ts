@@ -609,6 +609,8 @@ type ModalMode =
       replySoundCustomName: string | null;
       replySoundCustomDataUrl: string | null;
       clearReplySoundCustom: boolean;
+      userAvatarDataUrl: string | null;
+      clearUserAvatar: boolean;
       notifyOnlyWhenBackground: boolean;
       bridgeEnabled: boolean;
       bridgePort: number;
@@ -6159,8 +6161,92 @@ function shouldShowChatTimeDivider(prevMs: number | null, currMs: number): boole
   );
 }
 
+function userAvatarSetting(): string | null {
+  const url = snapshot?.settings?.userAvatarDataUrl;
+  return typeof url === "string" && url.startsWith("data:image/") ? url : null;
+}
+
 function renderUserAvatarHtml(): string {
+  const avatar = userAvatarSetting();
+  if (avatar) {
+    return `<div class="chat-user-avatar has-photo" aria-hidden="true"><img src="${escapeHtml(avatar)}" alt="" draggable="false" /></div>`;
+  }
   return `<div class="chat-user-avatar" aria-hidden="true">${ICON_ME}</div>`;
+}
+
+const USER_AVATAR_MAX_CHARS = 700000;
+
+/** Center-crop the picked picture into a 256px square so the saved data URL stays tiny. */
+function normalizeUserAvatarImage(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error("读取图片失败，请重试"));
+    reader.onload = () => {
+      const source = typeof reader.result === "string" ? reader.result : "";
+      if (!source.startsWith("data:image/")) {
+        reject(new Error("请选择 JPG / PNG / WebP 等图片"));
+        return;
+      }
+      const img = new Image();
+      img.onerror = () => reject(new Error("这张图片打不开，请换一张"));
+      img.onload = () => {
+        const naturalW = img.naturalWidth || img.width;
+        const naturalH = img.naturalHeight || img.height;
+        const side = Math.min(naturalW, naturalH);
+        const canvas = document.createElement("canvas");
+        canvas.width = 256;
+        canvas.height = 256;
+        const ctx = side ? canvas.getContext("2d") : null;
+        if (!ctx) {
+          resolve(source);
+          return;
+        }
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = "high";
+        ctx.drawImage(img, (naturalW - side) / 2, (naturalH - side) / 2, side, side, 0, 0, 256, 256);
+        let encoded = "";
+        try { encoded = canvas.toDataURL("image/webp", 0.88); } catch { encoded = ""; }
+        if (!encoded.startsWith("data:image/")) {
+          try { encoded = canvas.toDataURL("image/png"); } catch { encoded = ""; }
+        }
+        resolve(encoded.startsWith("data:image/") ? encoded : source);
+      };
+      img.src = source;
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+/** Avatar changes apply immediately; other settings are passed back unchanged. */
+async function saveUserAvatarSetting(dataUrl: string | null): Promise<boolean> {
+  const s = snapshot?.settings;
+  if (!s) return false;
+  return callCommand("update_app_settings", {
+    minimizeToTray: Boolean(s.minimizeToTray),
+    preventSleep: Boolean(s.preventSleep),
+    globalShortcut: s.globalShortcut ?? "",
+    autoApprove: Boolean(s.autoApprove),
+    isolateSameProxyKeepAlive: Boolean(s.isolateSameProxyKeepAlive),
+    maxWarmDesktopViews: s.maxWarmDesktopViews,
+    idleReclaimMins: s.idleReclaimMins,
+    silentSyncIntervalMins: s.silentSyncIntervalMins,
+    enableProtocolTransport: s.enableProtocolTransport,
+    uiZoomPercent: s.uiZoomPercent,
+    replyNotificationEnabled: s.replyNotificationEnabled,
+    replySoundEnabled: s.replySoundEnabled,
+    replySoundPreset: s.replySoundPreset,
+    replySoundVolume: s.replySoundVolume,
+    replySoundCustomName: s.replySoundCustomName ?? null,
+    replySoundCustomDataUrl: s.replySoundCustomDataUrl ?? null,
+    clearReplySoundCustom: false,
+    notifyOnlyWhenBackground: Boolean(s.notifyOnlyWhenBackground),
+    translationEngine: s.translationEngine,
+    translationTargetLang: s.translationTargetLang,
+    translationSecondaryLang: s.translationSecondaryLang,
+    translationMuseUuids: s.translationMuseUuids,
+    userAvatarDataUrl: dataUrl,
+    clearUserAvatar: dataUrl === null,
+  });
 }
 
 function groupHasNeedsAuth(group: GroupChatRecord): boolean {
@@ -8846,6 +8932,20 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     `;
 
     const appearanceTabHtml = `
+      <div class="appearance-section sharky-user-avatar-settings">
+        <div class="appearance-row-head">
+          <div>
+            <div class="appearance-title">${tHtml("我的头像")}</div>
+            <div class="appearance-sub">${tHtml("群聊里自己消息旁显示的头像，可以换成自己的图片")}</div>
+          </div>
+          <div class="my-avatar-preview chat-user-avatar${modal.userAvatarDataUrl ? " has-photo" : ""}" aria-hidden="true">${modal.userAvatarDataUrl ? `<img src="${escapeHtml(modal.userAvatarDataUrl)}" alt="" draggable="false" />` : ICON_ME}</div>
+        </div>
+        <div class="my-avatar-actions">
+          <button id="modal-pick-avatar-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${modal.userAvatarDataUrl ? tHtml("更换图片") : tHtml("选择图片")}</button>
+          ${modal.userAvatarDataUrl ? `<button id="modal-clear-avatar-btn" class="btn mini-test-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("恢复默认")}</button>` : ""}
+        </div>
+        <div class="modal-hint">${tHtml("选好图片后自动裁成方形并立即保存，不需要再点保存；不设置就用默认图标。")}</div>
+      </div>
       ${isMobile ? `
       <div class="appearance-section sharky-interface-style-settings">
         <div class="appearance-row-head">
@@ -8969,6 +9069,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <input id="appearance-perf-mode" class="setting-checkbox" type="checkbox" ${appearanceConfig.performanceMode ? "checked" : ""} />
         </label>
       </div>
+      <input id="modal-user-avatar-file" type="file" accept="image/*" hidden />
       <div class="modal-hint">${tHtml("本页外观与毛玻璃选项即时生效并自动保存在本地；其余分页设置请点击右下角「保存」。")}</div>
     `;
 
@@ -19990,6 +20091,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       replySoundCustomName: state.settings.replySoundCustomName ?? null,
       replySoundCustomDataUrl: state.settings.replySoundCustomDataUrl ?? null,
       clearReplySoundCustom: false,
+      userAvatarDataUrl: state.settings.userAvatarDataUrl ?? null,
+      clearUserAvatar: false,
       notifyOnlyWhenBackground: Boolean(state.settings.notifyOnlyWhenBackground),
       bridgeEnabled: Boolean(bridgeCfg?.enabled),
       bridgePort: bridgeCfg?.port && bridgeCfg.port >= 1024 ? bridgeCfg.port : 17865,
@@ -24029,6 +24132,69 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     modal.error = undefined;
     render();
   });
+  document.querySelector("#modal-pick-avatar-btn")?.addEventListener("click", () => {
+    if (modal.kind !== "settings" || modal.saving) return;
+    document.querySelector<HTMLInputElement>("#modal-user-avatar-file")?.click();
+  });
+  document.querySelector<HTMLInputElement>("#modal-user-avatar-file")?.addEventListener("change", (ev) => {
+    const input = ev.currentTarget as HTMLInputElement;
+    const file = input.files?.[0];
+    input.value = "";
+    const currentModal = modal;
+    if (!file || currentModal.kind !== "settings") return;
+    const isImageMime = file.type.toLowerCase().startsWith("image/");
+    const hasImageExt = /\.(png|jpe?g|webp|gif|bmp|heic|heif|avif)$/i.test(file.name);
+    if (!isImageMime && !hasImageExt) {
+      currentModal.error = t("请选择 JPG / PNG / WebP 等图片文件");
+      render();
+      return;
+    }
+    if (file.size > 12 * 1024 * 1024) {
+      currentModal.error = t("图片太大了，请选择 12MB 以内的图片");
+      render();
+      return;
+    }
+    void normalizeUserAvatarImage(file)
+      .then(async (dataUrl) => {
+        if (modal !== currentModal || currentModal.kind !== "settings") return;
+        if (dataUrl.length > USER_AVATAR_MAX_CHARS) {
+          currentModal.error = t("头像图片过大，请换一张更小的图片");
+          render();
+          return;
+        }
+        currentModal.error = undefined;
+        currentModal.userAvatarDataUrl = dataUrl;
+        currentModal.clearUserAvatar = false;
+        render();
+        const ok = await saveUserAvatarSetting(dataUrl);
+        if (!ok && modal === currentModal && currentModal.kind === "settings") {
+          currentModal.userAvatarDataUrl = snapshot?.settings.userAvatarDataUrl ?? null;
+          currentModal.clearUserAvatar = false;
+          currentModal.error = currentModal.error ?? t("头像保存失败，请重试");
+          render();
+        }
+      })
+      .catch((err) => {
+        if (modal !== currentModal || currentModal.kind !== "settings") return;
+        currentModal.error = err instanceof Error ? err.message : String(err);
+        render();
+      });
+  });
+  document.querySelector("#modal-clear-avatar-btn")?.addEventListener("click", async () => {
+    const currentModal = modal;
+    if (currentModal.kind !== "settings" || currentModal.saving) return;
+    currentModal.error = undefined;
+    currentModal.userAvatarDataUrl = null;
+    currentModal.clearUserAvatar = true;
+    render();
+    const ok = await saveUserAvatarSetting(null);
+    if (!ok && modal === currentModal && currentModal.kind === "settings") {
+      currentModal.userAvatarDataUrl = snapshot?.settings.userAvatarDataUrl ?? null;
+      currentModal.clearUserAvatar = false;
+      currentModal.error = currentModal.error ?? t("头像保存失败，请重试");
+      render();
+    }
+  });
   document.querySelector<HTMLInputElement>("#modal-notify-background-only-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {
       modal.notifyOnlyWhenBackground = (ev.currentTarget as HTMLInputElement).checked;
@@ -26183,6 +26349,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             ? null
             : currentModal.replySoundCustomDataUrl,
           clearReplySoundCustom: currentModal.clearReplySoundCustom,
+          userAvatarDataUrl: currentModal.clearUserAvatar
+            ? null
+            : currentModal.userAvatarDataUrl,
+          clearUserAvatar: currentModal.clearUserAvatar,
           notifyOnlyWhenBackground: currentModal.notifyOnlyWhenBackground,
           downloadDirectory: !isMobilePlatform(state.platform) &&
             currentModal.downloadDirectory !== (snapshot?.settings.downloadDirectory ?? "")

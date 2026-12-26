@@ -326,6 +326,7 @@ export interface AppSettings {
   replySoundVolume?: number;
   replySoundCustomName?: string | null;
   replySoundCustomDataUrl?: string | null;
+  userAvatarDataUrl?: string | null;
   notifyOnlyWhenBackground?: boolean;
   aiNoteAccessEnabled?: boolean;
   relayProxy?: RelayProxyConfig;
