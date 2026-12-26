@@ -17,6 +17,10 @@ pub(crate) enum BoardChange {
     status: GroupTaskCardStatus,
     owner: Option<AccountKey>,
   },
+  Handoff {
+    id: String,
+    handoff: crate::storage::SharkyWorkHandoff,
+  },
   Delete(String),
   FromChain {
     id: String,
@@ -260,6 +264,12 @@ fn change(
         card.last_error = None;
       }
       mark_progress(card, now);
+    }
+    Handoff { id, handoff } => {
+      let idx = locate(g, &id)?;
+      let card = &mut g.task_cards[idx];
+      card.handoff = Some(handoff);
+      card.updated_at_ms = now;
     }
     Delete(id) => {
       let idx = locate(g, &id)?;

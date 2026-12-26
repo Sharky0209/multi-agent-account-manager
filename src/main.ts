@@ -18213,7 +18213,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const operationId = crypto.randomUUID();
       btn.disabled = true;
       try {
-        await callCommand("desk_request", {
+        const receipt = await invoke<Record<string, unknown>>("desk_request", {
           action: "handoff",
           payload: {
             operation_id: operationId,
@@ -18221,6 +18221,20 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             title: card.title,
             instruction: [card.title, card.stepLabel, "完成后回报执行结果、证据和遗留问题。"].filter(Boolean).join("\n"),
             target_account_id: card.currentOwner.uuid,
+          },
+        });
+        const operation = String(receipt.operation_id ?? operationId);
+        const status = String(receipt.status ?? "queued");
+        await callCommand("update_group_task_card_handoff", {
+          groupId: gid,
+          cardId: card.id,
+          handoff: {
+            operationId: operation,
+            serverTaskId: receipt.server_task_id ?? null,
+            targetAccountId: card.currentOwner.uuid,
+            status,
+            updatedAtMs: Date.now(),
+            resultSummary: null,
           },
         });
         await callCommand("update_group_task_card_status", {
