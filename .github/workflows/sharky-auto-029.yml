@@ -126,7 +126,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try4.outputs.next }}
           TRY: 5
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try6:
     needs: try5
@@ -144,7 +144,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try5.outputs.next }}
           TRY: 6
-          MAC: macos-15
+          MAC: macos-15-intel
         run: *monitorScript
   try7:
     needs: try6
@@ -162,7 +162,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try6.outputs.next }}
           TRY: 7
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try8:
     needs: try7
@@ -180,7 +180,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try7.outputs.next }}
           TRY: 8
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try9:
     needs: try8
@@ -198,7 +198,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try8.outputs.next }}
           TRY: 9
-          MAC: macos-15
+          MAC: macos-15-intel
         run: *monitorScript
   try10:
     needs: try9
@@ -216,7 +216,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try9.outputs.next }}
           TRY: 10
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try11:
     needs: try10
@@ -234,7 +234,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try10.outputs.next }}
           TRY: 11
-          MAC: macos-26
+          MAC: macos-15-intel
         run: *monitorScript
   try12:
     needs: try11
@@ -252,7 +252,7 @@ jobs:
           RUN: ''
           NEXT: ${{ needs.try11.outputs.next }}
           TRY: 12
-          MAC: macos-15
+          MAC: macos-15-intel
         run: *monitorScript
   publish:
     needs: [try1, try2, try3, try4, try5, try6, try7, try8, try9, try10, try11, try12]
@@ -290,3 +290,4 @@ jobs:
           curl -fsSL --retry 6 --retry-all-errors "https://github.com/$GH_REPO/releases/download/$TAG/Sharky-unsigned.ipa" -o public.ipa
           cmp public.ipa Sharky-unsigned.ipa
           { wc -c public.ipa; cat SHA256SUMS.txt; } >> "$GITHUB_STEP_SUMMARY"
+
