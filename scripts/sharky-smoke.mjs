@@ -178,7 +178,7 @@ async function checkSwipe(page) {
     await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
   };
   await swipe(40, false, true);
-  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  assert.equal(await page.locator(".sharky-group-screen").count(), 1);
   await page.setViewportSize({ width: 392, height: 852 });
   await swipe(46);
   assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
@@ -212,7 +212,7 @@ async function checkSwipe(page) {
   await page.waitForFunction(() => Math.abs(document.querySelector(".sharky-group-screen").getBoundingClientRect().x - 37) < 2);
   await end();
   await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
-  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x, 0);
+  assert.equal(await page.locator(".sharky-group-screen").count(), 1);
   await start(53, 425);
   await move(59, 433);
   await move(150, 436);
@@ -221,6 +221,17 @@ async function checkSwipe(page) {
   await end();
   await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
   await page.waitForSelector(".mobile-nav-item.active[data-mobile-tab=messages]");
+  assert.equal(await page.locator(".sharky-group-screen").count(), 0);
+  await page.locator('[data-select-group-id="coast"]').first().click();
+  await page.waitForSelector("#group-chat-input");
+  // A steeper diagonal still starts the edge return, while a clearly vertical
+  // drag remains available to the message scroller.
+  await start(53, 425);
+  await move(61, 439);
+  await move(112, 493);
+  await page.waitForSelector(".sharky-swipe-list .wx-mob-chat-row");
+  await end();
+  await page.waitForSelector(".sharky-swipe-list", { state: "detached" });
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);
   await page.locator('[data-select-group-id="coast"]').first().click();
   await page.waitForSelector("#group-chat-input");

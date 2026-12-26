@@ -24,9 +24,12 @@ export function installGroupSwipe(
    * rejection, only a clearly vertical drag or a leftward pull cancels. */
   function intent(dx: number, dy: number): "wait" | "start" | "cancel" {
     const ax = Math.abs(dx);
-    if (dx > 0 && dx >= engage && dx >= dy * 0.8) return "start";
+    // Accept a diagonal thumb path up to roughly 61 degrees. Vertical scroll
+    // only wins after the larger hysteresis below, so the edge swipe is not
+    // discarded on the first slanted sample.
+    if (dx > 0 && dx >= engage && dx >= dy * 0.55) return "start";
     if (dx < 0 && ax >= engage && ax > dy * 0.9) return "cancel";
-    if (dy >= scrollLock && dy > ax * 1.1) return "cancel";
+    if (dy >= scrollLock && dy > ax * 1.8) return "cancel";
     return "wait";
   }
 
