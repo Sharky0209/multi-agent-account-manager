@@ -79,6 +79,47 @@ pub async fn desk_request(
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
+        if action == "handoff" {
+            let p = payload.unwrap_or(Value::Null);
+            let op = operation(&p["operation_id"])?;
+            let card = operation(&p["task_card_id"])?;
+            let title = p["title"].as_str().map(str::trim).filter(|s| (1..=180).contains(&s.len()))
+                .ok_or("无效任务标题")?;
+            let instruction = p["instruction"].as_str().map(str::trim).filter(|s| (1..=12000).contains(&s.len()))
+                .ok_or("无效任务指令")?;
+            let account = uuid::Uuid::parse_str(p["target_account_id"].as_str().unwrap_or(""))
+                .map_err(|_| "无效目标 Muse 账号")?;
+            let response = client.post(format!("{ROOT}/work/handoff"))
+                .bearer_auth(&d.token).header("X-Device-Id", &d.id)
+                .json(&json!({"operation_id":op,"task_card_id":card,"title":title,
+                    "instruction":instruction,"source":"sharky-mobile",
+                    "target_account_id":account.to_string()}))
+                .send().await.map_err(|_| "交接服务不可达")?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.map_err(|_| "交接响应异常")?;
+            if !(200..300).contains(&status) { return Err(format!("交接接口 HTTP {status}")); }
+            return Ok(body);
+        }
+        if action == "work-status" {
+            let p = payload.unwrap_or(Value::Null);
+            let op = operation(&p["operation_id"])?;
+            let response = get(&format!("work/{op}")).send().await.map_err(|_| "任务状态不可达")?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.map_err(|_| "任务状态响应异常")?;
+            if !(200..300).contains(&status) { return Err(format!("任务状态接口 HTTP {status}")); }
+            return Ok(body);
+        }
+        if action == "work-complete" {
+            let p = payload.unwrap_or(Value::Null);
+            let op = operation(&p["operation_id"])?;
+            let response = client.post(format!("{ROOT}/work/{op}/complete"))
+                .bearer_auth(&d.token).header("X-Device-Id", &d.id)
+                .json(&p).send().await.map_err(|_| "完成回写不可达")?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.map_err(|_| "完成回写响应异常")?;
+            if !(200..300).contains(&status) { return Err(format!("完成回写接口 HTTP {status}")); }
+            return Ok(body);
+        }
         if action == "relay" || action == "task" {
             let p = payload.unwrap_or(Value::Null);
             let op = operation(&p["operation_id"])?;

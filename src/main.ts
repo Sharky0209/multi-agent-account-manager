@@ -5673,6 +5673,9 @@ function renderDesktopDetailDrawer(
             ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
+              ${card.currentOwner?.providerId === "muse" && card.status !== "done" && !card.handoff?.operationId
+                ? `<button class="mini-btn task-handoff" data-handoff-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"交给 Sharky":tHtml("交给 Sharky")}</button>`
+                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(card.handoff.status)}</span>` : ""}
               ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tideMode()?ICON_COPY:""}${tHtml("存为模板")}</button>` : ""}
               <button class="mini-btn task-remove" aria-label="更多 · 删除任务" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"···":tHtml("删除")}</button>
             </div>
@@ -18189,6 +18192,36 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       });
       if (ok && snapshot) {
         snapshot = { ...snapshot, notice: t("已将接力链路保存为模板") };
+        rerenderPreservingScroll();
+      }
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const gid = state.activeGroupId;
+      const cid = btn.dataset.handoffTaskCardId;
+      const group = gid ? state.groupChats.find((g) => g.id === gid) : undefined;
+      const card = group?.taskCards?.find((c) => c.id === cid);
+      if (!gid || !card?.currentOwner || card.currentOwner.providerId !== "muse") return;
+      const operationId = crypto.randomUUID();
+      btn.disabled = true;
+      try {
+        await callCommand("desk_request", {
+          action: "handoff",
+          payload: {
+            operation_id: operationId,
+            task_card_id: card.id,
+            title: card.title,
+            instruction: [card.title, card.stepLabel, "完成后回报执行结果、证据和遗留问题。"].filter(Boolean).join("\n"),
+            target_account_id: card.currentOwner.uuid,
+          },
+        });
+        await callCommand("update_group_task_card_status", {
+          groupId: gid, cardId: card.id, status: "in_progress", owner: card.currentOwner,
+        });
+      } catch (error) {
+        if (snapshot) snapshot = { ...snapshot, notice: String(error) };
         rerenderPreservingScroll();
       }
     });
