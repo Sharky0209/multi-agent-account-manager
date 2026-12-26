@@ -556,6 +556,14 @@
   padding: 12px;
 }
 #app .wx-task-cards-list { gap: 10px; }
+#app .wx-work-summary { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:6px; margin:8px 0; }
+#app .wx-work-summary span { padding:7px 6px; border:1px solid #3c6a80; background:#0b2435; color:#b8d8e4; font-size:11px; text-align:center; }
+#app .wx-work-summary b { display:block; color:#fff; font-size:16px; margin-top:2px; }
+#app .wx-work-summary .needs-attention { border-color:#b77b22; color:#ffc65a; }
+#app .wx-work-summary .in-progress { border-color:#2b8c9b; color:#70ebf2; }
+#app .wx-work-summary .waiting { border-color:#476b9a; color:#9fc3ff; }
+#app .wx-work-summary .done { border-color:#3e806d; color:#8fe4bd; }
+#app .wx-task-handoff-status { color:#70ebf2; font-size:11px; margin-right:auto; }
 #app .wx-task-card { border-left: 3px solid var(--dim); }
 #app .wx-task-card.status-done { border-left-color: var(--kelp); }
 #app .wx-task-card.status-blocked { border-left-color: var(--coral); }

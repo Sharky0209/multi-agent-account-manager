@@ -5721,6 +5721,12 @@ function renderDesktopDetailDrawer(
             <button class="mini-btn" data-board-tab="automation" type="button">${tHtml("提醒与日报")}</button>
           </div>
           <progress class="sharky-board-progress" aria-label="${tHtml("完成进度")}" value="${cards.length-activeCardCount}" max="${cards.length || 1}"></progress>
+          <div class="wx-work-summary" aria-label="${tHtml("工作状态汇总")}">
+            <span class="needs-attention">${tHtml("需要君迁处理")} <b>${cards.filter(c => c.status === "blocked" || (c.status === "todo" && !c.currentOwner)).length}</b></span>
+            <span class="in-progress">${tHtml("进行中")} <b>${cards.filter(c => c.status === "in_progress").length}</b></span>
+            <span class="waiting">${tHtml("等待中")} <b>${cards.filter(c => c.handoff?.status === "queued" || c.handoff?.status === "awaiting_result").length}</b></span>
+            <span class="done">${tHtml("已完成")} <b>${cards.filter(c => c.status === "done" || c.handoff?.status === "done").length}</b></span>
+          </div>
           <div class="wx-task-filter-row">
             <button class="mini-btn ${groupTaskFilter === "all" ? "primary-text" : ""}" data-task-filter="all" aria-pressed="${groupTaskFilter === "all"}" type="button">${tHtml("全部")}</button>
             <button class="mini-btn ${groupTaskFilter === "todo" ? "primary-text" : ""}" data-task-filter="todo" aria-pressed="${groupTaskFilter === "todo"}" type="button">${tHtml("待办")}</button>
