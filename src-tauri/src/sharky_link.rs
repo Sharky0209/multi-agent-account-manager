@@ -79,6 +79,39 @@ pub async fn desk_request(
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
+        if action == "handoff" {
+            let p = payload.unwrap_or(Value::Null);
+            let op = operation(&p["operation_id"])?;
+            let card = operation(&p["task_card_id"])?;
+            let title = p["title"].as_str().map(str::trim).filter(|s| (1..=180).contains(&s.len()))
+                .ok_or("无效任务标题")?;
+            let instruction = p["instruction"].as_str().map(str::trim).filter(|s| (1..=12000).contains(&s.len()))
+                .ok_or("无效任务指令")?;
+            let account = uuid::Uuid::parse_str(p["target_account_id"].as_str().unwrap_or(""))
+                .map_err(|_| "无效目标 Muse 账号")?;
+            let response = client.post(format!("{ROOT}/work/handoff"))
+                .bearer_auth(&d.token).header("X-Device-Id", &d.id)
+                .json(&json!({"operation_id":op,"task_card_id":card,"title":title,
+                    "instruction":instruction,"source":"sharky-mobile",
+                    "target_account_id":account.to_string()}))
+                .send().await.map_err(|_| "交接服务不可达")?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.map_err(|_| "交接响应异常")?;
+            if !(200..300).contains(&status) { return Err(format!("交接接口 HTTP {status}")); }
+            return Ok(body);
+        }
+        if action == "work-status" {
+            let p = payload.unwrap_or(Value::Null);
+            let op = operation(&p["operation_id"])?;
+            let response = get(&format!("work/{op}")).send().await.map_err(|_| "任务状态不可达")?;
+            let status = response.status().as_u16();
+            let body: Value = response.json().await.map_err(|_| "任务状态响应异常")?;
+            if !(200..300).contains(&status) { return Err(format!("任务状态接口 HTTP {status}")); }
+            return Ok(body);
+        }
+        if !matches!(action, "sync" | "relay" | "task") {
+            return Err("不支持的移动端操作".into());
+        }
         if action == "relay" || action == "task" {
             let p = payload.unwrap_or(Value::Null);
             let op = operation(&p["operation_id"])?;
@@ -122,7 +155,7 @@ pub async fn desk_request(
                                     .filter(|r| r["supported"] == true)
                                     .map(|r| json!({"id":r["id"],"name":r["name"]}))
                                     .collect();
-                                let jobs:Vec<_>=tasks.iter().map(|t|json!({"id":t["operation_id"],"status":t["status"],"account":t["account_id"]})).collect();
+                                let jobs:Vec<_>=tasks.iter().map(|t|json!({"id":t.get("operation_id").or_else(||t.get("task_id")),"status":t["status"],"account":t["account_id"]})).collect();
                                 summary = json!({"count":rows.len(),"at":crate::storage::now_ms(),"targets":targets,"jobs":jobs});
                             }
                         }
@@ -130,7 +163,14 @@ pub async fn desk_request(
                 }
             }
         }
-        Ok(json!({"online":data["relay_ok"]==true,"ms":ms,"summary":summary,"device":d.id}))
+        Ok(json!({
+            "online": data["relay_ok"] == true,
+            "ms": ms,
+            "summary": summary,
+            "device": d.id,
+            "protocol": data.get("protocol").and_then(Value::as_u64).unwrap_or(1),
+            "capabilities": data["capabilities"].as_object().map(|caps| caps.iter().filter(|(_,v)| **v == true).map(|(k,_)| k).collect::<Vec<_>>()).unwrap_or_default(),
+        }))
     }
 }
 fn operation(value: &Value) -> Result<&str, String> {

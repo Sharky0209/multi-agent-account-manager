@@ -234,6 +234,14 @@ pub async fn set_muse_message_gesture_area(app: &AppHandle, enabled: bool) -> Re
 }
 
 #[cfg(mobile)]
+pub async fn haptic_feedback(app: &AppHandle, kind: &str) -> Result<(), String> {
+  let bridge = app.state::<MobileSessionBridge<tauri::Wry>>();
+  bridge.0.run_mobile_plugin_async::<serde_json::Value>(
+    "hapticFeedback", serde_json::json!({ "kind": kind })
+  ).await.map(|_| ()).map_err(|e| e.to_string())
+}
+
+#[cfg(mobile)]
 pub async fn open_account_session(
   app: &AppHandle,
   payload: OpenMobileAccountPayload,

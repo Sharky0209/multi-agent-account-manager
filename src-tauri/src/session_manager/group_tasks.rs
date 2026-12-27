@@ -17,6 +17,10 @@ pub(crate) enum BoardChange {
     status: GroupTaskCardStatus,
     owner: Option<AccountKey>,
   },
+  Handoff {
+    id: String,
+    handoff: crate::storage::SharkyWorkHandoff,
+  },
   Delete(String),
   FromChain {
     id: String,
@@ -223,6 +227,7 @@ fn change(
           last_error: None,
           created_at_ms: now,
           updated_at_ms: now,
+          handoff: None,
           last_nudged_at_ms: None,
           escalated_at_ms: None,
         });
@@ -259,6 +264,31 @@ fn change(
         card.last_error = None;
       }
       mark_progress(card, now);
+    }
+    Handoff { id, handoff } => {
+      let idx = locate(g, &id)?;
+      let card = &mut g.task_cards[idx];
+      if !card.current_owner.as_ref().is_some_and(|a| a.provider_id.as_str()=="muse" && Some(&a.uuid)==handoff.target_account_id.as_ref()) {
+        return Err("交接账号已变化".into());
+      }
+      if let Some(old)=&card.handoff {
+        if old.operation_id!=handoff.operation_id || old.target_account_id!=handoff.target_account_id ||
+          (old.server_task_id.is_some() && old.server_task_id!=handoff.server_task_id) ||
+          old.updated_at_ms>=handoff.updated_at_ms || matches!(old.status.as_str(),"done"|"failed"|"expired") {
+          return Err("交接回执已变化".into());
+        }
+      } else if handoff.status!="unknown" || handoff.updated_at_ms!=0 || !matches!(card.status,GroupTaskCardStatus::Todo|GroupTaskCardStatus::Blocked) {
+        return Err("请先登记交接".into());
+      }
+      card.status=match handoff.status.as_str(){
+        "done" if handoff.result_summary.as_ref().is_some_and(|s| !s.trim().is_empty())=>GroupTaskCardStatus::Done,
+        "failed"|"expired"=>GroupTaskCardStatus::Blocked,
+        "queued"|"assigned"|"running"|"awaiting_result"=>GroupTaskCardStatus::InProgress,
+        "unknown"=>card.status,
+        _=>return Err("无效交接状态".into()),
+      };
+      card.handoff = Some(handoff);
+      card.updated_at_ms = now;
     }
     Delete(id) => {
       let idx = locate(g, &id)?;

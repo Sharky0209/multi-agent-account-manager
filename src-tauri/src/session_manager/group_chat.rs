@@ -2118,6 +2118,7 @@ impl SessionManager {
             last_error: None,
             created_at_ms: ts,
             updated_at_ms: ts,
+            handoff: None,
             last_nudged_at_ms: None,
             escalated_at_ms: None,
           });

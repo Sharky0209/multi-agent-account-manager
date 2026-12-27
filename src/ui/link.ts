@@ -3,7 +3,7 @@ import {invoke} from '@tauri-apps/api/core';
 
 type Job={id:string;status:string;account:string};
 type Summary={count:number;at:number;targets:{id:string;name:string}[];jobs:Job[]};
-type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number};
+type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number;protocol?:number;capabilities?:string[]};
 let status:Status|undefined,last:Summary|undefined,busy=false,started=false,error='',device='',registered=false;
 let timer=0, nextTry=0;
 const pendingKey='sharky.pending-hop';
@@ -11,7 +11,7 @@ export const linkPanel=`
 <button type="button" class="hud-glass tide-device" aria-haspopup="dialog" aria-controls="link-sheet">
 <span>SharkyDesk · DevSpace<small></small></span><strong>连接中</strong></button>
 <dialog id="link-sheet" aria-labelledby="link-title">
-<div class="link-grip"><form method="dialog"><b id="link-title"><img src="/tide/brand.svg" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
+<div class="link-grip"><form method="dialog"><b id="link-title"><img src="/logos/sharky.png" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
 <output role="status"><span></span></output><p></p><details class="link-diag"><summary>连接诊断</summary><samp></samp></details>
 <small class="claim-hint">首次连接时请保持应用在前台，电脑端开窗后将自动连接。</small>
 <button type="button" class="hud-primary" id="recheck">立即重试</button>
@@ -63,6 +63,9 @@ async function refresh(){
    }
    const next=await invoke<Status>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
+   if(next.online && next.protocol !== undefined && next.protocol < 1){
+     throw Error('SharkyDesk 协议版本过低');
+   }
    const joined=next.online&&!status?.online;
    status=next;
    if(next.pending){
@@ -81,6 +84,9 @@ async function refresh(){
    busy=false;
    nextTry=Date.now()+(registered?0:delay);
    paint();
+   const indicator=document.querySelector(".desk-state");
+   if(indicator)indicator.textContent=deskWorkReady()?"SharkyDesk 已同步 ›":"电脑交接暂不可用 · 查看连接 ›";
+   document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach(b=>b.disabled=!deskWorkReady());
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
  }
 }
@@ -129,4 +135,10 @@ export function bindLink(){
    }catch(e){note.textContent=id+' · '+String(e)+'，请查询原任务'}
    finally{paint()}
  };
+}
+
+export function deskWorkReady(){
+ return status?.online === true && status.protocol === 1 &&
+   status.capabilities?.includes("work_handoff") && status.capabilities.includes("work_status") &&
+   !!status.summary;
 }

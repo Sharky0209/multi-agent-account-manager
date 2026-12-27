@@ -76,24 +76,30 @@ try{
     const ipc=window.__TAURI_INTERNALS__,invoke=ipc.invoke;
     ipc.invoke=(cmd,args)=>{
       if(cmd!=='sync_official_portrait')return invoke(cmd,args);
-      if(args.account.uuid!=='sample-8')return Promise.resolve(false);
+      const account=args.account;
+      if(account.uuid==='sample-0')return invoke('get_manager_state',{}); // stale snapshot, never success
+      if(account.uuid==='sample-1')return Promise.resolve({account:{...account,uuid:'sample-2'},avatarUrl:'data:image/png;base64,AAAA',changed:true});
+      if(account.uuid!=='sample-8')return Promise.reject('未取得可核验的官方头像');
       window.__testSnapshot('avatar');
-      return Promise.resolve(true);
+      return invoke('get_manager_state',{}).then(s=>({account,avatarUrl:s.accounts[8].avatarUrl,changed:true}));
     };
   });
   const grid=p.locator('.tide-grid img');
   const photo=i=>grid.nth(i).getAttribute('src');
   const [a,b]=await Promise.all([photo(8),photo(3)]);
   await p.locator('[data-sync-face="all"]').click();
-  await p.waitForFunction(()=>document.querySelector('.face-result')?.innerText.includes('成功 1/10'));
+  await p.waitForFunction(()=>document.querySelector('.face-result')?.innerText.includes('已核验 1/10'));
+  assert.equal(await p.evaluate(()=>localStorage.getItem("sharky:portrait:muse:sample-0")),null);
+  assert.equal(await p.evaluate(()=>localStorage.getItem("sharky:portrait:muse:sample-1")),null);
+  assert.ok(await p.locator('[data-sync-face="failed"]').isVisible());
   assert.notEqual(await photo(8),a);
   assert.equal(await photo(3),b);
   await p.locator('[data-fleet-index="8"]').click();
-  assert.match(await p.innerText('#fleet-8'),/上次同步/);
+  assert.match(await p.innerText('#fleet-8'),/上次核验/);
   await p.locator('[data-sync-face="8"]').click();
-  await p.waitForFunction(()=>document.querySelector('.face-result')?.innerText.includes('成功 1/1'));
+  await p.waitForFunction(()=>document.querySelector('.face-result')?.innerText.includes('已核验 1/1'));
   await p.locator('.mobile-bottom-nav [data-mobile-tab="work"]').click();
-  await p.locator('.tide-feature [data-tide-task]').first().click();
+  await p.locator('.work-stack [data-tide-task]').first().click();
   await p.waitForSelector('[data-task-board]');
   await p.locator('[data-task-card-status-id="card-3"]').selectOption('done');
   await p.waitForFunction(()=>window.__sharkyCalls.some(x=>x.cmd==='update_group_task_card_status'&&x.args.status==='done'));
@@ -109,11 +115,14 @@ try{
     c.getContext('2d').fillRect(0,0,160,120);
     const img=new Image();img.src=officialAvatar('Dee');await img.decode();
     result.push(img.width,img.height,img.src.length<=90000,!officialAvatar('rio'));
+    host.dataset.hatchAvatarDefault='true';result.push(!officialAvatar('Dee'));
+    delete host.dataset.hatchAvatarDefault;
+    result.push(!!officialAvatar('dee'));
     host.dataset.status='offline';result.push(!officialAvatar('Dee'));
     delete host.dataset.status;
     host.after(host.cloneNode(true));result.push(!officialAvatar('Dee'));
     return result;
-  }),[true,112,112,true,true,true,true]);
+  }),[true,112,112,true,true,true,true,true,true]);
   assert.deepEqual(errors,[]);
   console.log('isolated widget fixture, identity checks, dimensions, empty/duplicate/offline rejection PASS');
 }finally{await browser.close();server.httpServer.close()}

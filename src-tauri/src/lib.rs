@@ -983,6 +983,17 @@ async fn set_muse_message_gesture_area(app: AppHandle, webview: tauri::Webview, 
 }
 
 #[tauri::command]
+async fn haptic_feedback(app: AppHandle, webview: tauri::Webview, kind: Option<String>) -> Result<(), String> {
+  if webview.label() != "manager" {
+    return Err("仅允许消息列表触发触感反馈".to_string());
+  }
+  #[cfg(mobile)]
+  return platform::mobile::haptic_feedback(&app, kind.as_deref().unwrap_or("light")).await;
+  #[cfg(not(mobile))]
+  { let _ = (app, kind); Ok(()) }
+}
+
+#[tauri::command]
 async fn set_modal_active(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1118,12 +1129,16 @@ async fn dismiss_notice(mgr: State<'_, Arc<SessionManager>>) -> Result<ManagerSn
 async fn sync_official_portrait(
   app: AppHandle, mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview, account: AccountKey,
-) -> Result<bool, String> {
+) -> Result<serde_json::Value, String> {
   if webview.label() != "manager" { return Err("仅限管理页".into()); }
   #[cfg(mobile)]
-  return Ok(mgr.sync_official_portrait(&app, account).await);
+  {
+    let (image, changed) = mgr.sync_official_portrait(&app, account.clone()).await
+      .ok_or("未取得可核验的官方头像")?;
+    Ok(serde_json::json!({"account":account, "avatarUrl":image, "changed":changed}))
+  }
   #[cfg(not(mobile))]
-  { let _ = (app,mgr,account); Ok(false) }
+  { let _ = (app,mgr,account); Err("仅限移动端".into()) }
 }
 
 #[tauri::command]
@@ -1370,6 +1385,8 @@ async fn update_app_settings(
   translation_target_lang: Option<String>,
   translation_secondary_lang: Option<String>,
   translation_muse_uuids: Option<Vec<String>>,
+  user_avatar_data_url: Option<String>,
+  clear_user_avatar: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以修改应用设置".to_string());
@@ -1400,6 +1417,8 @@ async fn update_app_settings(
       translation_target_lang,
       translation_secondary_lang,
       translation_muse_uuids,
+      user_avatar_data_url,
+      clear_user_avatar,
     )
     .await
 }
@@ -3448,6 +3467,7 @@ pub fn run() {
       switch_account,
       set_modal_active,
       set_muse_message_gesture_area,
+      haptic_feedback,
       set_ui_zoom,
       set_desktop_drawer_open,
       set_desktop_left_pane_width,
@@ -3511,6 +3531,7 @@ pub fn run() {
       update_group_workflow,
       upsert_group_task_card,
       update_group_task_card_status,
+      update_group_task_card_handoff,
       delete_group_task_card,
       save_task_as_relay_template,
       save_group_relay_template,

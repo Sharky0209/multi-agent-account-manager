@@ -218,13 +218,11 @@ private let museSidebarProbe = #"""
 
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
     guard let pan = gesture as? UIPanGestureRecognizer, let host = host else { return false }
-    let v = pan.velocity(in: host)
     if pan === left {
       return overlay.isHidden && !probing && page?() != nil &&
-        leftOrigin != nil && v.x > max(0, 1.35 * abs(v.y))
+        leftOrigin != nil && SharkyRightSwipe.accepts(pan, in: host, direction: 1)
     }
-    guard abs(v.x) > abs(v.y) else { return false }
-    return pan === closePan && !overlay.isHidden && direction * v.x < 0
+    return pan === closePan && !overlay.isHidden && SharkyRightSwipe.accepts(pan, in: host, direction: -direction)
   }
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
@@ -699,28 +697,28 @@ private let museSidebarProbe = #"""
 
   private func dragOfficial(_ pan: UIPanGestureRecognizer) {
     guard let host = host else { return }
-    let translation = pan.translation(in: host)
+    guard let origin = leftOrigin else { return }
+    let dx = pan.location(in: host).x - origin.x
     switch pan.state {
     case .began:
       guard leftSwipe == nil, let web = page?(), let url = web.url, url.scheme == "https",
             ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? ""),
             host.bounds.width > 0, host.bounds.height > 0 else { return }
-      guard let location = leftOrigin else { return }
       officialGestureBegan?()
-      let start = CGPoint(x: location.x / host.bounds.width, y: location.y / host.bounds.height)
+      let start = CGPoint(x: origin.x / host.bounds.width, y: origin.y / host.bounds.height)
       let swipe = LeftSwipe(page: web, url: url, revision: officialDocumentRevision,
                            entryRequestId: requestId, point: start)
       leftSwipe = swipe
       tryLeftBinding(swipe)
     case .changed:
       guard let swipe = leftSwipe, ownsLeftSwipe(swipe) else { return }
-      swipe.progress = max(0, min(1, translation.x / max(width, 1)))
+      swipe.progress = max(0, min(1, dx / max(width, 1)))
       moveLeftPreview(swipe)
     case .ended, .cancelled, .failed:
       guard let swipe = leftSwipe else { return }
       guard ownsLeftSwipe(swipe) else { leftSwipe = nil; return }
       let threshold = min(max(24, host.bounds.width * (1 - swipe.point.x) * 0.45), max(36, min(68, width * 0.21)))
-      guard pan.state == .ended, translation.x >= threshold else {
+      guard pan.state == .ended, dx >= threshold || (dx >= 48 && pan.velocity(in: host).x >= 320) else {
         leftSwipe = nil
         if let id = swipe.request { finishOfficial(id, opened: false, report: false) }
         return

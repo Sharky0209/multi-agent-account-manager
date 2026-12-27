@@ -15,7 +15,7 @@ struct PortraitArgs: Decodable {
 // no auto-approval, no popups and no redirects to a different login site.
 @MainActor
 final class SharkyPortrait: NSObject, WKNavigationDelegate {
-  private static var current: SharkyPortrait?
+  private static var jobs: [String: SharkyPortrait] = [:]
   private let args: PortraitArgs
   private let entry: URL
   private var complete: ((String) -> Void)?
@@ -30,17 +30,18 @@ final class SharkyPortrait: NSObject, WKNavigationDelegate {
   }
 
   static func cancel(_ uuid: String? = nil) {
-    guard let job = current, uuid == nil || job.args.uuid == uuid else { return }
-    job.finish("")
+    for job in Array(jobs.values) where uuid == nil || job.args.uuid == uuid {
+      job.finish("")
+    }
   }
 
   static func read(_ args: PortraitArgs, done: @escaping (String) -> Void) {
-    cancel()
+    guard jobs[args.uuid] == nil else { done(""); return }
     guard let uuid = UUID(uuidString: args.uuid),
           ["https://muse.ai/", "https://app.hark.com/"].contains(args.entryUrl),
           let entry = URL(string: args.entryUrl) else { done(""); return }
     let job = SharkyPortrait(args, entry, done)
-    current = job
+    jobs[args.uuid] = job
     DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak job] in job?.finish("") }
     if let existing = AccountSessionCoordinator.shared.activeWebViewIfMatching(uuid: args.uuid) {
       job.page = existing
@@ -131,7 +132,7 @@ final class SharkyPortrait: NSObject, WKNavigationDelegate {
       page?.stopLoading()
     }
     page = nil
-    if Self.current === self { Self.current = nil }
+    if Self.jobs[args.uuid] === self { Self.jobs.removeValue(forKey: args.uuid) }
     done(value)
   }
 

@@ -94,6 +94,11 @@ class UiThemeArgs {
 }
 
 @InvokeArg
+class HapticArgs {
+    var kind: String = "light"
+}
+
+@InvokeArg
 class SubscribeEventsArgs {
     lateinit var channel: Channel
 }
@@ -401,6 +406,24 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     fun setUiLanguage(invoke: Invoke) {
         AccountSessionLanguage.setEnglish(activity, invoke.parseArgs(UiLanguageArgs::class.java).english)
         invoke.resolve(JSObject())
+    }
+
+    @Command
+    fun hapticFeedback(invoke: Invoke) {
+        val args = invoke.parseArgs(HapticArgs::class.java)
+        // WebView's Vibration API needs the VIBRATE permission; use the system
+        // haptic channel so the shell's touch feedback respects device settings.
+        val effect = when (args.kind) {
+            "selection" -> android.view.HapticFeedbackConstants.CLOCK_TICK
+            "medium" -> android.view.HapticFeedbackConstants.KEYBOARD_TAP
+            "success" -> if (Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.LONG_PRESS
+            "warning", "error" -> if (Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS
+            else -> android.view.HapticFeedbackConstants.VIRTUAL_KEY
+        }
+        activity.runOnUiThread {
+            activity.window?.decorView?.performHapticFeedback(effect)
+            invoke.resolve(JSObject())
+        }
     }
 
     @Command

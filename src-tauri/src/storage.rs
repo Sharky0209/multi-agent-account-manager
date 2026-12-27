@@ -786,6 +786,8 @@ pub struct AppSettings {
   pub reply_sound_custom_name: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub reply_sound_custom_data_url: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub user_avatar_data_url: Option<String>,
   #[serde(default)]
   pub notify_only_when_background: bool,
   #[serde(default)]
@@ -840,6 +842,7 @@ impl Default for AppSettings {
       reply_sound_volume: default_reply_sound_volume(),
       reply_sound_custom_name: None,
       reply_sound_custom_data_url: None,
+      user_avatar_data_url: None,
       notify_only_when_background: false,
       ai_note_access_enabled: false,
       relay_proxy: RelayProxyConfig::default(),
@@ -1164,6 +1167,8 @@ pub struct GroupTaskCard {
   pub last_nudged_at_ms: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub escalated_at_ms: Option<u64>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub handoff: Option<SharkyWorkHandoff>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1189,6 +1194,22 @@ pub struct GroupRelayTemplate {
   pub created_at_ms: u64,
   #[serde(default)]
   pub updated_at_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SharkyWorkHandoff {
+  pub operation_id: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub server_task_id: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub target_account_id: Option<String>,
+  #[serde(default)]
+  pub status: String,
+  #[serde(default)]
+  pub updated_at_ms: u64,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub result_summary: Option<String>,
 }
 
 fn default_stall_mins() -> u32 {

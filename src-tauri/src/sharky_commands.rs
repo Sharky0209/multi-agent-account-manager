@@ -57,6 +57,19 @@ async fn update_group_task_card_status(
 }
 
 #[tauri::command]
+async fn update_group_task_card_handoff(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  card_id: String,
+  handoff: storage::SharkyWorkHandoff,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" { return Err("仅管理页可操作群任务".into()); }
+  mgr.change_board(&app, group_id, BoardChange::Handoff { id: card_id, handoff }).await
+}
+
+#[tauri::command]
 async fn delete_group_task_card(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,

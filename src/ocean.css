@@ -366,6 +366,10 @@
 }
 #app :is(.wx-avatar-img, .avatar-img) { object-fit: cover; }
 #app .chat-user-avatar { background: #ffb95d; color: #051523; box-shadow: 2px 2px 0 var(--rust); }
+#app .chat-user-avatar.has-photo { position: relative; overflow: hidden; padding: 0; background: #0b1220; }
+#app .chat-user-avatar.has-photo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; pointer-events: none; -webkit-user-drag: none; user-select: none; }
+#app .my-avatar-preview { width: 44px; height: 44px; border-radius: 12px; }
+#app .my-avatar-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 #app .wx-micro-badge { background: var(--sea); border-color: var(--sea); border-radius: 2px; }
 #app .wx-group-avatar-wrap { background: transparent; }
 #app .wx-group-grid { background: var(--line); gap: 2px; }
@@ -556,6 +560,7 @@
   padding: 12px;
 }
 #app .wx-task-cards-list { gap: 10px; }
+#app .wx-task-handoff-status { color:#70ebf2; font-size:11px; margin-right:auto; }
 #app .wx-task-card { border-left: 3px solid var(--dim); }
 #app .wx-task-card.status-done { border-left-color: var(--kelp); }
 #app .wx-task-card.status-blocked { border-left-color: var(--coral); }
@@ -1117,6 +1122,6 @@
       linear-gradient(90deg, transparent, #73e9ff24 64%, #b9ffff88);
   }
   #app .sharky-swipe-list.swipe-settling::before {
-    transition: transform 190ms cubic-bezier(.19,.7,.26,1), opacity 190ms;
+    transition: transform var(--settle-ms) cubic-bezier(.19,.7,.26,1), opacity var(--settle-ms);
   }
 }

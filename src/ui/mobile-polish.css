@@ -1,0 +1,57 @@
+/* Tidal mobile surfaces inherit the palette selected by Appearance. */
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  & .mobile-im-title > img[src="/logos/sharky.png"], & #link-title img {border-radius:28%;object-fit:cover}
+  & .tide-grid button[aria-busy=true] {outline:2px solid var(--ui-link);outline-offset:2px}
+  & .face-state, & .face-result {color:var(--ui-link);font:500 12px/1.6 var(--ui-face);overflow-wrap:anywhere}
+  & .face-result {display:block;clear:both}
+  & [data-sync-face][hidden] {display:none!important}
+  & [data-sync-face]:disabled {opacity:.58}
+  & .tide-work {color:var(--ui-ink);font-family:var(--ui-face)}
+  & .work-tabs {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;margin:10px 0 14px}
+  & .tide-work :is(.work-stack,.work-tabs) button {
+    appearance:none;border:0;min-width:0;min-height:44px;background:transparent;color:inherit;
+    box-shadow:none;text-align:left;padding:0;font-family:var(--ui-face);
+  }
+  & .tide-work .work-tabs button {
+    display:grid;gap:4px;place-items:center;padding:10px 0;
+    color:var(--ui-muted);font-size:12px;background:var(--ui-glass);
+    border-radius:14px;border:1px solid var(--ui-rule)
+  }
+  & .work-tabs b {font:650 19px/1.1 var(--ui-face);font-variant-numeric:tabular-nums;color:var(--ui-ink)}
+  & .tide-work .work-tabs button[aria-pressed=true] {background:var(--ui-selected);border-color:var(--ui-link);color:var(--ui-link)}
+  & .tide-work .work-tabs button:first-child[aria-pressed=true] {background:var(--ui-signal);color:var(--ui-on-signal);border-color:transparent;font-weight:650}
+  & .work-tabs button[aria-pressed=true] b {color:inherit}
+  & .work-stack {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:14px}
+  & .work-stack h3 {margin:0;color:var(--ui-ink);font:650 16px/1.4 var(--ui-face)}
+  & .tide-work .work-stack .desk-state {font-size:12px;color:var(--ui-link);text-align:right}
+  & .work-stack article {
+    width:100%;display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;
+    padding:14px 12px;border-radius:18px;border:1px solid var(--ui-rule);background:var(--ui-glass);
+    box-shadow:var(--ui-shadow);margin-bottom:9px;overflow-wrap:anywhere
+  }
+  & .work-stack article button:first-child {display:flex;align-items:flex-start;gap:10px;font-size:15px;line-height:1.45;font-weight:600}
+  & .work-stack article b {flex:none;display:grid;place-items:center;width:32px;height:32px;border-radius:11px;background:var(--ui-selected);color:var(--ui-link)}
+  & .work-stack small {display:block;margin-top:4px;color:var(--ui-muted);font:400 12px/1.5 var(--ui-face)}
+  & .tide-work .work-stack .give-sharky {border-radius:14px;background:var(--ui-signal);color:var(--ui-on-signal);padding:0 10px;font-size:13px;font-weight:650}
+  & .tide-work .work-stack .give-sharky:disabled, & .task-handoff:disabled {background:var(--ui-rule);color:var(--ui-muted);cursor:default}
+  & .work-stack details {grid-column:1/-1;font-size:13px}
+  & .work-stack summary {color:var(--ui-link);line-height:44px}
+  & .work-stack p {width:100%;padding-block:24px;text-align:center;color:var(--ui-muted)}
+  & .tide-work button:focus-visible {outline:2px solid var(--ui-link);outline-offset:2px}
+  @media(max-width:365px){
+    & .work-stack article {grid-template-columns:minmax(0,1fr)}
+    & .work-stack .give-sharky {justify-self:end}
+    & .tide-work .work-stack .desk-state {width:100%;text-align:left}
+  }
+}
+:root.sharky-switch .mobile-im-shell > .mobile-im-body {view-transition-name:sharky-body}
+:root.sharky-switch::view-transition {pointer-events:none}
+:root.sharky-switch::view-transition-old(root) {animation:none;opacity:0}
+:root.sharky-switch::view-transition-new(root) {animation:none;mix-blend-mode:normal}
+::view-transition-group(sharky-body) {overflow:hidden;animation-duration:210ms}
+::view-transition-old(sharky-body) {animation:sharky-out 170ms ease-out both}
+::view-transition-new(sharky-body) {animation:sharky-in 210ms cubic-bezier(.2,.74,.2,1) both}
+@keyframes sharky-out {to {transform:translateX(calc(-1 * var(--nav-shift))) scale(.985);opacity:0}}
+@keyframes sharky-in {from {transform:translateX(var(--nav-shift));opacity:.25}}
+:root:is([data-reduce-motion=true],[data-perf-mode=true]) #app .sharky-swipe-list::before {background:none;transition:none}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .wx-mob-chat-row .wx-quota-strip .wx-quota-reset { flex-shrink:0; }
