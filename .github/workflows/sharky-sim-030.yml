@@ -1,0 +1,24 @@
+name: Sharky 030 WKWebView gesture checks
+on:
+  push:
+    branches: [sharky-check/030-swipes-fe70c8d]
+permissions: {contents: read}
+jobs:
+  swipe:
+    runs-on: macos-15-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Install verified XcodeGen 2.49.1 (Intel and Apple silicon)
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 4 --retry-all-errors --max-time 120 -o xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo '85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  xcodegen.zip' | shasum -a 256 -c -
+          unzip -q xcodegen.zip -d ios-tools
+          test -x "$RUNNER_TEMP/ios-tools/xcodegen/bin/xcodegen"
+          echo "$RUNNER_TEMP/ios-tools/xcodegen/bin" >> "$GITHUB_PATH"
+      - run: bash scripts/ios-swipe-tests/run.sh
