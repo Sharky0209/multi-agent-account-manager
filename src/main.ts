@@ -12188,7 +12188,9 @@ async function syncTideFaces(accounts:AccountRecord[]){
     for(const [i,{providerId,uuid,alias}] of list.entries()){
       report(`正在同步 ${i+1}/${list.length} · ${alias}`);
       try{
-        if(await invoke<boolean>("sync_official_portrait",{account:{providerId,uuid}})){
+        const next=await invoke<ManagerSnapshot>("sync_official_portrait",{account:{providerId,uuid}});
+        if(next?.accounts?.some(a=>a.providerId===providerId&&a.uuid===uuid&&Boolean(a.avatarUrl))){
+          snapshot=next;
           localStorage.setItem("sharky:portrait:"+providerId+":"+uuid,String(Date.now()));
           continue;
         }
