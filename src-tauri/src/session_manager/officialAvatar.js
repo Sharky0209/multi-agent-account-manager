@@ -27,6 +27,8 @@ function officialAvatar(expected) {
     const media = (layer.matches('video,canvas,img') ? [layer] : [...layer.querySelectorAll('video,canvas,img')]).filter(visible)
     if (media.length !== 1) return ''
     const m = media[0]
+    const source = String(m.currentSrc || m.src || m.getAttribute('poster') || '').toLowerCase()
+    if (/default|placeholder|anonymous|generic|fallback|avatar[_-]?blank/.test(source)) return ''
     const name = host.dataset.hatchAvatarName || host.dataset.hatchStatusSidebarAvatarName ||
       host.dataset.hatchDisplayName || host.getAttribute('aria-label') || host.title ||
       layer.dataset.hatchAvatarName || m.alt || m.getAttribute('aria-label')
