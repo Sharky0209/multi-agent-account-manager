@@ -450,36 +450,36 @@ mod tests {
 impl SessionManager {
   /// A cold account can have a boolean-only auth response and a client-rendered
   /// avatar. Query its own WebView profile after publishing the quota. This
-  /// serial, read-only fallback never calls open_account_session or changes LRU.
+  /// read-only fallback never calls open_account_session or changes LRU.
   pub(super) fn schedule_portrait_probe(self: &Arc<Self>, app: &AppHandle, key: AccountKey) {
     let mgr = self.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-      mgr.sync_official_portrait(&app, key).await;
+      let _ = mgr.sync_official_portrait(&app, key).await;
     });
   }
 
-  pub async fn sync_official_portrait(self: &Arc<Self>, app: &AppHandle, key: AccountKey) -> bool {
-    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+  pub async fn sync_official_portrait(self: &Arc<Self>, app: &AppHandle, key: AccountKey) -> Option<(String, bool)> {
+    static SLOT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(if cfg!(target_os = "ios") { 2 } else { 1 });
     let mgr = self;
     let Ok(_permit) = SLOT.acquire().await else {
-      return false;
+      return None;
     };
     let Some(spec) = resolve_provider(&key.provider_id) else {
-      return false;
+      return None;
     };
     let (route, tz, epoch, previous, alias) = {
       let locked = mgr.inner.lock().await;
       if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-        return false;
+        return None;
       }
       let Some(acc) = locked.store.accounts.iter().find(|a| {
         a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated
       }) else {
-        return false;
+        return None;
       };
       let Ok(proxy) = Self::resolve_account_effective_proxy(&locked.store, acc) else {
-        return false;
+        return None;
       };
       (
         proxy,
@@ -494,7 +494,7 @@ impl SessionManager {
       .map(crate::proxy_bridge::resolve_local_http_proxy)
       .transpose()
     else {
-      return false;
+      return None;
     };
     let image = if key.provider_id.is_dot() {
       let (profile, thread) = {
@@ -520,12 +520,12 @@ impl SessionManager {
       let crate::protocol_client::ProtocolOutcome::Ok(session) =
         crate::protocol_dot::resolve_session_info(&profile, route.as_ref(), &cookie).await
       else {
-        return false;
+        return None;
       };
       let Ok(Some(photo)) =
         crate::protocol_dot::fetch_dot_avatar_data_url(route.as_ref(), &session, thread.as_deref()).await
       else {
-        return false;
+        return None;
       };
       photo
     } else {
@@ -534,7 +534,7 @@ impl SessionManager {
       } else if key.provider_id.is_hark() {
         "app.hark.com"
       } else {
-        return false;
+        return None;
       };
       let script = if key.provider_id.is_muse() {
         let name = alias.rsplit('·').next().unwrap_or("").trim();
@@ -556,36 +556,36 @@ impl SessionManager {
         script,
       );
       let Ok(Ok(Some(raw))) = tokio::time::timeout(std::time::Duration::from_secs(16), call).await else {
-        return false;
+        return None;
       };
-      if key.provider_id.is_muse() {
+      if key.provider_id.is_muse() && !raw.starts_with("https://") {
         use base64::Engine;
         if raw.len() > 90000
           || !(raw.starts_with("data:image/png;base64,") || raw.starts_with("data:image/webp;base64,"))
         {
-          return false;
+          return None;
         }
         let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw.split_once(',').unwrap().1)
         else {
-          return false;
+          return None;
         };
         let Ok(reader) = image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format() else {
-          return false;
+          return None;
         };
         if reader.into_dimensions().ok() != Some((112, 112)) {
-          return false;
+          return None;
         }
       }
       let Some(image) = crate::protocol_client::web_avatar(route.as_ref(), &key.provider_id, Some(raw)).await
       else {
-        return false;
+        return None;
       };
       image
     };
     let snap = {
       let mut locked = mgr.inner.lock().await;
       if !locked.conflicts.is_empty() || locked.store.pending_cleanup.contains(&key) {
-        return false;
+        return None;
       }
       let Some(index) = locked.store.accounts.iter().position(|a| {
         a.uuid == key.uuid
@@ -596,27 +596,27 @@ impl SessionManager {
           && a.alias == alias
           && a.avatar_url == previous
       }) else {
-        return false;
+        return None;
       };
       let Ok(current) = Self::resolve_account_effective_proxy(&locked.store, &locked.store.accounts[index])
       else {
-        return false;
+        return None;
       };
       if current != route {
-        return false;
+        return None;
       }
       if previous.as_ref() == Some(&image) {
-        return true;
+        return Some((image, false));
       }
-      locked.store.accounts[index].avatar_url = Some(image);
+      locked.store.accounts[index].avatar_url = Some(image.clone());
       if let Err(error) = locked.persist_metadata() {
         locked.store.accounts[index].avatar_url = previous;
         locked.notice = Some(error);
-        return false;
+        return None;
       }
       Self::snapshot_from_locked(&locked)
     };
     mgr.emit_snapshot(app, &snap);
-    true
+    Some((image, true))
   }
 }

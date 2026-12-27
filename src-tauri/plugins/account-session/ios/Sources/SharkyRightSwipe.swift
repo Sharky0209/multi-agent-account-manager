@@ -16,7 +16,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   private var distance: CGFloat = 0
   private var opened = false
   private var released = false
-  private var flick = false
+  private var commit = false
 
   var currentPage: (() -> WKWebView?)?
   var begin: ((Bool) -> Bool)?
@@ -47,7 +47,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     if opened { end?(false) }
     opened = false
     released = false
-    flick = false
+    commit = false
     distance = 0
   }
 
@@ -68,11 +68,17 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     return true
   }
 
+  // Prefer actual travel to instantaneous velocity on a curved thumb stroke.
+  static func accepts(_ pan: UIPanGestureRecognizer, in host: UIView, direction: CGFloat) -> Bool {
+    let delta = pan.translation(in: host)
+    let p = max(abs(delta.x), abs(delta.y)) >= 6 ? delta : pan.velocity(in: host)
+    return direction * p.x > 0 && abs(p.x) >= 0.70 * abs(p.y)
+  }
+
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {
     guard let host = host, let pan = gesture as? UIPanGestureRecognizer,
           owner == nil, currentPage?() != nil else { return false }
-    let v = pan.velocity(in: host)
-    return -v.x > max(0, 1.35 * abs(v.y))
+    return Self.accepts(pan, in: host, direction: -1)
   }
 
   func gestureRecognizer(_ gesture: UIGestureRecognizer,
@@ -89,7 +95,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     guard opened else { return }
     move?(distance)
     if released {
-      let show = distance > 0.5 || flick
+      let show = commit
       opened = false
       invalidate()
       end?(show)
@@ -136,9 +142,10 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     // A gesture starting in the left third cannot travel half a screen.
     // Use the distance available to that finger; keep a small intent floor.
     let travel = max(40, downX)
-    distance = min(1, dx / travel)
+    distance = min(1, dx / max(1, host.bounds.width))
     released = pan.state == .ended
-    flick = released && dx >= min(48, travel * 0.45) && -pan.velocity(in: host).x >= 480
+    let threshold = min(76, host.bounds.width * 0.19, max(24, travel * 0.45))
+    commit = released && (dx >= threshold || (dx >= 48 && -pan.velocity(in: host).x >= 320))
     paint()
   }
 

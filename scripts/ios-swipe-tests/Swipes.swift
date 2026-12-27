@@ -46,6 +46,17 @@ final class Swipes: XCTestCase {
     point(0.37,0.27).tap()
     expect("verified-selection")
   }
+  func testDiagonalFromMiddleOpensOfficialRows() {
+    start()
+    point(0.35,0.67).press(forDuration:0.06, thenDragTo:point(0.76,0.86), withVelocity:.slow, thenHoldForDuration:0.06)
+    expect("row-mounted")
+  }
+  func testDiagonalFromMiddleOpensAccountDrawer() {
+    start()
+    point(0.71,0.68).press(forDuration:0.06, thenDragTo:point(0.32,0.86), withVelocity:.slow, thenHoldForDuration:0.06)
+    expect("screen-accounts-1")
+    selectWarmAccount()
+  }
   func testLeftWithBrokenPageScript() { start(); verifyLeft() }
   func testLeftRecoveryWithoutDocumentStart() { start(true); verifyLeft() }
   func testClosedDivAndUntaggedPortal() { start(args:["--portal"]); verifyLeft() }
@@ -102,17 +113,17 @@ final class Swipes: XCTestCase {
     expect("screen-accounts-1")
     selectWarmAccount()
   }
-  func testNativeEdgeReleaseOnEitherSideOfHalf() {
+  func testNativeEdgeReleaseOnEitherSideOfThreshold() {
     start()
-    drag(0.995,0.54)
+    drag(0.995,0.91)
     expect("edge-accounts-1")
     let label = app.staticTexts["state"]
     let closed = XCTNSPredicateExpectation(predicate: NSPredicate(format:"value CONTAINS %@", "hidden=true"), object:label)
     XCTAssertEqual(XCTWaiter.wait(for:[closed],timeout:5), .completed, "Short pan must retract: \(label.value ?? "-")")
     XCTAssertFalse(app.buttons.matching(NSPredicate(format:"label CONTAINS %@", "Muse B · 海盐")).firstMatch.exists)
-    // Only just over half the travel available from the actual touch-down.
+    // Beyond the distance gate with vertical drift.
     // The edge recognizer starts reporting translation after a dead zone.
-    drag(0.995,0.48)
+    point(0.995,0.68).press(forDuration:0.06, thenDragTo:point(0.64,0.52), withVelocity:.slow, thenHoldForDuration:0.06)
     expect("edge-accounts-2")
     selectWarmAccount()
   }

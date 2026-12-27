@@ -72,7 +72,7 @@ async function check(name, isGroup) {
       await waitFor(".mobile-bottom-nav");
       if(name==="work"){
         (await waitFor('.mobile-bottom-nav [data-mobile-tab="work"]')).click();
-        await waitFor('.tide-work .tide-feature');
+        await waitFor('.tide-work .work-stack');
       }
       if(name==="home"){
         await waitFor('.tide-card.hasLoop');

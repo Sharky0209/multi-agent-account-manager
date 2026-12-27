@@ -224,11 +224,27 @@ async function checkSwipe(page) {
   assert.equal(await page.locator(".sharky-group-screen").count(), 0);
   await page.locator('[data-select-group-id="coast"]').first().click();
   await page.waitForSelector("#group-chat-input");
-  // A steeper diagonal still starts the edge return, while a clearly vertical
-  // drag remains available to the message scroller.
+  // A vertical drag with horizontal drift must not trigger back.
+  await start(145, 425);
+  await move(149, 405);
+  await move(185, 265);
+  await end();
+  assert.equal(await page.locator(".sharky-swipe-list").count(), 0);
+  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x,0);
+  // Diagonal across the middle, then reverse while still touching.
+  await start(145, 425);
+  await move(176, 394);
+  await move(280, 319);
+  await page.waitForSelector(".sharky-swipe-list");
+  await move(169, 321);
+  await end();
+  await page.waitForSelector(".sharky-swipe-list", {state:"detached"});
+  assert.equal((await page.locator(".sharky-group-screen").boundingBox()).x,0);
+  // A steep initial sample can settle into a diagonal return.
   await start(53, 425);
   await move(61, 439);
   await move(112, 493);
+  await move(146, 527);
   await page.waitForSelector(".sharky-swipe-list .wx-mob-chat-row");
   await end();
   await page.waitForSelector(".sharky-swipe-list", { state: "detached" });

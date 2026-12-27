@@ -11,7 +11,7 @@ export const linkPanel=`
 <button type="button" class="hud-glass tide-device" aria-haspopup="dialog" aria-controls="link-sheet">
 <span>SharkyDesk · DevSpace<small></small></span><strong>连接中</strong></button>
 <dialog id="link-sheet" aria-labelledby="link-title">
-<div class="link-grip"><form method="dialog"><b id="link-title"><img src="/tide/brand.svg" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
+<div class="link-grip"><form method="dialog"><b id="link-title"><img src="/logos/sharky.png" alt="">SharkyLink<i aria-hidden="true"></i><span>自动直连</span></b><button aria-label="关闭">×</button></form></div>
 <output role="status"><span></span></output><p></p><details class="link-diag"><summary>连接诊断</summary><samp></samp></details>
 <small class="claim-hint">首次连接时请保持应用在前台，电脑端开窗后将自动连接。</small>
 <button type="button" class="hud-primary" id="recheck">立即重试</button>
@@ -84,6 +84,8 @@ async function refresh(){
    busy=false;
    nextTry=Date.now()+(registered?0:delay);
    paint();
+   const indicator=document.querySelector(".desk-state");
+   if(indicator)indicator.textContent=deskWorkReady()?"SharkyDesk 已同步 ›":"电脑交接暂不可用 · 查看连接 ›";
    document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach(b=>b.disabled=!deskWorkReady());
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
  }

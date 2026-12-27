@@ -36,7 +36,10 @@ export function installMobileMuseDrawerSwipe(
         pickAccount(p.target, p.screen) !== p.uuid) { stop(); return; }
     const dx = touch.clientX - p.x, dy = Math.abs(touch.clientY - p.y);
     if (Math.max(Math.abs(dx), dy) < 10 && !p.horizontal) return;
-    if (!p.horizontal && (dx <= 0 || dx < dy * 1.5)) { stop(); return; }
+    if (!p.horizontal && (dx <= 0 || dx < dy * .70)) {
+      if (dx <= -6 || dy >= 12) stop();
+      return;
+    }
     p.horizontal = true;
     if (event.cancelable) event.preventDefault();
   }, { capture: true, passive: false });
@@ -49,7 +52,7 @@ export function installMobileMuseDrawerSwipe(
     if (!touch) return;
     const dx = touch.clientX - p.x, dy = Math.abs(touch.clientY - p.y);
     const threshold = Math.max(40, Math.min(68, p.screen.getBoundingClientRect().width * 0.16));
-    if (dx < threshold || dx < dy * 1.5) return;
+    if (dx < threshold || dx < dy * .55) return;
     if (event.cancelable) event.preventDefault();
     ghost = { until: performance.now() + 350, x: touch.clientX, y: touch.clientY };
     reveal(p.uuid);

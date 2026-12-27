@@ -38,6 +38,7 @@ import "./ui/glass.css";
 import "./ui/profile.css";
 import "./ui/finish.css";
 import "./ui/secondary.css";
+import "./ui/mobile-polish.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
 import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
 import {linkPanel,bindLink,deskWorkReady} from "./ui/link";
@@ -2615,6 +2616,8 @@ let sharedNotifyAudioCtx: AudioContext | null = null;
 let sharedNotifyAudioEl: HTMLAudioElement | null = null;
 let sharedNotifyAudioStopTimer: number | null = null;
 let lastReplySoundAt = 0;
+let soundGeneration = 0;
+let playingBuffer: AudioBufferSourceNode | undefined;
 
 function ensureNotifyAudioContext(): AudioContext | null {
   try {
@@ -2697,7 +2700,7 @@ function playReplyNotificationSound(
 ): void {
   const now = Date.now();
   if (!force && now - lastReplySoundAt < 1200) return;
-  lastReplySoundAt = now;
+  if (!force) lastReplySoundAt = now;
 
   const rawVol = override?.volume ?? snapshot?.settings?.replySoundVolume ?? 85;
   const vol = Math.max(0, Math.min(100, rawVol)) / 100;
@@ -2714,6 +2717,9 @@ function playReplyNotificationSound(
   const audioSrc =
     customDataUrl && customDataUrl.startsWith("data:audio/") ? customDataUrl : preset.src;
 
+  const generation = ++soundGeneration;
+  playingBuffer?.stop();
+  playingBuffer = undefined;
   void (async () => {
     try {
       if (sharedNotifyAudioStopTimer !== null) {
@@ -2724,20 +2730,25 @@ function playReplyNotificationSound(
         sharedNotifyAudioEl.pause();
         sharedNotifyAudioEl.currentTime = 0;
       }
-      const audio = new Audio(audioSrc);
-      audio.volume = vol;
-      sharedNotifyAudioEl = audio;
-      sharedNotifyAudioStopTimer = window.setTimeout(() => {
-        if (sharedNotifyAudioEl === audio) {
-          audio.pause();
-          audio.currentTime = 0;
-        }
-        sharedNotifyAudioStopTimer = null;
-      }, 4000);
-      await audio.play();
-      return;
-    } catch {
+      // iOS ignores HTMLMediaElement.volume. Use the gain stage below.
+      if (snapshot?.platform !== "ios") {
+        const audio = new Audio(audioSrc);
+        audio.volume = vol;
+        sharedNotifyAudioEl = audio;
+        sharedNotifyAudioStopTimer = window.setTimeout(() => {
+          if (sharedNotifyAudioEl === audio) {
+            audio.pause();
+            audio.currentTime = 0;
+          }
+          sharedNotifyAudioStopTimer = null;
+        }, 4000);
+        await audio.play();
+        return;
+      }
+    } catch (error) {
+      if (import.meta.env.DEV) console.debug("Audio playback unavailable", error);
     }
+    if (generation !== soundGeneration) return;
     try {
       const ctx = ensureNotifyAudioContext();
       if (ctx) {
@@ -2745,18 +2756,28 @@ function playReplyNotificationSound(
         const res = await fetch(audioSrc);
         const buf = await res.arrayBuffer();
         const decoded = await ctx.decodeAudioData(buf);
+        if (generation !== soundGeneration) return;
         const src = ctx.createBufferSource();
+        src.onended = () => { if (playingBuffer === src) playingBuffer = undefined; };
         src.buffer = decoded;
         const gain = ctx.createGain();
-        gain.gain.value = vol;
+        const start = ctx.currentTime;
+        const duration = Math.min(4, decoded.duration);
+        const fade = Math.min(.035, duration / 4);
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(vol, start + Math.min(.006,fade));
+        gain.gain.setValueAtTime(vol, start + duration - fade);
+        gain.gain.linearRampToValueAtTime(0, start + duration);
         src.connect(gain);
         gain.connect(ctx.destination);
-        src.start(0, 0, Math.min(4, decoded.duration || 4));
+        src.start(start, 0, duration);
+        playingBuffer = src;
         return;
       }
-    } catch {
+    } catch (error) {
+      if (import.meta.env.DEV) console.debug("Audio decode unavailable", error);
     }
-    await playBuiltInChime(vol);
+    if (generation === soundGeneration) await playBuiltInChime(vol);
   })();
 }
 
@@ -3958,7 +3979,8 @@ function buildSidebarQuotaSummary(
       if (secondaryPct !== null) parts.push(t(secondaryKey, secondaryPct));
       const fallback = tBackend(splitQuotaValue(d.planValue).main || acc.quotaText || "");
       const wideText = parts.length > 0
-        ? parts.map(text => text.replace(/^([日周月])\s+/, "$1")).join(" ")
+        ? (tideMode() ? t("已用") + " " : "") + parts.map(text => text.replace(/^([日周月])\s+/, "$1")
+            .replace(/^(Day|Wk|Mo)\s+/, (_, unit: string) => unit[0])).join(" ")
         : fallback;
       const narrowText = primaryPct !== null ? t(primaryKey, primaryPct) : fallback;
       return {
@@ -5677,8 +5699,8 @@ function renderDesktopDetailDrawer(
             ${delivHtml}
             <div class="wx-task-card-ops">
               ${tideMode() && card.currentOwner?.providerId === "muse" && ["blocked","todo"].includes(card.status) && !card.handoff?.operationId
-                ? `<button class="mini-btn task-handoff" data-handoff-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"交给 Sharky":tHtml("交给 Sharky")}</button>`
-                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(card.handoff.status)}</span>` : ""}
+                ? `<button class="mini-btn task-handoff" ${deskWorkReady()?"":"disabled"} data-handoff-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"交给 Sharky":tHtml("交给 Sharky")}</button>`
+                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(workPhase[card.handoff.status] ?? "待核对")}</span>` : ""}
               ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tideMode()?ICON_COPY:""}${tHtml("存为模板")}</button>` : ""}
               <button class="mini-btn task-remove" aria-label="更多 · 删除任务" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"···":tHtml("删除")}</button>
             </div>
@@ -8789,6 +8811,10 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <span class="setting-label">${tHtml("AI 回复时弹出系统通知")}</span>
           <input id="modal-reply-notification-checkbox" class="setting-checkbox" type="checkbox" ${modal.replyNotificationEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
         </label>
+        ${isMobile ? `<label class="setting-row" for="mobile-haptics">
+          <span class="setting-label">应用内操作触感（立即生效）</span>
+          <input id="mobile-haptics" class="setting-checkbox" type="checkbox" ${localStorage.getItem("sharky.haptics")!=="off"?"checked":""}/>
+        </label>`:""}
         <label class="setting-row" for="modal-reply-sound-checkbox">
           <span class="setting-label">${tHtml("AI 回复时播放提示音")}</span>
           <input id="modal-reply-sound-checkbox" class="setting-checkbox" type="checkbox" ${modal.replySoundEnabled ? "checked" : ""} ${saving ? "disabled" : ""} />
@@ -12124,6 +12150,7 @@ function tideHero(state: ManagerSnapshot) {
 }
 
 let workTab=0;
+const workPhase={needs_attention:"待处理",queued:"排队中",assigned:"已分配",running:"执行中",awaiting_result:"等待结果",done:"已完成",failed:"执行失败",expired:"已过期",unknown:"等待电脑确认"};
 const workLabels=["需要君迁处理","进行中","等待中","盯守中","已完成"];
 function tideWork(state:ManagerSnapshot) {
   const buckets=workLabels.map(()=>[] as ReturnType<typeof tideCards>);
@@ -12134,17 +12161,17 @@ function tideWork(state:ManagerSnapshot) {
     buckets[index].push(item);
   }
   const items=buckets[workTab].sort((a,b)=>b.card.updatedAtMs-a.card.updatedAtMs);
-  return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div><i class="tide-sound"></i>
+  return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div>
     <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div>
     <div class="mobile-im-scroll tide-work">
-    <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}">${label}<b>${buckets[i].length} 条</b></button>`).join("")}</div>
-    <section class="work-stack tide-feature">
-    <small>${deskWorkReady()?"SharkyDesk 已同步":"本机任务 · 电脑交接暂不可用"} · ${workLabels[workTab]}</small>
+    <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}"> <span>${i===0?"待处理":label}</span><b>${buckets[i].length}</b></button>`).join("")}</div>
+    <section class="work-stack">
+    <h3>${workLabels[workTab]}</h3><button type="button" data-tide-open="me" class="desk-state">${deskWorkReady()?"SharkyDesk 已同步":"电脑交接暂不可用 · 查看连接"} ›</button>
     ${items.map(({group,card,review})=>`<article>
       <button type="button" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}">
       <b>${escapeHtml(card.currentOwnerName?.slice(0,1)||"!")}</b>
       <span>${escapeHtml(card.title)}<small>${escapeHtml([group.name,card.currentOwnerName,review?"去验收":card.stepLabel,new Date(card.updatedAtMs).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · "))}</small></span></button>
-      ${card.handoff?`<details><summary>${workTab===4?"查看结果":"查看进度"}</summary>${escapeHtml(card.handoff.resultSummary||card.handoff.status)}<small>${escapeHtml(card.handoff.operationId)}</small></details>`:
+      ${card.handoff?`<details><summary>${workTab===4?"查看结果":"查看进度"}</summary>${escapeHtml(card.handoff.resultSummary||workPhase[card.handoff.status]||"待核对")}<small>${escapeHtml(card.handoff.operationId)}</small></details>`:
         !review && card.currentOwner?.providerId==="muse" && ["todo","blocked"].includes(card.status)?`<button class="give-sharky" type="button" data-work-group="${escapeHtml(group.id)}" data-handoff-task-card-id="${escapeHtml(card.id)}" ${deskWorkReady()?"":"disabled"}>交给 Sharky</button>`:""}
     </article>`).join("")||"<p>暂无此类任务</p>"}</section>
     <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
@@ -12152,6 +12179,8 @@ function tideWork(state:ManagerSnapshot) {
 
 const tideTimeKey=(a:AccountRecord)=>"sharky:portrait:"+a.providerId+":"+a.uuid;
 let portraitProgress="", syncingFaces=false;
+const faceStates=new Map<string,string>();
+const failedFaces=new Set<string>();
 const canPortrait=(a:AccountRecord)=>["muse","hark","dot"].includes(a.providerId);
 function tideFleet(state:ManagerSnapshot){
   const rows=state.accounts.map(a=>({a,p:resolveAccountPresence(state,a)}));
@@ -12159,12 +12188,13 @@ function tideFleet(state:ManagerSnapshot){
   const cards=tideCards(state);
   return `<section class="tide-fleet">
    <div class="tide-section hud-glass"><button type="button" class="tide-row" id="tide-dash"><b>我的舰队</b><strong>${rows.filter(x=>x.p.state==='online').length} 在线 · 全部 ${rows.length} ›</strong></button>
-   <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}">${renderListAvatar(a)}<i class="${p.state}"></i><small>${escapeHtml(localizeAccountAlias(a.alias).split(/·|・/).pop()!.trim())}</small></button>`).join('')}</div>
+   <div class="tide-grid">${rows.map(({a,p},i)=>`<button type="button" title="${escapeHtml(a.alias)}" data-fleet-index="${i}" data-face-key="${escapeHtml(tideTimeKey(a))}" aria-busy="${faceStates.get(tideTimeKey(a))==="同步中"}">${renderListAvatar(a)}<i class="${p.state}"></i><small>${escapeHtml(localizeAccountAlias(a.alias).split(/·|・/).pop()!.trim())}</small></button>`).join('')}</div>
    <details id="fleet-list"><summary>账号状态与头像同步</summary>${rows.map(({a,p},i)=>{
      const time=Number(localStorage.getItem(tideTimeKey(a)));
-     const detail=[p.label,a.quotaText,p.resetText,time?'上次同步 '+new Date(time).toLocaleString():''].filter(Boolean).join(' · ');
-     return `<div class="tide-row" id="fleet-${i}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
+     const detail=[p.label,a.quotaText,p.resetText,time?'上次核验 '+new Date(time).toLocaleString():''].filter(Boolean).join(' · ');
+     return `<div class="tide-row" id="fleet-${i}" data-face-key="${escapeHtml(tideTimeKey(a))}"><span><b>${escapeHtml(localizeAccountAlias(a.alias))}</b><small>${escapeHtml(detail)}</small><small class="face-state">${escapeHtml(faceStates.get(tideTimeKey(a))||"")}</small></span>${canPortrait(a)?`<button type="button" data-sync-face="${i}" ${syncingFaces?'disabled':''}>同步头像</button>`:''}</div>`;
    }).join('')}</details>
+   <button type="button" class="tide-link" data-sync-face="failed" ${failedFaces.size?"":"hidden"} ${syncingFaces?"disabled":""}>重试未更新</button>
    <button type="button" class="tide-sync" data-sync-face="all" ${syncingFaces?'disabled':''}><span>同步全部头像 ›</span></button><small role="status" class="face-result">${escapeHtml(portraitProgress)}</small></div>
    <h3>设备与同步 <i></i></h3>${linkPanel}
    <h3>我的状态 <i></i></h3><details class="tide-section hud-glass"><summary>互动剧场　·　双 Muse 接力</summary>${relay.map(g=>`<button type="button" class="tide-row" data-tide-relay data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)}<strong>进入接力 ›</strong></button>`).join('')||'<button class="tide-row" data-tide-open="contacts">先创建含两个 Muse 账号的群聊 ›</button>'}</details>
@@ -12177,31 +12207,78 @@ function tideFleet(state:ManagerSnapshot){
 async function syncTideFaces(accounts:AccountRecord[]){
   if(syncingFaces)return;
   syncingFaces=true;
-  const report=(s:string)=>{
-    portraitProgress=s;
-    document.querySelectorAll(".face-result").forEach(el=>el.textContent=s);
-    document.querySelectorAll<HTMLButtonElement>("[data-sync-face]").forEach(b=>b.disabled=syncingFaces);
-  };
   const list=accounts.filter(canPortrait);
-  const failed:string[]=[];
-  try{
-    for(const [i,{providerId,uuid,alias}] of list.entries()){
-      report(`正在同步 ${i+1}/${list.length} · ${alias}`);
-      try{
-        const next=await invoke<ManagerSnapshot>("sync_official_portrait",{account:{providerId,uuid}});
-        if(next?.accounts?.some(a=>a.providerId===providerId&&a.uuid===uuid&&Boolean(a.avatarUrl))){
-          snapshot=next;
-          localStorage.setItem("sharky:portrait:"+providerId+":"+uuid,String(Date.now()));
-          continue;
+  let finished=0, changed=0, same=0, offline=0;
+  const progress=()=>{
+    const failed=finished-changed-same-offline;
+    portraitProgress=!list.length?"暂无可同步账号": [
+      syncingFaces ? `同步中 ${finished}/${list.length}` : `已核验 ${changed+same}/${list.length}`,
+      `更新 ${changed}`, `无变化 ${same}`, offline && `需登录 ${offline}`, failed && `未更新 ${failed}`
+    ].filter(Boolean).join(" · ");
+    document.querySelectorAll(".face-result").forEach(el=>el.textContent=portraitProgress);
+    document.querySelectorAll<HTMLButtonElement>("[data-sync-face]").forEach(b=>{
+      b.disabled=syncingFaces;
+      if(b.dataset.syncFace==="failed")b.hidden=syncingFaces||!failedFaces.size;
+    });
+  };
+  const queue=list.values();
+  async function worker(){
+    for(const account of queue){
+      const key=tideTimeKey(account), {providerId,uuid}=account;
+      const mark=(label:string)=>{
+        faceStates.set(key,label);
+        for(const el of document.querySelectorAll<HTMLElement>("[data-face-key]")){
+          if(el.dataset.faceKey!==key)continue;
+          el.setAttribute("aria-busy",String(label==="同步中"));
+          const status=el.querySelector(".face-state");
+          if(status)status.textContent=label;
         }
-      }catch{/* preserve the last verified portrait */}
-      failed.push(alias);
+      };
+      failedFaces.delete(key);
+      if(account.authState==="logged_out"){
+        mark("需重新登录");offline++;finished++;progress();continue;
+      }
+      mark("同步中");
+      try{
+        const result=await invoke<{account:AccountKey;avatarUrl:string;changed:boolean}>(
+          "sync_official_portrait",{account:{providerId,uuid}});
+        const current=snapshot?.accounts.find(a=>isSameKey(a,account));
+        if(!current || current.alias!==account.alias || current.authState==="logged_out" ||
+           !result?.account || !isSameKey(result.account,account) || typeof result.changed!=="boolean" ||
+           !resolveAccountAvatarUrl({providerId,avatarUrl:result.avatarUrl}) ||
+           (current.avatarUrl!==account.avatarUrl && current.avatarUrl!==result.avatarUrl)){
+          throw Error("账号或头像回执不匹配");
+        }
+        current.avatarUrl=result.avatarUrl;
+        if(result.changed)changed++;else same++;
+        mark(result.changed?"已更新":"已核验，无变化");
+        for(const el of document.querySelectorAll<HTMLElement>("[data-fleet-index]")){
+          if(el.dataset.faceKey!==key)continue;
+          const image=new Image();
+          image.className="wx-avatar-img";image.alt="";image.draggable=false;
+          image.dataset.avatarFallback=computeAvatarText(current);image.src=result.avatarUrl;
+          el.querySelector("img,span")?.replaceWith(image);
+          if(result.changed && mobileMotionEnabled())image.animate([{opacity:.5},{opacity:1}],{duration:160});
+        }
+        localStorage.setItem(key,String(Date.now()));
+      }catch(error){
+        failedFaces.add(key);
+        mark(typeof error==="string" && error.includes("头像") ? error : "未更新，已保留原头像");
+      }finally{finished++;progress()}
     }
-  }finally{
-    syncingFaces=false;
-    report(!list.length?"暂无可同步的 Muse、Hark 或 Dot 账号":`成功 ${list.length-failed.length}/${list.length}`+(failed.length?" · 未更新 "+failed.join("、")+"，已保留原头像。请核对昵称和登录状态后重试":""));
-    rerenderPreservingScroll();
-    if(list.length && !failed.length){confirmation("头像已同步");glint(document.querySelector(".tide-sync"))}
+  }
+  progress();
+  try{await Promise.all([worker(),worker()])}
+  finally{
+    syncingFaces=false;progress();
+    const open=document.querySelector<HTMLDetailsElement>("#fleet-list")?.open;
+    if(mobileTab==="me" && modal.kind==="none"){
+      rerenderPreservingScroll();
+      const listEl=document.querySelector<HTMLDetailsElement>("#fleet-list");
+      if(open&&listEl)listEl.open=true;
+      if(changed+same===list.length&&list.length){confirmation("头像已核验");haptic("success")}
+      else if(failedFaces.size)haptic("warning");
+    }
   }
 }
 
@@ -12514,7 +12591,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
 
   return `
     <div class="mobile-im-header wx-mob-header">
-      <div class="mobile-im-title">${tideMode()?'<img src="/tide/brand.svg" width="36" height="36" alt="">':renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
+      <div class="mobile-im-title">${tideMode()?'<img src="/logos/sharky.png" width="36" height="36" alt="">':renderAppLogo("sharky-mobile-logo")}${mobileSharkyWordmark()}</div>
       <span class="ocean-swell" aria-hidden="true"></span>
       <div class="mobile-im-header-actions">
         ${tideMode()?`<button type="button" class="tide-contacts" id="coast-search" aria-label="搜索" aria-expanded="${showInboxSearch}">${ICON_SEARCH}</button><button class="tide-contacts" data-mobile-tab="contacts" type="button" aria-label="联系人">${ICON_CONTACTS}</button>`:""}
@@ -16117,7 +16194,7 @@ function installMobileGroupSwipe(): void {
     }, exit => {
       if (exit) leaveMobileGroup();
       else if (deferredGroupRender) render();
-    });
+    }, mobileMotionEnabled);
 }
 
 function render(): void {
@@ -17186,7 +17263,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     }
   }
   document.querySelectorAll<HTMLButtonElement>("[data-work-tab]").forEach(btn=>{
-    btn.onclick=()=>{workTab=Number(btn.dataset.workTab);render()};
+    btn.onclick=()=>{
+      const tab=Number(btn.dataset.workTab);
+      if(tab===workTab)return;
+      haptic("selection");workTab=tab;render();
+      document.querySelector<HTMLButtonElement>('[data-work-tab="'+tab+'"]')?.focus({preventScroll:true});
+    };
   });
   document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
   document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
@@ -17194,7 +17276,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if(list)list.open=true;
     document.getElementById("fleet-"+el.dataset.fleetIndex)?.scrollIntoView({block:"center"});
   });
-  document.querySelectorAll<HTMLElement>("[data-sync-face]").forEach(el=>el.onclick=()=>void syncTideFaces(el.dataset.syncFace==="all"?state.accounts:[state.accounts[Number(el.dataset.syncFace)]]));
+  document.querySelectorAll<HTMLElement>("[data-sync-face]").forEach(el=>el.onclick=()=>void syncTideFaces(el.dataset.syncFace==="all"?state.accounts:el.dataset.syncFace==="failed"?state.accounts.filter(a=>failedFaces.has(tideTimeKey(a))):[state.accounts[Number(el.dataset.syncFace)]]));
   document.querySelectorAll<HTMLElement>("[data-mobile-tab],[data-tide-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const next = (btn.dataset.mobileTab ?? btn.dataset.tideOpen) as MobileTab | undefined;
@@ -17202,30 +17284,42 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const tabs: MobileTab[] = ["messages", "contacts", "work", "me"];
       const delta = tabs.indexOf(next) - tabs.indexOf(mobileTab);
       const previous = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active")?.getBoundingClientRect();
-      if(tideMode() && next!==mobileTab)tapFeedback();
-      inboxTool=""; mobileTab = next;
-      mobileQuickMenuOpen = false;
-      mobileGroupToolsOpen = false;
-      mobileGroupListOpen = true;
-      render();
-      // Animate only on explicit navigation. A snapshot or a quota update
-      // must not re-trigger the transition or move the scroll position.
-      if (mobileMotionEnabled()) {
-        document.querySelector(".mobile-im-body")?.animate?.([
-          { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
-          { opacity: 1, transform: "none" },
-        ], { duration: 190, easing: "cubic-bezier(.2,.74,.2,1)" });
-        const active = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active");
-        if (previous && active && tideMode() && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
-          const offset = previous.left - active.getBoundingClientRect().left;
-          active.animate?.([{transform:"translateX("+offset+"px)",opacity:.55},{transform:"none",opacity:1}],
-            {pseudoElement:"::before", duration:240, easing:"cubic-bezier(.22,1,.36,1)"});
+      if(tideMode())haptic("selection");
+      const overlap = mobileMotionEnabled() && tideMode() && !!document.startViewTransition;
+      const switchTab = () => {
+        inboxTool=""; mobileTab = next;
+        mobileQuickMenuOpen = false;
+        mobileGroupToolsOpen = false;
+        mobileGroupListOpen = true;
+        render();
+        // Animate only on explicit navigation. A snapshot or a quota update
+        // must not re-trigger the transition or move the scroll position.
+        if (mobileMotionEnabled()) {
+          if (!overlap) document.querySelector(".mobile-im-body")?.animate?.([
+            { opacity: .72, transform: `translateX(${Math.sign(delta) * 12}px)` },
+            { opacity: 1, transform: "none" },
+          ], { duration: 190, easing: "cubic-bezier(.2,.74,.2,1)" });
+          const active = document.querySelector(".mobile-bottom-nav .mobile-nav-item.active");
+          if (previous && active && tideMode() && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+            const offset = previous.left - active.getBoundingClientRect().left;
+            active.animate?.([{transform:"translateX("+offset+"px)",opacity:.55},{transform:"none",opacity:1}],
+              {pseudoElement:"::before", duration:240, easing:"cubic-bezier(.22,1,.36,1)"});
+          }
+          document.querySelector(".mobile-nav-item.active .mobile-nav-icon")?.animate?.([
+            { transform: "translateY(2px) scale(.93)" }, { transform: "translateY(-2px) scale(1.06)" },
+            { transform: "none" },
+          ], { duration: 235, easing: "cubic-bezier(.19,.76,.3,1)" });
         }
-        document.querySelector(".mobile-nav-item.active .mobile-nav-icon")?.animate?.([
-          { transform: "translateY(2px) scale(.93)" }, { transform: "translateY(-2px) scale(1.06)" },
-          { transform: "none" },
-        ], { duration: 235, easing: "cubic-bezier(.19,.76,.3,1)" });
-      }
+      };
+      if(!overlap){switchTab();return}
+      const html=document.documentElement;
+      html.style.setProperty("--nav-shift",Math.sign(delta)*24+"px");
+      html.classList.add("sharky-switch");
+      const transition=document.startViewTransition(switchTab);
+      void transition.finished.finally(()=>{
+        html.classList.remove("sharky-switch");
+        html.style.removeProperty("--nav-shift");
+      });
     });
   });
 
@@ -18343,7 +18437,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
 
   document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      if (!deskWorkReady()) return;
+      if (!deskWorkReady()) { confirmation("请先在「我」中连接支持交接的 SharkyDesk");return; }
       const gid = btn.dataset.workGroup || state.activeGroupId;
       const cid = btn.dataset.handoffTaskCardId;
       const group = gid ? state.groupChats.find((g) => g.id === gid) : undefined;
@@ -18361,7 +18455,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             JSON.stringify({title:card.title,step:card.stepLabel}),"请回报实际结果、验证依据及遗留项，未经验证不得标记完成。"].join("\n")
         }});
         const handoff=readWorkReceipt(receipt,card.id,prior);
-        if(handoff.status!=="done")await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff});
+        if(handoff.status!=="done" && await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff})){
+          const accepted=["queued","assigned","running","awaiting_result"].includes(handoff.status);
+          confirmation(accepted?"电脑已接收，等待执行结果":"请查看交接进度");
+          haptic(accepted?"success":"warning");
+        }
       } catch (error) {
         if (snapshot) snapshot = { ...snapshot, notice: String(error) };
         rerenderPreservingScroll();
@@ -24017,6 +24115,11 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     if (modal.kind === "settings") {
       modal.replyNotificationEnabled = (ev.currentTarget as HTMLInputElement).checked;
     }
+  });
+  document.querySelector<HTMLInputElement>("#mobile-haptics")?.addEventListener("change", event=>{
+    const enabled=(event.currentTarget as HTMLInputElement).checked;
+    localStorage.setItem("sharky.haptics",enabled?"on":"off");
+    if(enabled)haptic("selection");
   });
   document.querySelector<HTMLInputElement>("#modal-reply-sound-checkbox")?.addEventListener("change", (ev) => {
     if (modal.kind === "settings") {

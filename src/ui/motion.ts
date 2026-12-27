@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 
 // Capture only explicit actions. Background snapshots must never animate the list.
 export function rowMotion(rows: HTMLElement[], skip?: HTMLElement) {
+  if (document.documentElement.matches('[data-reduce-motion="true"],[data-perf-mode="true"]') || matchMedia("(prefers-reduced-motion: reduce)").matches) return () => {};
   const first = new Map(rows.filter(r=>r!==skip).map(r=>[r.dataset.chatEntryId || r.dataset.switchUuid,r.getBoundingClientRect().top]));
   return (next: HTMLElement[]) => {
     for(const row of next){
@@ -21,6 +22,7 @@ let lastHapticAt = 0;
  * permission, so the mobile shell routes touch feedback through the native
  * account-session bridge. Desktop keeps the browser Vibration API fallback. */
 export function haptic(kind: HapticKind = "light"){
+  if (localStorage.getItem("sharky.haptics")==="off" || document.hidden) return;
   const now = Date.now();
   if(now - lastHapticAt < 40) return;
   lastHapticAt = now;

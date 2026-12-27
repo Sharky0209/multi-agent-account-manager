@@ -7,6 +7,7 @@ export function installGroupSwipe(
   canStart: () => boolean,
   makeUnderlay: () => HTMLElement,
   settled: (exit: boolean) => void,
+  motionEnabled: () => boolean,
 ): () => boolean {
   let candidate: { id: number; x: number; y: number; started: number; last: number; armed: boolean; peak: number; front: HTMLElement } | undefined;
   let drag: { front: HTMLElement; back: HTMLElement; width: number } | undefined;
@@ -24,12 +25,10 @@ export function installGroupSwipe(
    * rejection, only a clearly vertical drag or a leftward pull cancels. */
   function intent(dx: number, dy: number): "wait" | "start" | "cancel" {
     const ax = Math.abs(dx);
-    // Accept a diagonal thumb path up to roughly 61 degrees. Vertical scroll
-    // only wins after the larger hysteresis below, so the edge swipe is not
-    // discarded on the first slanted sample.
-    if (dx > 0 && dx >= engage && dx >= dy * 0.55) return "start";
+    // Hold a short diagonal sample, then lock the axis until release.
+    if (dx >= engage && dx >= dy * .70) return "start";
     if (dx < 0 && ax >= engage && ax > dy * 0.9) return "cancel";
-    if (dy >= scrollLock && dy > ax * 1.8) return "cancel";
+    if ((dy >= scrollLock && dy > ax * 1.8) || (dy >= 24 && dy * .70 > ax)) return "cancel";
     return "wait";
   }
 
@@ -44,12 +43,14 @@ export function installGroupSwipe(
 
   function finish(exit: boolean, reason = "interrupted") {
     if (import.meta.env.DEV && drag && !settling) console.debug("group swipe", reason, candidate?.last);
-    if (candidate) haptic(exit ? "medium" : "light");
+    if (drag && candidate && exit) haptic("medium");
     candidate = undefined;
     if (!drag || settling) return;
     settling = true;
     const { front, back, width } = drag;
-    const duration = window.matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 190;
+    const distance = Math.abs((exit ? width : 0) - front.getBoundingClientRect().left);
+    const duration = motionEnabled() ? Math.round(120 + 96 * Math.min(1, distance / width)) : 0;
+    back.style.setProperty("--settle-ms", duration + "ms");
     front.style.transition = "transform " + duration + "ms cubic-bezier(.19,.7,.26,1)";
     back.classList.add("swipe-settling");
     offset(exit ? width : 0);
@@ -70,6 +71,7 @@ export function installGroupSwipe(
     }
     const timer = window.setTimeout(cleanup, duration + 40);
     front.addEventListener("transitionend", onEnd);
+    if (!duration || distance < 1) cleanup();
   }
 
   root.addEventListener("pointerdown", (ev) => {
@@ -87,18 +89,18 @@ export function installGroupSwipe(
   // vertically. Hold the scroll claim while the direction is still undecided or
   // rightward, and release it as soon as the sample is clearly a vertical drag.
   root.addEventListener("touchmove", (ev) => {
-    if (settling) return;
+    if (settling || ev.touches.length !== 1) return;
     if (drag) {
       if (ev.cancelable) ev.preventDefault();
       return;
     }
-    if (!candidate || ev.touches.length !== 1) return;
+    if (!candidate) return;
     const touch = ev.touches[0];
-    const verdict = intent(touch.clientX - candidate.x, Math.abs(touch.clientY - candidate.y));
-    if (verdict !== "cancel" && ev.cancelable) ev.preventDefault();
+    const dx = touch.clientX - candidate.x, dy = Math.abs(touch.clientY - candidate.y);
+    if (dx >= engage && intent(dx, dy) !== "cancel" && ev.cancelable) ev.preventDefault();
   }, { passive: false, capture: true });
 
-  root.addEventListener("pointermove", (ev) => {
+  window.addEventListener("pointermove", (ev) => {
     if (!candidate || candidate.id !== ev.pointerId || settling) return;
     const { x, y, front } = candidate;
     const dx = ev.clientX - x;
@@ -120,30 +122,26 @@ export function installGroupSwipe(
     candidate.last = dx;
     candidate.peak = Math.max(candidate.peak, dx);
     const threshold = thresholdFor(drag.width);
-    candidate.armed = dx >= threshold || (candidate.armed && dx >= threshold * .78);
+    candidate.armed = dx >= threshold || (candidate.armed && dx >= threshold * .70);
     offset(dx);
   }, { passive: false, capture: true });
 
-  root.addEventListener("pointerup", ev => {
+  window.addEventListener("pointerup", ev => {
     if (candidate?.id !== ev.pointerId) return;
     // Some WebViews report the origin at release. Keep the last drag sample.
     const dx = ev.clientX === 0 && ev.clientY === 0 ? candidate.last : ev.clientX - candidate.x;
     const threshold = thresholdFor(drag?.width ?? Infinity);
     const elapsed = Math.max(1, performance.now() - candidate.started);
     const flick = dx >= 48 && dx / elapsed >= .32 && dx >= candidate.peak - 16;
-    const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .78 : flick);
+    const exit = dx >= threshold || (candidate.armed ? dx >= threshold * .70 : flick);
     finish(exit, exit ? "commit" : "short-or-retracted");
   }, true);
-  root.addEventListener("pointercancel", ev => {
+  window.addEventListener("pointercancel", ev => {
     if (candidate?.id === ev.pointerId) finish(false, "pointercancel");
   }, true);
-  // iOS can emit lostpointercapture while the finger is still down. It is
-  // bookkeeping, not a cancellation signal. Let pointerup decide the result.
-  root.addEventListener("lostpointercapture", ev => {
-    if (candidate?.id === ev.pointerId && drag && !settling) {
-      candidate.last = Math.max(candidate.last, 0);
-    }
-  }, true);
+  // Window listeners keep tracking after lostpointercapture; only actual
+  // cancellation, release or leaving the document ends the gesture.
+  document.addEventListener("visibilitychange", () => { if (document.hidden) finish(false, "hidden"); });
   root.addEventListener("click", ev => {
     if (!suppressClick || !ev.detail) return;
     ev.preventDefault();

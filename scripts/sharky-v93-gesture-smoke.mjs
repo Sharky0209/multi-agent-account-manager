@@ -35,7 +35,7 @@ export async function verifyV93HomeGestures(open, platform) {
   await drag(route.x, route.y, 95, 4); // dedicated route missing = no attempted switch
   assert.deepEqual(await launches(), []);
   const allowed = await rowPoint("sample-1");
-  await drag(allowed.x, allowed.y, 96, 4);
+  await drag(allowed.x, allowed.y, 96, -86);
   if (process.env.SHARKY_BASELINE_54FBEB7 === "1") {
     await p.waitForTimeout(220);
     assert.deepEqual(await launches(), []);

@@ -602,8 +602,8 @@ return true;
                 val dx = event.rawX - x0
                 val dy = event.rawY - y0
                 if (!dragging) {
-                    if (abs(dy) > slop && abs(dy) >= abs(dx)) tracking = false
-                    if (!tracking || !allowed || abs(dx) <= maxOf(slop.toFloat(), abs(dy) * 1.35f)) return false
+                    if (abs(dy) > slop && abs(dy) * .70f > abs(dx)) tracking = false
+                    if (!tracking || !allowed || abs(dx) <= maxOf(slop.toFloat(), abs(dy) * .70f)) return false
                     val official = !fromOpen && dx > 0f
                     if (official && (account()?.providerId != "muse" || startOfficial() == null)) {
                         tracking = false
@@ -620,7 +620,7 @@ return true;
                         drive("start")
                     } else {
                         direction = -1f
-                        travel = if (fromOpen) width.toFloat() else maxOf(dp(40).toFloat(), startX)
+                        travel = if (fromOpen) width.toFloat() else host.width.toFloat()
                         if (!fromOpen) begin("accounts")
                     }
                 }
@@ -635,7 +635,8 @@ return true;
                     val accepted = when {
                         event.actionMasked != MotionEvent.ACTION_UP -> fromOpen
                         probing -> dx >= maxOf(dp(36).toFloat(), minOf(dp(68).toFloat(), travel * .21f))
-                        else -> initialProgress + dx / travel > .5f
+                        fromOpen -> initialProgress + dx / travel > .5f
+                        else -> dx >= minOf(dp(76).toFloat(), host.width * .19f, maxOf(dp(24).toFloat(), startX * .45f))
                     }
                     settle(accepted)
                     return true

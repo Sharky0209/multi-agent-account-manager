@@ -1129,12 +1129,16 @@ async fn dismiss_notice(mgr: State<'_, Arc<SessionManager>>) -> Result<ManagerSn
 async fn sync_official_portrait(
   app: AppHandle, mgr: State<'_, Arc<SessionManager>>,
   webview: tauri::Webview, account: AccountKey,
-) -> Result<ManagerSnapshot, String> {
+) -> Result<serde_json::Value, String> {
   if webview.label() != "manager" { return Err("仅限管理页".into()); }
   #[cfg(mobile)]
-  { let _ = mgr.sync_official_portrait(&app, account).await; return Ok(mgr.get_snapshot().await); }
+  {
+    let (image, changed) = mgr.sync_official_portrait(&app, account.clone()).await
+      .ok_or("未取得可核验的官方头像")?;
+    Ok(serde_json::json!({"account":account, "avatarUrl":image, "changed":changed}))
+  }
   #[cfg(not(mobile))]
-  { let _ = (app,account); Ok(mgr.get_snapshot().await) }
+  { let _ = (app,mgr,account); Err("仅限移动端".into()) }
 }
 
 #[tauri::command]
