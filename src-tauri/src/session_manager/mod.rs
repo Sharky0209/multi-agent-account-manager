@@ -75,6 +75,7 @@ pub(crate) use direct_chat::ResolvedBrainTarget;
 mod gateway;
 mod group_chat;
 mod group_execution;
+mod group_serial;
 pub(crate) mod group_tasks;
 mod media_cache;
 #[cfg(any(mobile, test))]

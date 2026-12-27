@@ -20,6 +20,7 @@ pub(crate) enum BoardChange {
   Handoff {
     id: String,
     handoff: crate::storage::SharkyWorkHandoff,
+    expected_revision: Option<u64>,
   },
   Delete(String),
   FromChain {
@@ -265,24 +266,30 @@ fn change(
       }
       mark_progress(card, now);
     }
-    Handoff { id, handoff } => {
+    Handoff { id, handoff, expected_revision } => {
       let idx = locate(g, &id)?;
       let card = &mut g.task_cards[idx];
-      if !card.current_owner.as_ref().is_some_and(|a| a.provider_id.as_str()=="muse" && Some(&a.uuid)==handoff.target_account_id.as_ref()) {
-        return Err("交接账号已变化".into());
+      // A verified desktop assignee is independent of the group card owner.
+      // Pin the explicit choice for the lifetime of this operation.
+      if handoff.target_account_id.as_deref().and_then(|id| Uuid::parse_str(id).ok()).is_none() ||
+          Uuid::parse_str(&handoff.operation_id).is_err() {
+        return Err("交接身份或操作编号无效".into());
       }
       if let Some(old)=&card.handoff {
         if old.operation_id!=handoff.operation_id || old.target_account_id!=handoff.target_account_id ||
+          handoff.server_task_id.as_ref().is_none_or(|id| id.trim().is_empty()) ||
           (old.server_task_id.is_some() && old.server_task_id!=handoff.server_task_id) ||
           old.updated_at_ms>=handoff.updated_at_ms || matches!(old.status.as_str(),"done"|"failed"|"expired") {
           return Err("交接回执已变化".into());
         }
-      } else if handoff.status!="unknown" || handoff.updated_at_ms!=0 || !matches!(card.status,GroupTaskCardStatus::Todo|GroupTaskCardStatus::Blocked) {
+      } else if expected_revision!=Some(card.updated_at_ms) || handoff.server_task_id.is_some() ||
+        handoff.status!="unknown" || handoff.updated_at_ms!=0 || !matches!(card.status,GroupTaskCardStatus::Todo|GroupTaskCardStatus::Blocked) {
         return Err("请先登记交接".into());
       }
       card.status=match handoff.status.as_str(){
         "done" if handoff.result_summary.as_ref().is_some_and(|s| !s.trim().is_empty())=>GroupTaskCardStatus::Done,
-        "failed"|"expired"=>GroupTaskCardStatus::Blocked,
+        "failed"|"expired" if handoff.result_summary.as_ref().is_some_and(|s| !s.trim().is_empty())=>GroupTaskCardStatus::Blocked,
+        "needs_attention"=>GroupTaskCardStatus::Blocked,
         "queued"|"assigned"|"running"|"awaiting_result"=>GroupTaskCardStatus::InProgress,
         "unknown"=>card.status,
         _=>return Err("无效交接状态".into()),
@@ -668,6 +675,28 @@ mod tests {
       now,
     )
     .unwrap();
+  }
+  #[test]
+  fn handoff_preserves_desktop_binding_and_rejects_stale_cards() {
+    let mut g=board();
+    card(&mut g, 101);
+    let id=g.task_cards[0].id.clone();
+    let op=Uuid::new_v4().to_string();
+    let actor=Uuid::new_v4().to_string();
+    let bind=|revision, target: &str, time| BoardChange::Handoff {
+      id:id.clone(),expected_revision:revision,
+      handoff:crate::storage::SharkyWorkHandoff {
+        operation_id:op.clone(),target_account_id:Some(target.to_string()),updated_at_ms:time,
+        server_task_id:if time==0 {None} else {Some("job".into())},
+        status:if time==0 {"unknown"} else {"running"}.into(),result_summary:None,
+      },
+    };
+    assert!(change(&mut g,bind(Some(100),&actor,0),&HashMap::new(),102).is_err());
+    change(&mut g,bind(Some(101),&actor,0),&HashMap::new(),102).unwrap();
+    assert!(change(&mut g,bind(None,&Uuid::new_v4().to_string(),103),&HashMap::new(),103).is_err());
+    change(&mut g,bind(None,&actor,103),&HashMap::new(),103).unwrap();
+    assert!(g.task_cards[0].current_owner.is_none());
+    assert_eq!(g.task_cards[0].status, GroupTaskCardStatus::InProgress);
   }
   #[test]
   fn task_moves_owners_saves_template_and_rolls_into_report() {

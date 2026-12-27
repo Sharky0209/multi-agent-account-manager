@@ -79,20 +79,42 @@ pub async fn desk_request(
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
+        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot") {
+            let p = payload.unwrap_or(Value::Null);
+            let request = match action {
+                "wechat-snapshot" => get("wechat-todo/snapshot"),
+                "wechat-receipt" => get(&format!("wechat-todo/receipts/{}", operation(&p["operationId"])?)),
+                _ => {
+                    operation(&p["operationId"])?;
+                    client.post(format!("{ROOT}/wechat-todo/command"))
+                        .bearer_auth(&d.token).header("X-Device-Id", &d.id).json(&p)
+                }
+            };
+            // A regeneration can outlive the foreground request. The caller
+            // reconciles the original operation id, it never repeats a POST.
+            let res = request.send().await.map_err(|_| "电脑未响应，请核对原操作")?;
+            if !res.status().is_success() {
+                return Err(format!("微信待办接口 HTTP {}",res.status().as_u16()));
+            }
+            return res.json::<Value>().await.map_err(|_| "微信待办响应异常，请核对原操作".into());
+        }
         if action == "handoff" {
             let p = payload.unwrap_or(Value::Null);
             let op = operation(&p["operation_id"])?;
             let card = operation(&p["task_card_id"])?;
-            let title = p["title"].as_str().map(str::trim).filter(|s| (1..=180).contains(&s.len()))
+            let title = p["title"].as_str().map(str::trim).filter(|s| (1..=200).contains(&s.chars().count()))
                 .ok_or("无效任务标题")?;
             let instruction = p["instruction"].as_str().map(str::trim).filter(|s| (1..=12000).contains(&s.len()))
                 .ok_or("无效任务指令")?;
             let account = uuid::Uuid::parse_str(p["target_account_id"].as_str().unwrap_or(""))
-                .map_err(|_| "无效目标 Muse 账号")?;
+                .map_err(|_| "无效工作台账号")?;
+            let source_kind = p["source_kind"].as_str().filter(|s| matches!(*s, "desktop" | "group"))
+                .ok_or("无效任务来源")?;
+            let revision = p["card_revision"].as_u64().filter(|v| *v>0).ok_or("任务版本缺失")?;
             let response = client.post(format!("{ROOT}/work/handoff"))
                 .bearer_auth(&d.token).header("X-Device-Id", &d.id)
                 .json(&json!({"operation_id":op,"task_card_id":card,"title":title,
-                    "instruction":instruction,"source":"sharky-mobile",
+                    "instruction":instruction,"source":"sharky-mobile","source_kind":source_kind,"card_revision":revision,
                     "target_account_id":account.to_string()}))
                 .send().await.map_err(|_| "交接服务不可达")?;
             let status = response.status().as_u16();
@@ -142,6 +164,7 @@ pub async fn desk_request(
             return Err("服务类型不符".into());
         }
         let mut summary = Value::Null;
+        let mut work_error = Value::Null;
         if data["relay_ok"] == true {
             if let Ok(res) = get("snapshot").send().await {
                 if res.status().is_success() {
@@ -156,7 +179,9 @@ pub async fn desk_request(
                                     .map(|r| json!({"id":r["id"],"name":r["name"]}))
                                     .collect();
                                 let jobs:Vec<_>=tasks.iter().map(|t|json!({"id":t.get("operation_id").or_else(||t.get("task_id")),"status":t["status"],"account":t["account_id"]})).collect();
-                                summary = json!({"count":rows.len(),"at":crate::storage::now_ms(),"targets":targets,"jobs":jobs});
+                                summary = json!({"count":rows.len(),"at":crate::storage::now_ms(),"targets":targets,"jobs":jobs,
+                                    "board":body["work_board"]});
+                                work_error=body["work_error"].clone();
                             }
                         }
                     }
@@ -168,10 +193,24 @@ pub async fn desk_request(
             "ms": ms,
             "summary": summary,
             "device": d.id,
-            "protocol": data.get("protocol").and_then(Value::as_u64).unwrap_or(1),
-            "capabilities": data["capabilities"].as_object().map(|caps| caps.iter().filter(|(_,v)| **v == true).map(|(k,_)| k).collect::<Vec<_>>()).unwrap_or_default(),
+            "protocol": data["protocol"].as_u64(),
+            "workError":work_error,
+            "capabilities": enabled_capabilities(&data["capabilities"]),
         }))
     }
+}
+fn enabled_capabilities(value: &Value) -> Vec<&str> {
+    match value {
+        Value::Array(caps) => caps.iter().filter_map(Value::as_str).collect(),
+        Value::Object(caps) => caps.iter().filter(|(_,v)| **v == true).map(|(k,_)| k.as_str()).collect(),
+        _ => Vec::new(),
+    }
+}
+#[test]
+fn explicit_work_capabilities_only() {
+    assert_eq!(enabled_capabilities(&json!(["work_handoff",true,"work_status"])),vec!["work_handoff","work_status"]);
+    assert_eq!(enabled_capabilities(&json!({"work_handoff":true,"work_status":"false","work_snapshot":false})),vec!["work_handoff"]);
+    assert!(enabled_capabilities(&Value::Null).is_empty());
 }
 fn operation(value: &Value) -> Result<&str, String> {
     value

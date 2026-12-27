@@ -1,0 +1,82 @@
+import type { WechatRole, WechatTodoItem as Item, WechatTodoOption as Choice, WechatTodoSnapshot as Snapshot, TodoAction } from "./types";
+
+export const roles:WechatRole[]=["primary","secondary"];
+export const actions:Record<TodoAction,string>={send:"发送",ignore:"忽略",defer:"延后",resume:"恢复",regenerate:"重新生成",profile:"更新档案"};
+export const presets=["更简短","更热情","更冷淡克制","更幽默","更正式","更亲昵","追问推进","答应下来","委婉拒绝","拖延一下","换个话题","带表情包感"];
+
+export function imageData(v?:string) {
+  return typeof v==="string" && v.length<=240000 && /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/]+=*$/i.test(v)?v:"";
+}
+export function validOptions(values:Choice[]) {
+  return Array.isArray(values) && values.length===3 && values.every((c,i)=>c?.key==="ABC"[i] &&
+    Array.isArray(c.bubbles) && c.bubbles.length>0 && c.bubbles.length<=5 &&
+    c.bubbles.every((s:string)=>typeof s==="string" && s.trim() && [...s].length<=180) &&
+    (!c.sticker || typeof c.sticker.id==="string" && !!c.sticker.id && !!imageData(c.sticker.preview)));
+}
+export function checkedSnapshot(raw:Snapshot):Snapshot {
+  const invalid=()=>{throw Error("快照内容异常，请刷新")};
+  if(!raw || !["wechat-todo/v3","wechat-todo-readonly/v2"].includes(raw.contract) ||
+      !Number.isSafeInteger(raw.sourceAtMs) || raw.sourceAtMs<=0 || raw.sourceAtMs>Date.now()+60000 ||
+      !["complete","partial","read_failed","stale"].includes(raw.completeness) ||
+      !Array.isArray(raw.items) || raw.items.length>5000) invalid();
+  const accounts=raw.accounts??[];
+  if(!Array.isArray(accounts) || !accounts.every(a=>roles.includes(a?.accountRole) &&
+      (a.displayName==null||typeof a.displayName==="string")) ||
+      new Set(accounts.map(a=>a.accountRole)).size!==accounts.length) invalid();
+  const keys=new Set<string>();
+  for(const row of raw.items){
+    if(!row || ![...roles,"unknown"].includes(row.accountRole) || typeof row.rowKey!=="string" ||
+       !row.rowKey.startsWith(row.accountRole+":") || keys.has(row.rowKey) || !row.itemVersion ||
+       typeof row.itemVersion!=="string" || !["open","deferred"].includes(row.state) ||
+       row.displayName!=null&&typeof row.displayName!=="string" ||
+       row.topic!=null&&typeof row.topic!=="string" ||
+       row.messages!=null && (!Array.isArray(row.messages)||!row.messages.every(m=>m &&
+         typeof m.text==="string" && typeof m.kind==="string" && ["in","out"].includes(m.direction))) ||
+       row.profile!=null&&(!Array.isArray(row.profile.memory)||!Number.isInteger(row.profile.version) ||
+         typeof row.profile.style!=="string" || typeof row.profile.intimacy!=="string" ||
+         row.profile.evidence!=null&&!Array.isArray(row.profile.evidence))) invalid();
+    keys.add(row.rowKey);
+    if(row.options && !validOptions(row.options))row.options=[];
+  }
+  return {...raw,accounts,enabledActions:Array.isArray(raw.enabledActions)?raw.enabledActions:[]};
+}
+
+export function accountName(s:Snapshot,role:WechatRole) {
+  const account=s.accounts.find(a=>a.accountRole===role);
+  return account?.nameComplete===true?account.displayName?.trim()||"":"";
+}
+export function expires(s:Snapshot) {
+  return Math.min(s.expiresAtMs??Infinity,(s.scanAtMinMs??s.sourceAtMs)+4500000,s.sourceAtMs+4500000);
+}
+export function quality(s:Snapshot, now=Date.now()):Snapshot["completeness"] {
+  if(s.completeness==="read_failed")return "read_failed";
+  if(s.completeness==="stale" || !Number.isFinite(expires(s)) || now>=expires(s))return "stale";
+  if(!s.isCurrent||s.completeness!=="complete" || !s.countsComplete || s.counts?.total!==s.items.length ||
+     s.items.some(r=>r.accountRole==="unknown") || roles.some(role=>!accountName(s,role) ||
+       s.counts?.by_role && (s.counts.by_role[role]??0)!==s.items.filter(i=>i.accountRole===role).length)) return "partial";
+  return "complete";
+}
+export function keyOf(r:Item) {return JSON.stringify([r.accountRole,r.rowKey,r.itemVersion])}
+export function itemsFor(s:Snapshot,role:WechatRole) {
+  return s.items.filter(r=>r.accountRole===role).sort((a,b)=>
+    Number(a.state==="deferred")-Number(b.state==="deferred")||
+    Number(a.priority?.code??5)-Number(b.priority?.code??5)||(a.waitingSinceMs??0)-(b.waitingSinceMs??0));
+}
+export function ready(s:Snapshot,r:Item,action:TodoAction){
+  return quality(s)==="complete" && s.contract==="wechat-todo/v3" &&
+    s.enabledActions?.includes(action) && roles.includes(r.accountRole) && r.bindingComplete===true && !!r.displayName?.trim() &&
+    s.items.some(x=>keyOf(x)===keyOf(r)) &&
+    (action==="profile" || (action==="resume"?r.state==="deferred":r.state==="open")) &&
+    (!["send","regenerate"].includes(action)||r.messagesComplete===true && !!r.messages?.length &&
+      !r.messages.some(m=>m.truncated || m.masked) && r.messages.at(-1)?.direction==="in");
+}
+export interface Operation {
+  operationId:string;action:TodoAction;accountRole:WechatRole;rowKey:string;itemVersion:string;
+  createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
+}
+export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"]};
+export function matches(op:Operation,receipt:Receipt) {
+  return receipt?.operationId===op.operationId && receipt.action===op.action &&
+    receipt.rowKey===op.rowKey && receipt.itemVersion===op.itemVersion && receipt.accountRole===op.accountRole &&
+    ["verified","unknown","rejected","unavailable","stale"].includes(receipt.status);
+}

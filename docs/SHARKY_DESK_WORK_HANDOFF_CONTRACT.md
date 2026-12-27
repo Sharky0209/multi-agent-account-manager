@@ -10,21 +10,33 @@ Every handoff has one immutable `operation_id`. Retries with the same ID are
 idempotent and return the existing operation. A new operation must never be
 created by replaying a timed-out HTTP request.
 
-Required request fields are `operation_id`, `task_card_id`, `title`,
-`instruction`, `source`, and `target_account_id`. `target_account_id` is the
-resolved Muse account UUID and is never inferred from a nickname.
+Every request carries `operation_id`, `task_card_id`, `title`, `instruction`,
+`source: "sharky-mobile"`, `source_kind` (desktop or group), `card_revision`
+(source update time in milliseconds), and `target_account_id`. The last field
+is the verified desktop assignee UUID, independent of any group owner. The
+workbench resolves the default Sharky identity through the pinned Muse A slot.
+Only providers returning a live, verified identity and an executor can receive
+work. Dot and GPT currently have no verified workbench executor.
 
 ## Endpoints
 
 ```text
 POST /sharkydesk-mobile/v1/work/handoff
 GET  /sharkydesk-mobile/v1/work/{operation_id}
-POST /sharkydesk-mobile/v1/work/{operation_id}/complete
+GET  /sharkydesk-mobile/v1/snapshot
+GET  /sharkydesk-mobile/v1/wechat-todo/snapshot
+POST /sharkydesk-mobile/v1/wechat-todo/command
+GET  /sharkydesk-mobile/v1/wechat-todo/receipts/{operation_id}
 ```
 
 All requests use the existing device-scoped Bearer token and `X-Device-Id`.
-The server must return `service: "sharkydesk-mobile"`, `protocol`, and a
-`capabilities` array from `/status`.
+The server must return `service: "sharkydesk-mobile"`, `protocol: 1`, and
+`capabilities` from `/status`. The client accepts either a name array or the
+gateway's existing map of feature flags. Only literal true flags enable a route.
+`work_snapshot`, `work_handoff`, `work_status` and `wechat_todo` are
+negotiated independently. Shared legacy and reviewer credentials do not grant
+access to the new routes. Neither the phone nor a reviewer may mark an
+operation complete over HTTP. The workstation reads its original receipt.
 
 ## State machine
 
@@ -36,7 +48,8 @@ needs_attention -> queued -> assigned -> running -> awaiting_result -> done
 
 `done` requires a result or deliverable reference. `failed` and `expired`
 require a human-readable error. The mobile client must display `unknown` when
-the server cannot prove the current state.
+the server cannot prove the current state. A verified reply without a final
+result and verification statement is routed to `needs_attention`.
 
 ## Handoff response
 
@@ -77,4 +90,25 @@ Muse sender. The adapter must preserve the target account identity, the
 operation ID, the result file, and the existing no-replay guard. A successful
 HTTP response means only that the workbench accepted the handoff. Completion
 still requires the existing Muse receipt and a Desk snapshot readback.
+
+## Isolated integration
+
+Run `node desktop/workbench/wire-work.cjs <extracted-workbench-main.cjs> <relayServer.cjs> <new-output-directory>`.
+The script checks both entry points and writes three source files into a new
+directory. The first two belong inside the desktop app's workbench package.
+The third belongs in the companion relay. A normal desktop release must
+package both parts together. This script never edits a running installation.
+
+The relay exposes the adapter only after its existing loopback authorization.
+The candidate gateway in `desktop/relay/mobile` requires the existing device
+claim store and explicit local settings. Both `work` and `wechatTodo` default
+to false. Preserve the gateway's relative path to `wechat-assistant` and its
+existing credentials, discovery, listener and launch configuration. Workbench
+status reads the existing multi-source board with only task metadata projected
+to the device. Missing sources set `partial`. Workspace-local to-dos and group
+cards can be delegated. External business records stay read-only.
+
+Run `node --test desktop/relay/mobile/work.test.cjs` for anonymous HTTP and
+restart tests, and `node scripts/sharky-work-ui.mjs` after the frontend build for
+mobile interactions. Tests do not run a real worker or establish iOS acceptance.
 

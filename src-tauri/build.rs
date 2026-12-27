@@ -67,6 +67,7 @@ const APP_COMMANDS: &[&str] = &[
   "set_app_theme",
   "coast_location",
   "desk_request",
+  "wechat_todo_local",
   "set_app_language",
   "open_official_site",
   "resolve_uuid_conflict",
@@ -176,6 +177,7 @@ const APP_COMMANDS: &[&str] = &[
   "test_local_gateway_pool",
   "configure_mobile_pool",
   "stop_group_relay",
+  "skip_group_serial_member",
 ];
 
 fn inject_local_build_env() {

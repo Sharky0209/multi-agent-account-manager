@@ -27,6 +27,7 @@ mod singbox_sidecar;
 mod site_adapters;
 mod storage;
 mod sharky_link;
+mod wechat_todo;
 mod sync_bundle;
 mod updater;
 
@@ -2633,9 +2634,13 @@ async fn retry_group_message(
   group_id: String,
   msg_id: String,
   resume_commander: Option<bool>,
+  resume_serial: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" {
     return Err("仅账号管理页可以重试群聊消息".to_string());
+  }
+  if resume_serial == Some(true) {
+    return mgr.resume_serial_queue(&app, group_id, msg_id).await;
   }
   mgr.retry_group_message(&app, group_id, msg_id, resume_commander.unwrap_or(false)).await
 }
@@ -2960,6 +2965,20 @@ async fn stop_group_relay(
     return Err("仅账号管理页可以停止群聊接力".to_string());
   }
   mgr.stop_group_relay(&app, group_id).await
+}
+
+#[tauri::command]
+async fn skip_group_serial_member(
+  app: AppHandle,
+  mgr: State<'_, Arc<SessionManager>>,
+  webview: tauri::Webview,
+  group_id: String,
+  msg_id: String,
+) -> Result<ManagerSnapshot, String> {
+  if webview.label() != "manager" {
+    return Err("仅账号管理页可以跳过串行成员".to_string());
+  }
+  mgr.skip_group_serial_member(&app, group_id, msg_id).await
 }
 
 #[tauri::command]
@@ -3474,6 +3493,7 @@ pub fn run() {
       set_app_theme,
       coast_location,
       sharky_link::desk_request,
+      wechat_todo::wechat_todo_local,
       set_app_language,
       open_official_site,
       resolve_uuid_conflict,
@@ -3544,6 +3564,7 @@ pub fn run() {
       test_local_gateway_pool,
       configure_mobile_pool,
       stop_group_relay,
+      skip_group_serial_member,
       reset_group_thread_binding,
       get_site_adapters,
       save_site_adapter_overrides,

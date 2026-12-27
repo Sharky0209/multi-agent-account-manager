@@ -1,10 +1,9 @@
 import {glint,confirmation} from "./motion";
 import {invoke} from '@tauri-apps/api/core';
+import {getDeskAvailability, validBoard, type DeskStatus} from "../deskContract";
 
-type Job={id:string;status:string;account:string};
-type Summary={count:number;at:number;targets:{id:string;name:string}[];jobs:Job[]};
-type Status={online:boolean;ms:number;device:string;summary?:Summary;pending?:boolean;http?:number;protocol?:number;capabilities?:string[]};
-let status:Status|undefined,last:Summary|undefined,busy=false,started=false,error='',device='',registered=false;
+let status:DeskStatus|undefined,last:DeskStatus["summary"],busy=false,started=false,error='',device='',registered=false;
+let changed:()=>void=()=>{};
 let timer=0, nextTry=0;
 const pendingKey='sharky.pending-hop';
 export const linkPanel=`
@@ -25,14 +24,18 @@ function paint(){
  const sheet=document.querySelector<HTMLDialogElement>('#link-sheet');
  if(!card||!sheet)return;
  const live=status?.online===true;
- const state=live?'已连 · '+status!.ms+'ms':!registered&&device?'待认领':busy?'连接中':'未连接';
+ const availability=getDeskAvailability(status,error);
+ const state=live?(availability.ready?'已连 · ':'已连接 · ')+status!.ms+'ms':!registered&&device?'待认领':busy?'连接中':'未连接';
  const time=last?new Date(last.at).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'暂无';
  card.classList.toggle('linked',live);
  card.querySelector('strong')!.textContent=state+' ›';
  card.querySelector('small')!.textContent='最近同步 · '+time;
  const http=error.match(/HTTP \d{3}/)?.[0]||'';
- sheet.querySelector('output span')!.textContent=error.replace(http,'').replace(/ · $/,'')||state;
- sheet.querySelector('samp')!.textContent=http;
+ sheet.querySelector('output span')!.textContent=availability.reason||error.replace(http,'').replace(/ · $/,'')||state;
+ sheet.querySelector('samp')!.textContent=[http,registered?'已绑定本机':'等待绑定',
+    '中继'+(live?'在线':'离线'),status?.protocol?'协议 '+status.protocol:'协议未确认',
+    availability.missing.length?'未开放 '+availability.missing.join('、'):'',
+    '模型登录状态请到对应账号核对'].filter(Boolean).join(' · ');
  sheet.querySelector('p')!.textContent=last?last.count+' 个账号 · '+last.jobs.length+' 条任务 · '+time:'尚未同步电脑快照';
  sheet.querySelector<HTMLElement>('.claim-hint')!.hidden=registered;
  const retry=sheet.querySelector<HTMLButtonElement>('#recheck')!;
@@ -61,10 +64,15 @@ async function refresh(){
      if(!id?.device)throw Error();
      device=id.device;registered=id.registered;paint();
    }
-   const next=await invoke<Status>('desk_request',{action:'sync'});
+   const next=await invoke<DeskStatus>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
-   if(next.online && next.protocol !== undefined && next.protocol < 1){
-     throw Error('SharkyDesk 协议版本过低');
+   if(next.summary?.board && !validBoard(next.summary.board)){
+     next.summary.board=null;
+     next.workError="INVALID_SNAPSHOT";
+   }
+   if(next.summary?.board && (Date.now()-next.summary.board.observedAt>120000||next.summary.board.observedAt-Date.now()>60000)){
+     next.summary.board=null;
+     next.workError="STALE";
    }
    const joined=next.online&&!status?.online;
    status=next;
@@ -84,13 +92,12 @@ async function refresh(){
    busy=false;
    nextTry=Date.now()+(registered?0:delay);
    paint();
-   const indicator=document.querySelector(".desk-state");
-   if(indicator)indicator.textContent=deskWorkReady()?"SharkyDesk 已同步 ›":"电脑交接暂不可用 · 查看连接 ›";
-   document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach(b=>b.disabled=!deskWorkReady());
    if(!document.hidden)timer=window.setTimeout(refresh,delay);
+   changed();
  }
 }
-export function bindLink(){
+export function bindLink(onChange:()=>void){
+ changed=onChange;
  if(!started){
    started=true;void refresh();
    document.addEventListener('visibilitychange',()=>void refresh());
@@ -138,7 +145,18 @@ export function bindLink(){
 }
 
 export function deskWorkReady(){
- return status?.online === true && status.protocol === 1 &&
-   status.capabilities?.includes("work_handoff") && status.capabilities.includes("work_status") &&
-   !!status.summary;
+ return getDeskAvailability(status,error).ready;
 }
+
+export function deskWorkReason(){
+ return getDeskAvailability(status,error).reason;
+}
+
+export function deskBoard(){
+ const board=status?.summary?.board;
+ return status?.online && !status.workError && status.protocol===1 &&
+   status.capabilities?.includes("work_snapshot") && board ? board : null;
+}
+
+export function deskDevice(){return device}
+export function refreshDesk(){return refresh()}

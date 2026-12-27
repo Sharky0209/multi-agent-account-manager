@@ -1,0 +1,510 @@
+import {invoke} from "@tauri-apps/api/core";
+import {listen} from "@tauri-apps/api/event";
+import {escapeHtml} from "./i18n";
+import {haptic} from "./ui/motion";
+import type {WechatRole as Role, WechatTodoSnapshot as Snapshot, WechatTodoItem as Item, WechatTodoOption as Option, TodoAction as Action} from "./types";
+import {accountName, actions, checkedSnapshot, expires, imageData, itemsFor, keyOf, matches, presets, quality, ready, roles, validOptions, type Operation, type Receipt} from "./wechatTodo";
+
+type Draft={text:string;instruction:string;edited?:string};
+type Follow={key:string;name:string;text:string;due:number};
+type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>};
+type Cache={source:"none"|"sync"|"desk";snapshot?:Snapshot;local?:Partial<Local>};
+type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom";
+type Choice={options:Option[];version:string};
+const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{}});
+let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=false, reading=false;
+let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
+let stamp=0, refreshTimer=0, saveTimer=0, draftQueue=Promise.resolve(true), first=true;
+let pending: {action:Action;body:Record<string,unknown>; key:string;name:string;recipient:string;version?:string}|undefined;
+let history:Choice[]=[], round=0, directions:string[]=[], zoom="", pinned=false;
+let priorPane:Pane="list", listTop=0, recording:{abort:()=>void}|undefined;
+const time=(v?:number|null)=>v?new Date(v).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}):"时间待核对";
+const esc=(v:unknown)=>escapeHtml(String(v??""));
+const label=(r:Role)=>snapshot&&accountName(snapshot,r)|| (r==="unknown"?"归属待核对":"微信名未读到");
+const button=(id:string, value:string, extra="")=>`<button type="button" data-todo="${id}" ${extra}>${value}</button>`;
+const input=(id:string,value:string,hint:string,max=600)=>`<textarea rows="2" data-field="${id}" aria-label="${hint}" placeholder="${hint}" maxlength="${max}">${esc(value)}</textarea>`;
+const local=<T>(action:string,payload?:unknown)=>invoke<T>("wechat_todo_local",{action,payload});
+const remote=<T>(action:string,payload?:unknown)=>invoke<T>("desk_request",{action:"wechat-"+action,payload});
+const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
+const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
+const blocked=(r:Item)=>user.log.some(op=>op.rowKey===r.rowKey&&op.accountRole===r.accountRole&&
+  (unresolved(op)||op.status==="verified" && op.itemVersion===r.itemVersion && ["send","ignore","defer","resume"].includes(op.action)));
+const can=(r:Item,action:Action)=>!!snapshot&&live&&!reading&&!busy&&!blocked(r)&&ready(snapshot,r,action);
+const stage=()=>!snapshot?"":quality(snapshot);
+const rows=()=>snapshot?itemsFor(snapshot,role):[];
+const fallback="未连接电脑，请在「我」中查看连接";
+function status(){
+  if(!snapshot)return reading?"正在读取待办":issue||fallback;
+  if(stage()==="read_failed")return "读取失败 · 数量未知";
+  if(stage()==="stale")return "已过期 · "+time(snapshot.sourceAtMs);
+  if(!live)return "离线缓存 · "+time(snapshot.sourceAtMs);
+  if(stage()==="partial")return "部分数据缺失 · "+time(snapshot.sourceAtMs);
+  return "已同步 · "+time(snapshot.sourceAtMs);
+}
+function accounts(){
+  const s=snapshot;
+  if(!s||stage()==="read_failed")return "";
+  const list=roles.concat(s.items.some(r=>r.accountRole==="unknown")?["unknown"]:[]);
+  return list.map(r=>{
+    const items=itemsFor(s,r), count=items.filter(x=>x.state==="open").length;
+    const urgent=items.filter(i=>i.state==="open"&&Number(i.priority?.code)===0).length;
+    const delayed=items.length-count;
+    const detail=[urgent?urgent+" 紧急":"",delayed?delayed+" 延后":"",!accountName(s,r)?"信息不完整":""].filter(Boolean).join(" · ");
+    return button("account",`<i>${esc([...label(r)][0])}</i><span>${esc(label(r))}${detail?`<small>${detail}</small>`:""}</span><strong>${count||(stage()==="complete"&&live?"0":"—")}</strong><b>›</b>`,`class="wx-account" data-role="${r}"`);
+  }).join("");
+}
+function summary(){
+  const n=user.follow.filter(f=>f.due<=Date.now()).length, un=user.log.filter(unresolved).length;
+  const missing=snapshot?.items.filter(i=>i.bindingComplete!==true).length??0;
+  return `<div class="wx-top"><h3>微信待办</h3>${button("refresh",reading?"读取中…":"刷新",reading?"disabled":"")}</div>
+    <div class="wx-sub" role="status">${esc(status())}</div>
+    ${missing?`<small class="wx-warn">${missing} 条待核对归属，暂不可操作</small>`:""}
+    ${issue&&snapshot?`<p class="wx-warn">${esc(issue)}</p>`:""}
+    ${accounts()||button("connect","查看连接 ›")}
+    ${(un||user.follow.length||user.log.length)?button("log",[n?n+" 项到期":"",un?un+" 项待核实":"","跟进与操作记录 ›"].filter(Boolean).join(" · ")):""}`;
+}
+export function renderWechatTodoWorkSection(){
+  return `<section class="tide-section hud-glass wechat-todo-section" aria-label="微信待办">${summary()}</section>`;
+}
+function save(){
+  clearTimeout(saveTimer);saveTimer=0;
+  const data=structuredClone(user);
+  draftQueue=draftQueue.then(async()=>{
+    try{
+      if(await local("save",data)!==true)throw Error("未确认写入");
+      storageIssue="";return true;
+    }catch{storageIssue="本机保存失败，草稿仅本次有效";return false}
+  });
+  return draftQueue;
+}
+function repaint(){
+  const root=document.querySelector<HTMLElement>(".wechat-todo-section");
+  if(root)root.innerHTML=summary();
+  if(screen?.open){
+    if(screen.querySelector("textarea:focus,input:focus,select:focus") && row() && !busy && !message){
+      const info=screen.querySelector(".wx-hint");if(info)info.textContent=issue||storageIssue||status();
+      return;
+    }
+    paint(true);
+  }
+}
+function schedule(){
+  clearTimeout(refreshTimer);
+  if(document.hidden||!document.querySelector(".wechat-todo-section"))return;
+  const left=snapshot?expires(snapshot)-Date.now():0;
+  refreshTimer=window.setTimeout(()=>{if(left>0&&Date.now()>=expires(snapshot!))repaint();void refresh()},left>0?Math.min(left+50,30000):30000);
+}
+async function refresh(force=false){
+  if(reading||busy||document.hidden||!document.querySelector(".wechat-todo-section"))return;
+  reading=true;
+  try{
+    if(!loaded||force){
+      const data=await local<Cache>("read");
+      if(!loaded)user={...blank(),...data.local};
+      loaded=true;
+      if(data.snapshot && (!snapshot||snapshot.sourceAtMs<data.snapshot.sourceAtMs))snapshot=checkedSnapshot(data.snapshot);
+      if(!live)repaint();
+    }
+    const incoming=checkedSnapshot(await remote<Snapshot>("snapshot"));
+    if(snapshot && incoming.sourceAtMs<snapshot.sourceAtMs)throw Error("快照版本落后");
+    const current=checkedSnapshot(await local<Snapshot>("cache",incoming));
+    if(current.sourceAtMs!==incoming.sourceAtMs)throw Error("快照版本落后");
+    snapshot=current;live=true;issue="";
+    if(key && !row()){pending=undefined;history=[];selected="";message="待办有变化，请返回列表查看最新消息"}
+    else if(row() && (row()?.optionsVersion??"")!==(history.at(-1)?.version??"")){
+      history=originalChoices(row()!);round=0;selected="";pending=undefined;
+      if(pane==="confirm")pane="detail";
+      message="推荐已更新，请重新选择";
+    }
+  }catch(e){
+    live=false;
+    const err=String(e);
+    issue=err.includes("503")?"电脑尚未提供微信待办服务":err.includes("401")||err.includes("403")||err.includes("认领")?"请核对本机与电脑的设备绑定":err.includes("快照")?"快照异常，请刷新核对":fallback;
+  }finally{
+    reading=false;stamp=Date.now();repaint();schedule();
+  }
+}
+const handle=(e:Event)=>{const target=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-todo]"):null;if(target&&!target.disabled)void click(target)};
+export function bindWechatTodo(){
+  const root=document.querySelector<HTMLElement>(".wechat-todo-section");
+  if(!root){if(screen?.open)screen.close();clearTimeout(refreshTimer);return;}
+  root.onclick=handle;
+  if(first){
+    first=false;
+    document.addEventListener("visibilitychange",()=>{
+      if(document.hidden){recording?.abort();live=false;clearTimeout(refreshTimer);if(saveTimer)void save()}
+      else void refresh(true);
+    });
+    void listen("wechat-todo-changed",()=>void refresh(true)).catch(()=>{issue="同步通知不可用，请手动刷新"});
+    void listen("wechat-todo-error",()=>{live=false;issue="快照校验失败";repaint()}).catch(()=>{issue="同步通知不可用，请手动刷新"});
+  }
+  if(Date.now()-stamp>15000)void refresh();else schedule();
+}
+function visibleItems(){
+  return rows().filter(r=>(!filter||r.state===filter)&&[r.displayName,r.topic,...(r.messages??[]).map(m=>m.text)].join(" ").toLowerCase().includes(text.trim().toLowerCase()));
+}
+function listBody(){
+  const items=visibleItems();
+  if(!items.length)return `<div class="wx-empty">${text||filter?"没有匹配项":stage()==="complete"&&live?"当前已全部处理完毕":"没有可显示的记录，数量待核对"}</div>`;
+  return items.map((i,n)=>{
+    const state=i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.priority?.label||"优先级待核对";
+    const extra=blocked(i)?"待核实":user.drafts[keyOf(i)]?.text?"草稿":"";
+    return `<article class="wx-row">${button("item",`<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
+      <small>${esc(i.topic||"待复核")}</small>
+      <span class="wx-meta">${esc(time(i.waitingSinceMs))} · ${i.messages?.length||"—"} 条消息${i.messagesComplete===false?" · 内容不全":""}</span>`,`data-index="${n}" class="wx-open"`)}
+      ${button("quick","•••",`data-index="${n}" aria-label="处理选项"`)}</article>`;
+  }).join("");
+}
+function list(){
+  const s=snapshot!;
+  const tabs=roles.concat(s.items.some(i=>i.accountRole==="unknown")?["unknown"]:[]);
+  return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",esc(label(r))+" · "+(itemsFor(s,r).filter(i=>i.state==="open").length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
+    <input aria-label="搜索联系人或消息" data-field="search" type="search" value="${esc(text)}" placeholder="搜索联系人、话题或消息">
+    <div class="wx-line">${["","open","deferred"].map((f,i)=>button("filter",["全部","待回复","已延后"][i],`data-value="${f}" aria-pressed="${filter===f}"`)).join("")}${button("log","跟进记录")}</div></div>
+    <div class="wx-scroll wx-items">${listBody()}</div>`;
+}
+function media(src?:string){
+  const data=imageData(src);
+  return data?button("zoom",`<img src="${data}" alt="查看图片" loading="lazy">`,'class="wx-photo"'):"";
+}
+function body(r:Item){
+  return `<div class="wx-scroll wx-messages" tabindex="0">
+    ${!r.messagesComplete?'<p class="wx-warn">本轮消息不完整，请在电脑查看</p>':""}
+    ${(r.messages??[]).map(m=>{
+      const kind=({voice:m.text&&!m.text.includes("未转写")?"语音 · 转写":"语音 · 未转写",image:m.preview?"图片":"图片 · 原图不可见",video:"视频",sticker:"表情",file:"附件",text:""})[m.kind];
+      return `${m.gapBefore?'<div class="wx-gap">前后间隔超过一小时</div>':""}<div class="wx-msg ${m.direction==="out"?"wx-out":""}">
+        <time>${m.direction==="out"?"我 · ":""}${esc(time(m.atMs))}</time>
+        <div>${kind?`<small>${esc(kind)}</small>`:""}${media(m.preview)}${esc(m.text)}${m.truncated?"…（内容有截断）":""}</div></div>`;
+    }).join("")||"<p>当前没有可读的原文</p>"}
+  </div>`;
+}
+function originalChoices(r:Item){return validOptions(r.options??[])?[{options:r.options!,version:r.optionsVersion??""}]:[]}
+function draft(){return user.drafts[key]??{text:"",instruction:""}}
+function choice(){return history[round]?.options.find(o=>o.key===selected)}
+function compose(r:Item){
+  const old=round!==history.length-1;
+  const c=choice(), owner=can(r,"send");
+  const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
+  const disabled=!owner||!selectedOk;
+  return `<div class="wx-replies">
+    <div class="wx-line">${button("fold",pinned?"展开建议":"回复建议 ⌄")}
+      ${history.length>1?button("previous","‹",`aria-label="上一组" ${!round?"disabled":""}`)+`<small>${round+1}/${history.length}</small>`+button("next","›",`aria-label="下一组" ${old?"":"disabled"}`):""}
+      ${button("again","换一组 ↻",can(r,"regenerate")?"":"disabled")}</div>
+    ${pinned?"":`<div class="wx-choices">${["A","B","C"].map((letter,i)=>{
+      const o=history[round]?.options[i];
+      return button("choose",`<b>${letter}</b><span>${o?o.bubbles.map(b=>`<span>${esc(b)}</span>`).join(""):"暂无可用推荐"}</span>
+        ${o?.sticker?`<img src="${imageData(o.sticker.preview)}" alt="附带表情包">`:""}`,`class="wx-choice" data-choice="${letter}" aria-pressed="${selected===letter}" ${o?"":"disabled"}`);
+    }).join("")}
+    ${button("custom",`<b>D</b><span>${draft().text&&selected!=="D"?esc(draft().text):"自己回复"}</span>`,`class="wx-choice" aria-pressed="${selected==="D"}"`)}
+    </div>` }
+    ${selected==="D"?`<div class="wx-field">${input("reply",draft().text,"输入回复，换行分气泡")}${button("voice","语音",'aria-label="语音输入回复"')}</div>`:
+       c?button("edit",old?"引用旧稿为自定义回复":"编辑为自定义回复"):""}
+    ${!owner?`<small>${blocked(r)?"请先核对原操作":!live?"离线 · 可编辑草稿":!r.messagesComplete?"原文未核齐，无法发送":"电脑未开放发送，草稿可保留"}</small>`:""}
+  </div>
+  <footer>${button("ignore","忽略",can(r,"ignore")?"":"disabled")}${button("defer","延后",can(r,"defer")?"":"disabled")}${button("send","发送",`class="wx-primary" ${disabled?"disabled":""}`)}</footer>`;
+}
+function details(r:Item){
+  if(pane==="profile"){
+    const p=r.profile;
+    return `<div class="wx-scroll wx-form">
+      <h3 data-profile-version="${p?.version??0}">联系人档案</h3><small>档案版本 ${p?.version??0} · 本人样本 ${Number(p?.sampleCount??0)} 条</small>
+      <label>说话习惯${input("style",p?.style??"","称呼、语气或禁忌",500)}</label>
+      <label>关系与分寸<input data-field="intimacy" maxlength="32" value="${esc(p?.intimacy==="unknown"?"":p?.intimacy)}" placeholder="手动设置优先"></label>
+      <small>${esc(p?.evidence?.join(" · ")||"暂时没有足够的依据")}</small>
+      <label>表情包频率<select data-field="frequency">${["less","more","off"].map((v,i)=>`<option value="${v}" ${p?.stickerFrequency===v?"selected":""}>${["少","多","关"][i]}</option>`).join("")}</select></label>
+      <p>同一联系人至少间隔 5 分钟，保留电脑端更严格的限制。</p>
+      <h3>近期记忆</h3>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
+      ${p&&p.version>1&&can(r,"profile")?`<details><summary>回滚档案</summary><p>恢复到版本 ${p.version-1}，另存为一个新版本。</p>${button("rollback","确认恢复上一版")}</details>`:""}
+    </div><footer>${button("save-profile",can(r,"profile")?"保存档案":"档案只读",`class="wx-primary" ${can(r,"profile")?"":"disabled"}`)}</footer>`;
+  }
+  if(pane==="follow"){
+    return `<div class="wx-scroll wx-form"><h3>添加跟进</h3>
+      <small>仅保存在本机工作台，到期提醒自己，不会向联系人发送消息。</small>
+      ${input("follow",r.topic??"","例如，明早确认资料是否收到",160)}
+      <select data-field="due" aria-label="跟进时间"><option value="60">1 小时后</option><option value="1440" selected>明天此时</option><option value="4320">3 天后</option></select>
+      </div><footer>${button("follow-save","加入跟进",'class="wx-primary"')}</footer>`;
+  }
+  if(pane==="again"){
+    const buttons=Array.from(new Set([...(Array.isArray(r.directions)?r.directions:[]),...presets])).filter(v=>presets.includes(v))
+      .sort((a,b)=>(user.directions[b]??0)-(user.directions[a]??0));
+    return `<section class="wx-scroll wx-form"><h3>想往哪个方向改？</h3>
+      <div class="wx-pills">${buttons.map((p,i)=>button("direction",esc(p),`data-value="${esc(p)}" data-index="${i}" aria-pressed="${directions.includes(p)}"`)).join("")}</div>
+      <div class="wx-field">${input("instruction",draft().instruction,"也可以直接说你的要求",240)}${button("voice","语音")}</div>
+      <p>可叠加多个方向。只改变建议，不会发送。</p></section>
+      <footer>${button("generate","重新生成",`class="wx-primary" ${can(r,"regenerate")?"":"disabled"}`)}</footer>`;
+  }
+  if(pane==="defer")return `<div class="wx-scroll wx-form"><h3>这条待办什么时候提醒？</h3>${[30,120,0,1440].map((v,i)=>button("delay",["30 分钟后","2 小时后","今晚 20 点","明天此时"][i],`data-value="${v}"`)).join("")}
+    <label>自定分钟数<input type="number" data-field="minutes" min="1" max="10080" inputmode="numeric"></label>${button("delay","使用自定时间")}</div>`;
+  if(pane==="confirm"&&pending){
+    const {action,body:data}=pending;
+    return `<div class="wx-scroll wx-form"><h3>确认${actions[action]}</h3>
+      <p>使用微信　<b>${esc(label(role))}</b></p><p>联系人　<b>${esc(r.displayName)}</b></p>
+      ${action==="send"?(data.bubbles as string[]).map(b=>`<div class="wx-preview">${esc(b)}</div>`).join("")+media(choice()?.sticker?.preview):
+        action==="ignore"?"<p>只结束本轮提醒。收到新消息后仍会提醒。确认后不能恢复本轮。</p>":
+        action==="defer"?`<p>${Number(data.minutes)} 分钟后提醒</p>`:"<p>恢复这条延后的提醒</p>"}
+    </div><footer>${button("cancel","取消")}${button("confirm","确认"+actions[action],`class="wx-primary" ${can(r,action)?"":"disabled"}`)}</footer>`;
+  }
+  return `<div class="wx-line wx-meta">${button("profile","联系人档案")}${button("follow","＋ 跟进")}${button("log","记录")}</div>
+    ${body(r)}${r.state==="deferred"?`<footer><small>延后至 ${esc(time(r.wakeAtMs))}</small>${button("resume","恢复",can(r,"resume")?"":"disabled")}</footer>`:compose(r)}`;
+}
+function logBody(){
+  return `<div class="wx-scroll wx-form"><label class="wx-line">处理成功后进入下一条<input data-field="auto" type="checkbox" ${user.autoNext?"checked":""}></label>
+    <h3>我的跟进</h3>
+    ${user.follow.map((f,i)=>`<article><b>${esc(f.name)}</b><p>${esc(f.text)}</p>
+       <small>${f.due<=Date.now()?"已到期 · ":""}${esc(time(f.due))}</small>${button("finish","标记完成",`data-index="${i}"`)}</article>`).join("")||"<p>暂无跟进</p>"}
+    <h3>操作记录</h3>${user.log.map((op,i)=>`<article><b>${actions[op.action]} · ${({pending:"等待回执",unknown:"结果待核对",stale:"旧卡已失效",verified:"电脑已核验",unavailable:"暂不可用",rejected:"操作被拒绝"})[op.status]}</b>
+    <small>${esc(time(op.createdAtMs))} · ${esc(op.operationId)}</small>${unresolved(op)?button("lookup","查询原操作",`data-index="${i}"`):""}</article>`).join("")||"<p>暂无操作</p>"}</div>`;
+}
+function paint(keep=false){
+  if(!screen?.open)return;
+  const r=row(), oldScroll=keep?screen.querySelector(".wx-scroll")?.scrollTop:undefined;
+  const choiceScroll=keep?screen.querySelector(".wx-choices")?.scrollTop:undefined;
+  const stale=!r&&pane!=="log"&&pane!=="list";
+  const title=pane==="log"?"跟进与记录":pane==="list"?"微信待办":r?.displayName||"待办已更新";
+  const detail=r&&pane!=="log"&&pane!=="list";
+  screen.innerHTML=`<header>${button("back","‹",'aria-label="返回"')}<span><strong>${esc(title)}</strong>
+    <small>${esc(detail?label(role)+" · "+(rows().findIndex(i=>keyOf(i)===key)+1)+" / "+rows().length:status())}</small></span>${button("close","×",'aria-label="关闭"')}</header>
+    <div class="wx-hint" role="status" aria-live="polite">${esc(busy?"正在核对操作…":message||storageIssue||issue||(stage()!=="complete"||!live?status():""))}</div>
+    ${pane==="log"?logBody():pane==="zoom"&&zoom&&!stale?`<div class="wx-scroll wx-large">${button("cancel",`<img src="${zoom}" alt="放大预览">`)}</div>`:
+      stale||stage()==="read_failed"||!snapshot?`<div class="wx-scroll wx-empty">当前记录无法核实，请刷新后重新选择。${button("refresh","刷新")}</div>`:
+      pane==="list"?list():details(r!)}`;
+  const scroll=screen.querySelector<HTMLElement>(".wx-scroll");
+  if(scroll)scroll.scrollTop=oldScroll??(pane==="list"?listTop:pane==="detail"?scroll.scrollHeight:0);
+  const choices=screen.querySelector<HTMLElement>(".wx-choices");
+  if(choices&&choiceScroll!=null)choices.scrollTop=choiceScroll;
+  if(busy)screen.querySelectorAll<HTMLButtonElement>("button:not([data-todo=close])").forEach(b=>b.disabled=true);
+}
+function show(next:Pane){
+  if(!screen?.open){
+    screen=document.createElement("dialog");
+    screen.className="wx-todo";
+    screen.setAttribute("aria-label","微信待办工作台");
+    document.body.append(screen);
+    screen.oncancel=e=>{e.preventDefault();wechatBack()};
+    screen.onclick=handle;
+    screen.oninput=e=>{
+      const el=e.target as HTMLInputElement;
+      if(el.dataset.field==="auto"){user.autoNext=el.checked;void save();return}
+      if(el.dataset.field==="search"){
+        text=el.value;
+        const list=screen?.querySelector(".wx-items");if(list)list.innerHTML=listBody();
+        return;
+      }
+      if(el.dataset.field==="reply"||el.dataset.field==="instruction"){
+        const d=draft();if(el.dataset.field==="reply")d.text=el.value;else d.instruction=el.value;
+        user.drafts[key]=d;
+        clearTimeout(saveTimer);saveTimer=window.setTimeout(()=>void save(),300);
+        const send=screen?.querySelector<HTMLButtonElement>('[data-todo="send"]');
+        if(send)send.disabled=!row()||!can(row()!,"send")||!d.text.trim();
+      }
+    };
+    screen.onclose=()=>{recording?.abort();screen?.remove();screen=undefined;void flushDraft();pending=undefined;zoom=""};
+    screen.showModal();
+  }
+  recording?.abort();recording=undefined;
+  pane=next;paint();
+}
+async function flushDraft(){if(saveTimer){saveTimer=0;await save()}}
+function pick(r:Item){
+  key=keyOf(r);role=r.accountRole;history=originalChoices(r);round=0;
+  selected=draft().text?"D":"";directions=[];pending=undefined;pinned=false;
+  show("detail");
+}
+export function wechatBack(){
+  if(!screen?.open)return false;
+  if(busy)return true;
+  message="";
+  if(pane==="list"||pane==="log"&&!key)screen.close();
+  else if(pane==="zoom"){zoom="";show(priorPane)}
+  else if(pane==="detail"||!row()){pending=undefined;key="";show("list")}
+  else {pending=undefined;show("detail")}
+  return true;
+}
+function voice(){
+  const el=screen?.querySelector<HTMLTextAreaElement>('textarea');
+  if(!el)return;
+  const SR=(window as any).SpeechRecognition??(window as any).webkitSpeechRecognition;
+  const hint=screen?.querySelector(".wx-hint");
+  const say=(s:string)=>{if(hint)hint.textContent=s};
+  el.focus();
+  if(recording){recording.abort();recording=undefined;say("已停止听写");return}
+  if(!SR){say("请使用系统键盘的麦克风听写，文字可编辑");return}
+  const rec=new SR();
+  if(!("processLocally" in rec)){say("请用系统键盘上的麦克风听写");return}
+  rec.processLocally=true;rec.lang="zh-CN";
+  rec.onresult=(ev:{results:{[key:number]:{[key:number]:{transcript:string}}}})=>{
+    if(!el.isConnected||recording!==rec)return;
+    el.setRangeText(ev.results[0][0].transcript,el.selectionStart,el.selectionEnd,"end");
+    el.dispatchEvent(new Event("input",{bubbles:true}));say("已转写，请核对文字");
+  };
+  rec.onerror=()=>say("本机听写不可用，请用系统键盘听写或输入");
+  rec.onend=()=>{if(recording===rec)recording=undefined};
+  try{rec.start();recording=rec;say("正在听写，再点一次停止")}catch{rec.onerror()}
+}
+
+const field=(name:string)=>screen?.querySelector<HTMLInputElement>('[data-field="'+name+'"]')?.value.trim()??"";
+function notify(note:string){
+  message=note;
+  const hint=screen?.querySelector(".wx-hint");if(hint)hint.textContent=note;
+}
+function check(r:Item,action:Action,data:Record<string,unknown>={}){
+  if(!can(r,action))return notify("当前不可操作，请刷新后核对账号和消息");
+  pending={action,body:structuredClone(data),key,name:label(role),recipient:r.displayName!,version:r.optionsVersion};
+  show("confirm");
+}
+async function finish(op:Operation,res:Receipt|undefined){
+  const result=matches(op,res!)?res:undefined;
+  op.status=result?.status??"unknown";
+  const target=row(), same=target&&target.itemVersion===op.itemVersion&&target.rowKey===op.rowKey&&target.accountRole===op.accountRole;
+  message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
+  if(op.status==="verified" && same && result){
+    if(op.action==="regenerate"){
+      if(!result.optionsVersion||!validOptions(result.options??[])){
+        message="未收到完整的新建议，保留原稿";
+      }else{
+        target.options=result.options;target.optionsVersion=result.optionsVersion;
+        history.push({options:result.options!,version:result.optionsVersion});
+        history=history.slice(-6);round=history.length-1;selected="";pinned=false;
+        for(const d of directions)user.directions[d]=(user.directions[d]??0)+1;
+        message="已更新建议，可切回上一组";
+      }
+    }else if(op.action==="profile"){
+      if(result.profile)target.profile=result.profile;
+      message="档案已保存";
+    }else{
+      delete user.drafts[key];
+      message=actions[op.action]+"结果已核实，正在更新列表";
+    }
+  }
+  haptic(op.status==="verified"?"success":"warning");
+  await save();
+}
+async function submit(r:Item,action:Action,data:Record<string,unknown>){
+  if(!can(r,action))return notify("当前状态已变化，请核对原操作");
+  const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action,accountRole:r.accountRole,
+    rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending"};
+  const command={...data,...op,confirmed:action!=="regenerate"};
+  const before=visibleItems(),index=before.findIndex(i=>keyOf(i)===key);
+  const next=before.slice(index+1).concat(before.slice(0,index)).find(i=>i.state==="open"&&!blocked(i));
+  busy=true;pending=undefined;
+  user.log=[op,...user.log.filter((o,i)=>i<99||unresolved(o))];
+  paint(true);
+  if(!await save()){
+    user.log.shift();busy=false;message="不能安全记录操作，未提交";repaint();return;
+  }
+  let result:Receipt|undefined;
+  try{
+    if(!live||document.hidden||!snapshot||!ready(snapshot,r,action)){
+      op.status="stale";message="未提交，请重新核对当前消息";await save();
+    }else{
+      try{result=await remote<Receipt>("command",command)}catch{result=undefined}
+      await finish(op,result);
+    }
+  }finally{busy=false}
+  pane="detail";
+  const changed=op.status==="verified"&&!["regenerate","profile"].includes(action);
+  if(changed){key="";pane="list"}
+  repaint();
+  if(changed||op.status==="stale"){
+    await refresh();
+    if(changed&&user.autoNext&&next&&live&&stage()==="complete"&&screen?.open&&pane==="list"){
+      const latest=rows().find(i=>keyOf(i)===keyOf(next));
+      if(latest){message="上一条已处理";pick(latest)}
+    }
+  }
+}
+async function click(b:HTMLButtonElement){
+  const id=b.dataset.todo,i=Number(b.dataset.index),value=b.dataset.value??"";
+  if(busy)return;
+  message="";
+  switch(id){
+    case "refresh":await refresh(true);return;
+    case "connect":document.querySelector<HTMLButtonElement>('[data-mobile-tab="me"]')?.click();return;
+    case "back":case "cancel":wechatBack();return;
+    case "close":screen?.close();return;
+    case "account":{
+      if(!snapshot)return;
+      role=b.dataset.role as Role;key=text=filter="";listTop=0;haptic("selection");show("list");return;
+    }
+    case "filter":filter=value;listTop=0;show("list");return;
+    case "item":case "quick":{
+      const item=visibleItems()[i];if(!item)return;
+      listTop=screen?.querySelector(".wx-items")?.scrollTop??0;
+      pick(item);if(id==="quick"){pinned=true;paint()}return;
+    }
+    case "log":if(!screen?.open)key="";show("log");return;
+    case "finish":user.follow.splice(i,1);await save();repaint();return;
+    case "lookup":{
+      const op=user.log[i];if(!op||!unresolved(op))return;
+      busy=true;paint(true);
+      try{
+        const result=await remote<Receipt>("receipt",{operationId:op.operationId});
+        await finish(op,result);
+      }catch{message="暂时查不到原回执，已保留原编号"}
+      finally{busy=false;repaint()}
+      if(op.status==="verified")await refresh(true);return;
+    }
+    case "voice":voice();return;
+    case "zoom":{
+      const data=imageData(b.querySelector("img")?.src);
+      if(data){priorPane=pane;zoom=data;show("zoom")}
+      return;
+    }
+  }
+  const r=row();
+  if(!r){notify("待办已更新，请返回列表");return}
+  switch(id){
+    case "choose":selected=b.dataset.choice!;haptic("selection");paint(true);return;
+    case "custom":case "edit":{
+      const c=choice();
+      if(id==="edit"&&c){
+        user.drafts[key]={...draft(),text:c.bubbles.join("\n"),edited:c.key};void save();
+      }
+      selected="D";pinned=true;paint(true);screen?.querySelector("textarea")?.focus();return;
+    }
+    case "fold":pinned=!pinned;paint(true);return;
+    case "previous":case "next":round+=id==="previous"?-1:1;selected="";paint(true);return;
+    case "again":directions=[];show("again");return;
+    case "direction":{
+      if(directions.includes(value))directions=directions.filter(d=>d!==value);else directions.push(value);
+      b.setAttribute("aria-pressed",String(directions.includes(value)));haptic("selection");return;
+    }
+    case "generate":{
+      const instruction=field("instruction");
+      if(!directions.length&&!instruction)return notify("请选择方向或输入要求");
+      await submit(r,"regenerate",{directions,instruction});return;
+    }
+    case "profile":case "follow":case "defer":show(id);return;
+    case "follow-save":{
+      const note=field("follow");if(!note)return notify("请输入需要跟进的事项");
+      user.follow.push({key,name:r.displayName||"联系人",text:note,due:Date.now()+Number(field("due"))*60000});
+      await save();message="已加入本机跟进";show("detail");return;
+    }
+    case "rollback":
+    case "save-profile":{
+      const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
+      if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");
+      await submit(r,"profile",id==="rollback"?{restoreVersion:version-1,profileVersion:version}:
+        {style:field("style"),intimacy:field("intimacy"),stickerFrequency:field("frequency"),profileVersion:version});return;
+    }
+    case "ignore":case "resume":check(r,id);return;
+    case "delay":{
+      let minutes=Number(value||field("minutes"));
+      if(value==="0")minutes=Math.ceil((new Date().setHours(20,0,0,0)-Date.now())/60000);
+      if(!Number.isInteger(minutes)||minutes<=0||minutes>10080)return notify("请选择未来 7 天内的时间");
+      check(r,"defer",{minutes});return;
+    }
+    case "send":{
+      const c=choice(),bubbles=c?c.bubbles:draft().text.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
+      if(!selected||!bubbles.length||bubbles.length>5||bubbles.some(v=>[...v].length>180)||[...bubbles.join("")].length>600)
+        return notify("限 1–5 条气泡，每条不超过 180 字，共 600 字");
+      if(selected!=="D"&&(!c||history[round].version!==r.optionsVersion))return notify("推荐已更新，请改为自定义后核对");
+      check(r,"send",{choice:selected,bubbles,...(c?{stickerId:c.sticker?.id,optionsVersion:r.optionsVersion}:{})});return;
+    }
+    case "confirm":{
+      if(!pending||pending.key!==keyOf(r)||pending.name!==label(role)||pending.recipient!==r.displayName||
+        pending.version!==r.optionsVersion||!can(r,pending.action))return notify("确认内容已变化，请返回重选");
+      await submit(r,pending.action,pending.body);
+    }
+  }
+}

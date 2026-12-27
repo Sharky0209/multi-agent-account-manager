@@ -406,6 +406,19 @@ fn prepare_topics(store: &mut AccountsStoreFile) {
 
 fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
   let mut changed = false;
+  for group in &mut store.group_chats {
+    for card in &mut group.task_cards {
+      if card.status == GroupTaskCardStatus::InProgress && group.messages.iter().any(|m|
+        m.task.as_ref().is_some_and(|t| t.kind == GroupTaskKind::Serial && t.task_card_id.as_ref() == Some(&card.id)))
+      {
+        card.status = GroupTaskCardStatus::Blocked;
+        card.step_label = "串行已暂停 · 请核对进度".into();
+        card.last_error = Some("应用已重启，已提交的步骤不会重发".into());
+        card.updated_at_ms = now_ms();
+        changed = true;
+      }
+    }
+  }
   let groups = store.group_chats.iter_mut().flat_map(|group| &mut group.messages);
   let direct = store.cue_direct_chats.iter_mut().flat_map(|chat| {
     chat.messages.iter_mut().chain(chat.archived_topics.iter_mut().flat_map(|topic| &mut topic.messages))
@@ -414,7 +427,11 @@ fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
     if matches!(message.status, GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming) {
       changed = true;
       if let Some(task) = &mut message.task {
+        if task.interrupt_serial(message.status) { continue; }
         task.submission_unconfirmed |= message.status == GroupReplyStatus::Streaming;
+        if task.kind == GroupTaskKind::Serial {
+          message.error = Some("上次串行步骤结果未知，请核对原请求，不会自动重发".into());
+        }
       }
       if message.task.is_some() || message.content.trim().is_empty() {
         message.status = GroupReplyStatus::Error;
@@ -428,6 +445,9 @@ fn recover_interrupted(store: &mut AccountsStoreFile) -> bool {
       });
       if in_mem_only {
         changed = true;
+        if let Some(task) = &mut message.task {
+          task.interrupt_serial(GroupReplyStatus::WaitingApproval);
+        }
         let had_req = message.pending_approval.take().is_some();
         message.status = GroupReplyStatus::Error;
         message.error.get_or_insert_with(|| {
@@ -905,6 +925,28 @@ mod tests {
       .expect("streaming task should remain in live window");
     assert_eq!(recovered.status, GroupReplyStatus::Error);
     assert!(recovered.task.as_ref().unwrap().submission_unconfirmed);
+  }
+
+  #[test]
+  fn serial_restart_does_not_replay_or_lose_an_unclaimed_step() {
+    let dir = TempDir::new("serial-restart");
+    let legacy = dir.0.join("accounts.json");
+    let (mut storage, mut store, _) = AccountStorage::open(&legacy);
+    let mut messages = vec![make_msg("u", "user", "task", GroupReplyStatus::Done)];
+    for (id, state) in [("a", GroupReplyStatus::Sending), ("b", GroupReplyStatus::Queued)] {
+      let mut m = make_msg(id, "assistant", "", state);
+      m.task = Some(Box::new(GroupReplyTask::new("u", "task", GroupTaskKind::Serial)));
+      messages.push(m);
+    }
+    store.group_chats.push(make_group("g1", messages));
+    storage.save(&mut store, MessageWrites::All).unwrap();
+    drop(storage);
+    let (_, restored, _) = AccountStorage::open(&legacy);
+    let messages = &restored.group_chats[0].messages;
+    assert_eq!(messages[1].status, GroupReplyStatus::Error);
+    assert!(messages[1].task.as_ref().unwrap().submission_unconfirmed);
+    assert_eq!(messages[2].status, GroupReplyStatus::Queued);
+    assert!(messages[2].task.as_ref().unwrap().serial_resume_required);
   }
 
   #[test]

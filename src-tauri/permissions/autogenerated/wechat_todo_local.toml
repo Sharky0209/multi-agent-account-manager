@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-wechat-todo-local"
+description = "Enables the wechat_todo_local command without any pre-configured scope."
+commands.allow = ["wechat_todo_local"]
+
+[[permission]]
+identifier = "deny-wechat-todo-local"
+description = "Denies the wechat_todo_local command without any pre-configured scope."
+commands.deny = ["wechat_todo_local"]

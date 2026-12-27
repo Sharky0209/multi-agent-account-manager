@@ -90,6 +90,9 @@ pub struct SelfHostedEventEnvelope {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum SyncEventPayload {
+  WechatTodoSnapshot {
+    snapshot: serde_json::Value,
+  },
   GroupUpsert {
     group: GroupChatRecord,
   },
@@ -216,6 +219,7 @@ pub enum SyncEventPayload {
 impl SyncEventPayload {
   pub fn expected_kind(&self) -> &'static str {
     match self {
+      Self::WechatTodoSnapshot { .. } => "wechat_todo_snapshot",
       Self::GroupUpsert { .. } => "group_upsert",
       Self::GroupMessageUpsert { .. } => "group_message_upsert",
       Self::GroupDelete { .. } => "group_delete",
@@ -1166,6 +1170,16 @@ impl SelfHostedRealtimeRuntime {
                 break;
               }
               hb_ticks = hb_ticks.wrapping_add(1);
+              #[cfg(windows)]
+              if std::env::var_os("SHARKY_TODO_SYNC_USER").is_some() {
+                let (mgr,app) = (Arc::clone(&mgr), app.clone());
+                tauri::async_runtime::spawn(async move {
+                  if let Err(reason)=mgr.publish_wechat_todo_snapshot_if_new(&app).await {
+                    mgr.inner.lock().await.notice=Some(format!("微信待办快照发布失败：{reason}"));
+                    mgr.emit_current_snapshot(&app).await;
+                  }
+                });
+              }
               if hb_ticks % 2 == 0 {
                 let mgr_hb = Arc::clone(&mgr);
                 let app_hb = app.clone();

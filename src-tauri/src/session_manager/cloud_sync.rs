@@ -3094,14 +3094,14 @@ impl SessionManager {
     if envelopes.is_empty() {
       return Ok(0);
     }
-    let (passphrase, local_device_id, sync_url) = {
+    let (passphrase, local_device_id, sync_url, todo_cfg) = {
       let locked = self.inner.lock().await;
       let w = &locked.store.settings.webdav;
       if w.provider != CloudSyncProvider::SelfHosted || w.sync_passphrase.trim().chars().count() < 4
       {
         return Err("尚未配置自建同步加密口令".to_string());
       }
-      (w.sync_passphrase.clone(), w.sync_device_id.clone(), w.url.clone())
+      (w.sync_passphrase.clone(), w.sync_device_id.clone(), w.url.clone(), w.clone())
     };
     let remote_ctrl_allowed = crate::extensions::is_remote_control_sync_allowed(&sync_url);
 
@@ -3120,6 +3120,13 @@ impl SessionManager {
         Ok(payload) => {
           if !env.kind.trim().eq_ignore_ascii_case(payload.expected_kind()) {
             continue;
+          }
+          if let crate::self_hosted_sync::SyncEventPayload::WechatTodoSnapshot { ref snapshot } = payload {
+            if let Err(reason) = self.accept_todo_event(app, &todo_cfg, &env.device_id, snapshot).await {
+              // Never move the cursor past a snapshot that was not persisted.
+              app.emit_to("manager","wechat-todo-error",&reason).map_err(|_| "待办错误通知失败")?;
+              if reason == crate::wechat_todo::CACHE_ERROR { return Err(reason); }
+            }
           }
           decoded.push(payload);
         }
@@ -3177,6 +3184,7 @@ impl SessionManager {
 
       for event in decoded {
         match event {
+          crate::self_hosted_sync::SyncEventPayload::WechatTodoSnapshot { .. } => continue,
           crate::self_hosted_sync::SyncEventPayload::GroupUpsert { mut group } => {
             if group.id.trim().is_empty() || group.name.trim().is_empty() {
               continue;
@@ -3925,6 +3933,10 @@ impl SessionManager {
     self: &Arc<Self>,
     app: &AppHandle,
   ) -> Result<usize, String> {
+    #[cfg(windows)]
+    if let Err(reason) = self.publish_wechat_todo_snapshot_if_new(app).await {
+      self.inner.lock().await.notice = Some(format!("微信待办发布失败，已保留原版：{reason}"));
+    }
     let mut total_applied = 0usize;
     for _ in 0..20 {
       let (url, token, cursor) = {

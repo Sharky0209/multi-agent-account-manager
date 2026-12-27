@@ -154,7 +154,7 @@
     border-radius:24px!important;background:var(--ui-selected)!important;border:1px solid var(--ui-rim)!important;box-shadow:inset 0 1px #fff2!important;color:var(--ui-link)!important;padding:6px 12px
   }
   & .tide-work .tide-section:not(.tide-feature) .tide-row strong.blocked{background:#eba9441a!important;color:var(--ui-alert)!important;border-color:#eba94466!important}
-  & :is(.tide-sync,.tide-link,.tide-row,.task-remove,#recheck,.dash-note,summary){min-height:44px}
+  & :is(.tide-sync,.tide-link,.tide-row,.task-remove,#recheck,.dash-note,summary:not(.sharky-flow-options > summary)){min-height:44px}
   & .dash-note{display:block;padding:10px 12px;color:var(--ui-muted)}
   & .dash-table td[hidden],& .message-shortcuts button[hidden]{display:none!important}
   & .message-shortcuts button{padding:7px 10px;border-radius:18px;gap:8px}

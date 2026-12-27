@@ -39,3 +39,6 @@ src/extensions/local/
 
 # Local Python desktop tests
 /scripts/__pycache__/
+/wechat-assistant/__pycache__/
+/wechat-assistant/*.sqlite*
+/wechat-assistant/sharky-wechat-todo-snapshot.json

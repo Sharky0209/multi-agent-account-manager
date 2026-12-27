@@ -841,6 +841,7 @@ pub fn parse_workflow_mode_arg(raw: &str) -> Option<GroupWorkflowMode> {
     "2" | "评审" | "协作评审" | "review" => Some(GroupWorkflowMode::Review),
     "3" | "接力" | "互传" | "ai互传接力" | "a2a" | "relay" => Some(GroupWorkflowMode::A2aRelay),
     "4" | "指挥官" | "统筹" | "指挥官统筹" | "commander" => Some(GroupWorkflowMode::Commander),
+    "5" | "串行" | "串行协作" | "依序" | "serial" => Some(GroupWorkflowMode::Serial),
     _ => None,
   }
 }
@@ -851,6 +852,7 @@ pub fn workflow_mode_label(mode: GroupWorkflowMode) -> &'static str {
     GroupWorkflowMode::Review => "协作评审",
     GroupWorkflowMode::A2aRelay => "AI互传接力",
     GroupWorkflowMode::Commander => "指挥官统筹",
+    GroupWorkflowMode::Serial => "串行协作",
   }
 }
 
@@ -1198,7 +1200,7 @@ async fn handle_inbound_message(
   }
 
   if let Some(cmd) = parse_im_command(&msg.text) {
-    let help_text = "Sharky控制指令：\n• /m：查看当前群成员与编号（配合 @1 或 @平台名 点名）\n• /mode [并行|评审|接力|指挥官]：查看或切换群聊模式\n• /commander 编号或名称：指定群指挥官\n• /group [群名]：查看全部群聊 / 切换目标群\n• /accounts：查看全部账号，/chat 账号名：切单聊\n• /status：查看当前绑定目标与模式\n• @1 @3 问题 或 @muse 问题：指定 1 个或多个成员回复";
+    let help_text = "Sharky控制指令：\n• /m：查看当前群成员与编号（配合 @1 或 @平台名 点名）\n• /mode [并行|评审|接力|指挥官|串行]：查看或切换群聊模式\n• /commander 编号或名称：指定群指挥官\n• /group [群名]：查看全部群聊 / 切换目标群\n• /accounts：查看全部账号，/chat 账号名：切单聊\n• /status：查看当前绑定目标与模式\n• @1 @3 问题 或 @muse 问题：指定 1 个或多个成员回复";
     let needs_admin = matches!(
       cmd,
       ImCommand::ListMembers
@@ -1261,7 +1263,7 @@ async fn handle_inbound_message(
           if arg.is_empty() {
             match mgr.list_im_group_members(gid).await {
               Ok((gname, gmode, _)) => format!(
-                "群聊「{gname}」当前模式：{}\n\n发送 `/mode <模式>` 切换：\n1. 并行（并发问答）\n2. 评审（协作评审）\n3. 接力（AI互传接力）\n4. 指挥官（指挥官统筹）",
+                "群聊「{gname}」当前模式：{}\n\n发送 `/mode <模式>` 切换：\n1. 并行（并发问答）\n2. 评审（协作评审）\n3. 接力（AI互传接力）\n4. 指挥官（指挥官统筹）\n5. 串行（前一位完成后交给下一位）",
                 workflow_mode_label(gmode)
               ),
               Err(err) => err,
@@ -1274,7 +1276,7 @@ async fn handle_inbound_message(
           } else {
             "未识别的模式「".to_string()
               + &arg
-              + "」。可选：并行 / 评审 / 接力 / 指挥官（或数字 1~4）。"
+              + "」。可选：并行 / 评审 / 接力 / 指挥官 / 串行（或数字 1~5）。"
           }
         }
       }
@@ -2255,6 +2257,7 @@ mod tests {
       _ => panic!("expected /mode"),
     }
     assert_eq!(parse_workflow_mode_arg("2"), Some(GroupWorkflowMode::Review));
+    assert_eq!(parse_workflow_mode_arg("5"), Some(GroupWorkflowMode::Serial));
     match parse_im_command("/commander 1") {
       Some(ImCommand::Commander(c)) => assert_eq!(c, "1"),
       _ => panic!("expected /commander"),

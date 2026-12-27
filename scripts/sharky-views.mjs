@@ -1081,11 +1081,12 @@ async function verifyNarrowRelay(open, shot, platform) {
       const r = b.getBoundingClientRect();
       return {left:r.left, right:r.right, height:r.height, hit:b.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))};
     }));
-  assert.equal(buttons.length, 5);
+  assert.equal(buttons.length, 6);
   buttons.forEach(({left,right,height,hit}, i) => {
-    assert.ok(hit && height >= touch - 0.5 && left >= (buttons[i-1]?.right ?? 0) - 0.5 && right <= 320, JSON.stringify(buttons));
+    assert.ok(hit && height >= touch - 0.5 && right-left >= touch-0.5 &&
+      left >= (buttons[i-1]?.right ?? 0) - 0.5 && right <= 320, JSON.stringify(buttons));
   });
   await shot(p, "group-relay-narrow-en");
   await p.close();
-  console.log(JSON.stringify({suite:"compact relay",platform,width:320,touch,modes:4,unlimited:true}));
+  console.log(JSON.stringify({suite:"compact relay",platform,width:320,touch,modes:5,unlimited:true}));
 }

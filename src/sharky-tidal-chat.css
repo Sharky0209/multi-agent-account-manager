@@ -337,7 +337,7 @@
   }
 }
 
-/* Let the four modes respond to the space left by the summary. Contain
+/* Let the five modes respond to the space left by the summary. Contain
    the strip only. The popover needs the composer's full width. */
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-workflow-bar .workflow-mode-group {
   container: group-modes / inline-size;overflow-x:auto;overscroll-behavior-x:contain;
@@ -352,7 +352,7 @@
 }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options > summary .tidal-template-mark { color:inherit;font:500 12px/14px var(--prose); }
 :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .sharky-flow-options > summary .tidal-template-mark::before { content:"· "; }
-@container group-modes (max-width:265px) {
+@container group-modes (max-width:370px) {
   :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group button[data-mode-short] > span { display:none; }
   :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .workflow-mode-group button[data-mode-short]::after { content:attr(data-mode-short); }
   :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-workflow-bar .workflow-mode-group button.workflow-mode-btn { padding-inline:3px; }
@@ -440,4 +440,44 @@
 }
 @media(prefers-reduced-motion:no-preference) {
   :root[data-sharky-style="tidal-album"]:not([data-perf-mode="true"],[data-reduce-motion="true"]) #app .sharky-group-screen[data-skin="sharky-v92"] #mobile-group-tools button::before { transition:background-color .12s ease,box-shadow .12s ease; }
+}
+
+/* A single row of six real touch targets, including the options summary.
+   On 320px Android reclaim the composer's side padding for 6 × 48px. */
+@media (max-width: 390px) {
+  :root[data-sharky-style="tidal-album"] #app .sharky-group-screen[data-skin="sharky-v92"] .group-composer .group-workflow-bar {
+    margin-inline: -6px;
+    width: auto;
+    gap: 0;
+    & .workflow-mode-group {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(var(--s-touch), 1fr));
+      gap: 0;
+      padding: 0;
+      & button.workflow-mode-btn {
+        padding-inline: 0;
+        font-size: 12px;
+      }
+    }
+    & .sharky-flow-options {
+      flex: 0 0 17.5%;
+      min-width: var(--s-touch);
+      & > summary, & > summary:has(.tidal-template-mark) {
+        min-height: var(--s-touch);
+        width: 100%;
+        padding-inline: 0;
+        gap: 0;
+        justify-content: center;
+        font-size: 11px;
+        grid-template-columns: auto;
+        & > .flow-chevron { display:none; }
+      }
+    }
+  }
+}
+#app .sharky-flow-options > summary { touch-action: manipulation; }
+#app .sharky-flow-options:not([open]) > .sharky-flow-panel { display:none; }
+#app .sharky-group-screen :is([data-skip-serial-msg-id],[data-resume-serial-msg-id]) {
+  min-height: var(--s-touch);
+  touch-action: manipulation;
 }

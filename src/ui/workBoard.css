@@ -1,0 +1,16 @@
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+  & [data-desk-list] {width:100%;min-width:0}
+  & [data-desk-list]:empty, & [data-work-error]:empty, & [data-work-empty][hidden] {display:none}
+  & .work-computer {min-width:0;overflow-wrap:anywhere;font:500 15px/1.5 var(--ui-face)}
+  & .work-chooser {display:grid;grid-template-columns:minmax(0,auto) 44px;gap:4px;max-width:100%;justify-self:end;align-items:center}
+  & .work-chooser small {grid-column:1/-1;font-size:12px;color:var(--ui-muted)}
+  & .work-chooser button.give-sharky {display:flex;justify-content:center;align-items:center;min-height:44px;padding:0 12px;border:0;border-radius:13px;background:var(--ui-signal);color:var(--ui-on-signal);font:650 14px/1.4 var(--ui-face);overflow-wrap:anywhere}
+  & .work-chooser button.give-sharky:disabled {background:var(--ui-rule);color:var(--ui-muted)}
+  & .work-choose {display:grid;place-items:center;position:relative;border-radius:13px;height:44px;font:600 19px/1 var(--ui-face);background:var(--ui-selected);color:var(--ui-link)}
+  & .work-choose select {position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer}
+  & .work-choose:focus-within {outline:2px solid var(--ui-link)}
+  & .work-choose:has(select:disabled) {opacity:.55}
+  & .work-stack [data-work-error] {grid-column:1/-1;color:var(--ui-alert)}
+  & .work-stack article:has(.work-chooser) {grid-template-columns:minmax(0,1fr)}
+  & .work-stack .desk-state {max-width:100%;overflow-wrap:anywhere}
+}

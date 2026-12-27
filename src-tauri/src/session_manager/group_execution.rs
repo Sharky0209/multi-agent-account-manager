@@ -2594,7 +2594,7 @@ impl SessionManager {
         }
       }
       for card in &mut locked.store.group_chats[g_idx].task_cards {
-        if card.status == GroupTaskCardStatus::InProgress
+        if matches!(card.status, GroupTaskCardStatus::InProgress | GroupTaskCardStatus::Blocked)
           && (stopped_cards.contains(&card.id)
             || card.root_user_msg_id.as_ref().is_some_and(|id| stopped_roots.contains(id)))
         {

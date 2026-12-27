@@ -1,0 +1,112 @@
+"""A single UTF-8 command per invocation, only via the authorized device gateway."""
+from __future__ import annotations
+
+import json
+import re
+import sqlite3
+import sys
+import time
+from contextlib import closing
+
+import desktop_snapshot as ds
+import dialogue_profiles as profiles
+from dialogue_model import routes
+from wechat_todo_v3 import build_options, version_of, receipt, validate_command
+from wechat_todo_v3_producer import CommandGate
+
+
+def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
+    operation=command.get("operationId")
+    if not isinstance(operation,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",operation):
+        return {"operationId":None,"status":"rejected","reason":"invalid_operation"}
+    path=home/"phone-operations.sqlite"
+    if command.get("action")=="receipt":
+        if not path.is_file():
+            return {"operationId":operation,"status":"unknown","reason":"not_found"}
+        with closing(ds.readonly(path)) as log:
+            row=log.execute("SELECT receipt FROM operations WHERE id=?",(operation,)).fetchone()
+            if row:
+                return json.loads(row[0])
+        return {"operationId":operation,"status":"unknown","reason":"not_found"}
+
+    def execute(cmd,snapshot):
+        key=cmd["rowKey"]
+        latest,scopes,raw=refresh(db)
+        check=validate_command(command,latest)
+        if not check["ok"]:
+            return check
+        item=next(i for i in latest["items"] if i["rowKey"]==key)
+        scope=scopes[key]
+        if cmd["action"]=="profile":
+            profile=profiles.edit_profile(db,scope,cmd)
+            if profile is None:
+                return {"status":"stale","reason":"profile_changed"}
+            updated=refresh(db)[0]
+            saved=next((row for row in updated["items"] if row["rowKey"]==key and
+                        row["itemVersion"]==cmd["itemVersion"]),None)
+            if not saved or saved["profile"]!=profile:
+                return {"status":"unknown","reason":"profile_readback_required"}
+            return {"status":"verified","reason":"profile_saved","profile":profile,
+                    "profileVersion":profile["version"]}
+        if cmd["action"]!="regenerate":
+            return {"status":"unavailable","reason":"action_not_enabled"}
+        generator=model or routes(ds.RT)
+        profile=item["profile"] or {}
+        options,err=build_options(generator=generator,account_role=cmd["accountRole"],target_key=key,
+                    messages=item["messages"],profile=profile,directions=cmd["directions"],
+                    instruction=cmd["instruction"],previous_text=item["messages"][-1]["text"],
+                    previous_own=raw[key]["previous_own"])
+        if err:
+            return {"status":"unavailable","reason":err}
+        if options==item["options"]:
+            return {"status":"unavailable","reason":"no_new_safe_options"}
+        latest=refresh(db)[0]
+        check=validate_command(command,latest)
+        if not check["ok"]:
+            return check
+        row=next(i for i in latest["items"] if i["rowKey"]==key)
+        if row["profile"]["version"]!=profile["version"] or row["optionsVersion"]!=item["optionsVersion"]:
+            return {"status":"stale","reason":"suggestions_changed"}
+        opt_version=version_of(cmd["itemVersion"],options,operation)
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if profiles.load_profile(db,scope)["version"]!=profile["version"]:
+                return {"status":"stale","reason":"profile_changed"}
+            db.execute("INSERT INTO suggestions VALUES(?,?,?,?,?,?)",
+                (scope,cmd["itemVersion"],opt_version,profile["version"],json.dumps(options,ensure_ascii=False),
+                 time.time_ns()//1_000_000))
+            for direction in cmd["directions"]:
+                db.execute("""INSERT INTO preferences VALUES(?,?,1)
+                  ON CONFLICT(scope,direction) DO UPDATE SET uses=uses+1""",(scope,direction))
+        actual=refresh(db)[0]
+        row=next((i for i in actual["items"] if i["rowKey"]==key),None)
+        if not row or row["optionsVersion"]!=opt_version or row["options"]!=options:
+            return {"status":"unknown","reason":"suggestions_readback_required"}
+        return {"status":"verified","reason":"new_suggestions","optionsVersion":opt_version,"options":options}
+
+    gate=CommandGate(path=path,executor=execute,reload_snapshot=lambda:refresh(db)[0])
+    return gate.apply(command)["receipt"]
+
+
+def main():
+    if sys.argv[1:]!=["--stdio"]:
+        raise SystemExit(2)
+    command={}
+    try:
+        payload=sys.stdin.buffer.read(32769)
+        if len(payload)>32768:
+            raise ValueError("oversized")
+        req=json.loads(payload.decode("utf-8"))
+        if not isinstance(req,dict):
+            raise ValueError("invalid command")
+        command=req
+        ds.HOME.mkdir(exist_ok=True,parents=True)
+        with closing(profiles.connect(ds.STORE)) as db:
+            result=process(command,db)
+    except (ValueError,TypeError,KeyError,sqlite3.Error,OSError):
+        result=receipt(command.get("operationId"),command,status="unknown",reason="local_readback_required")["receipt"]
+    sys.stdout.buffer.write(json.dumps(result,ensure_ascii=False).encode("utf-8")+b"\n")
+
+
+if __name__=="__main__":
+    main()

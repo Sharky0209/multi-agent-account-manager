@@ -1,7 +1,7 @@
 import type {GroupTaskCard,SharkyWorkStatus} from "./types";
 type Handoff=NonNullable<GroupTaskCard["handoff"]>;
 const phases=new Map<string,SharkyWorkStatus>(Object.entries({
- pending:"queued",in_progress:"running",completed:"done",success:"done",cancelled:"expired",
+ needs_attention:"needs_attention",pending:"queued",in_progress:"running",completed:"done",success:"done",cancelled:"expired",
  queued:"queued",assigned:"assigned",running:"running",awaiting_result:"awaiting_result",
  done:"done",failed:"failed",expired:"expired",unknown:"unknown"
 } as const));
@@ -12,6 +12,10 @@ export function readWorkReceipt(r:Record<string,unknown>,cardId:string,prior:Han
     r.task_card_id!==cardId||!prior.targetAccountId||r.target_account_id!==prior.targetAccountId||
     typeof r.server_task_id!=="string"||!r.server_task_id.trim()||
     (prior.serverTaskId&&prior.serverTaskId!==r.server_task_id)||!status||
+    (["done","failed","expired"].includes(prior.status)&&status!==prior.status)||
+    (["assigned","running","awaiting_result"].includes(prior.status)&&status==="queued")||
+    (["running","awaiting_result"].includes(prior.status)&&status==="assigned")||
+    (prior.status==="awaiting_result"&&status==="running")||
     typeof r.updated_at!=="number"||!Number.isSafeInteger(r.updated_at)||r.updated_at<=0||
     r.updated_at<prior.updatedAtMs||(r.updated_at===prior.updatedAtMs&&status!==prior.status)||
     (["done","failed","expired"].includes(status)&&!summary)||

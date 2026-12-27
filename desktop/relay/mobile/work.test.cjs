@@ -1,0 +1,126 @@
+'use strict';
+const {test}=require('node:test');
+const fs=require('node:fs'),os=require('node:os'),path=require('node:path');
+const {randomUUID}=require('node:crypto');
+const assert=require('node:assert/strict');
+const {createGateway,ApiError}=require('./server.cjs');
+const {store}=require('./device-claims.cjs');
+const {createWork}=require('../../workbench/mobile-work.cjs');
+const {wireWorkbench,wireRelay}=require('../../workbench/wire-work.cjs');
+function workspace(t){
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sharky-work-fixture-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  return dir;
+}
+const A=randomUUID(), B=randomUUID();
+const actor={id:A,participantId:'muse-a',scope:'a',sharky:true,name:'Sharky',provider:'Muse',ready:true};
+const alt={...actor,id:B,participantId:'muse-b',scope:'b',sharky:false,name:'B'};
+const row={key:'desktop-1',source:'工作台',owner:'我的待办',at:1,state:'待办',title:'匿名任务'};
+function makeBody(target=A){return {operation_id:randomUUID(),task_card_id:row.key,source_kind:'desktop',
+  title:row.title,card_revision:1,instruction:'仅测试',source:'sharky-mobile',target_account_id:target}}
+const proof={turn:'receipt.json',agent:'muse-a',contextVM:'a',submitted:true,thread:'test',status:'done',baseline:1,
+  result:{ok:true,proof:{user:2,assistant:[3]},text:'完成状态：已完成\n验证依据：匿名本地检查通过'}};
+const device='test-phone-1';
+async function gateway(t,{work=true,wechatTodo}={}){
+  const dir=workspace(t);
+  const profileFile=path.join(dir,'fixture.json');
+  fs.writeFileSync(profileFile,JSON.stringify({accounts:[]}));
+  let started=0,locked=false,result=null,offline=false,runner;
+  const options={dir,locked:()=>locked,targets:()=>[actor,alt],
+    readBoard:async()=>({rows:[row,{...row,key:'account-health',route:'account'}]}),
+    start:()=>{started++},inspect:()=>result};
+  runner=createWork(options);
+  const upstream=async(route,body)=>{
+    if(route==='/health')return {ok:true};
+    if(route==='/accounts')return {accounts:[]};
+    if(route.startsWith('/work/mobile/')){
+      // Match the loopback transport's HTTP error translation.
+      const res=await runner.request(route.split('/').at(-1),body).catch(e=>{throw new ApiError(e.status||503,e.code||'RELAY_ERROR')});
+      if(offline&&route.endsWith('handoff'))throw Error('simulated lost response');
+      return res;
+    }
+    throw Error('unexpected real dispatch');
+  };
+  const {server}=createGateway({stateDir:dir,profileFile,work,wechatTodo,upstream,tokens:{mobile:'fixture',reviewer:'review'}});
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
+  t.after(()=>new Promise(resolve=>server.close(resolve)));
+  const devices=store(dir); devices.arm(device);
+  const token=devices.claim(device).access_token;
+  const call=async(route,body,credential=token,id=device)=>{
+    const response=await fetch('http://127.0.0.1:'+server.address().port+'/sharkydesk-mobile/v1/'+route,{
+      method:body?'POST':'GET',headers:{Authorization:'Bearer '+credential,'X-Device-Id':id,'Content-Type':'application/json'},
+      body:body?JSON.stringify(body):undefined});
+    return {status:response.status,body:await response.json()};
+  };
+  return {call,count:()=>started,setLock:b=>locked=b,loseResponse:()=>offline=true,
+    setResult:r=>result=r,restart:()=>runner=createWork(options),desktop:()=>runner.desktopRows()};
+}
+test('device-scoped Work handoff deduplicates races, checks assignee and independently reads completion',async t=>{
+  const api=await gateway(t),{call}=api;
+  const body=makeBody();
+  const status=(await call('status')).body;
+  assert.equal(status.protocol,1);assert.equal(status.capabilities.work_handoff,true);
+  assert.equal((await call('work/handoff',body,'fixture')).status,403);
+  assert.equal((await call('work/handoff',body,'review')).status,403);
+  assert.equal((await call('work/handoff',body,undefined,'wrong-device')).status,401);
+  assert.equal((await call('snapshot',undefined,'fixture')).body.work_board,null);
+  const board=(await call('snapshot')).body.work_board;
+  assert.equal(board.tasks.length,1);assert.equal(board.targets.length,2);
+  assert.equal(board.targets[0].id,A);assert.equal(board.targets[0].sharky,true);assert.equal(board.targets[0].scope,undefined);
+  assert.equal((await call('work/handoff',{...body,card_revision:2})).status,409);
+  assert.equal((await call('work/handoff',{...body,target_account_id:randomUUID()})).status,409);
+  assert.equal(api.count(),0);
+  const [first,second]=await Promise.all([call('work/handoff',body),call('work/handoff',body)]);
+  assert.equal(first.status,202);assert.equal(first.body.server_task_id,second.body.server_task_id);
+  assert.equal(first.body.target_account_id,A);assert.equal(first.body.operation_id,body.operation_id);
+  assert.equal(api.count(),1);
+  assert.equal((await call('work/handoff',{...body,target_account_id:B})).status,409);
+  assert.equal((await call('work/handoff',makeBody())).status,409);
+  api.setResult({...proof,status:'running'});
+  const receipt=()=>call('work/'+body.operation_id);
+  assert.equal((await receipt()).body.status,'awaiting_result');
+  api.setResult({...proof,agent:'muse-b'});
+  assert.equal((await receipt()).body.status,'unknown');
+  api.setResult(proof);
+  const completed=(await receipt()).body;
+  assert.equal(completed.status,'done');assert.ok(completed.evidence);assert.equal(completed.server_task_id,first.body.server_task_id);
+  assert.equal(api.desktop()[0].state,'已完成');assert.equal((await call('snapshot')).body.work_board.tasks[0].status,'done');
+  api.restart();assert.equal((await receipt()).body.status,'done');assert.equal(api.count(),1);
+  api.setLock(true);assert.equal((await call('snapshot')).body.work_board,null);
+});
+test('timeout, restart and unknown status never replay; reply alone is not done',async t=>{
+  const api=await gateway(t),body={...makeBody(B),source_kind:'group'};
+  api.loseResponse();
+  assert.equal((await api.call('work/handoff',body)).status,503);
+  api.restart();
+  const get=async()=> (await api.call('work/'+body.operation_id)).body;
+  assert.equal((await get()).status,'unknown');
+  api.setResult({...proof,agent:'muse-b',contextVM:'b',result:{...proof.result,text:'已接收'}});
+  assert.equal((await get()).status,'needs_attention');
+  assert.equal(api.count(),1);
+});
+test('WeChat adapter is opt-in and device-only; never accepts a shared Bearer or leaked failure text',async t=>{
+  const op=randomUUID();
+  const disabled=await gateway(t,{work:false});
+  assert.equal((await disabled.call('wechat-todo/snapshot')).status,503);
+  assert.equal((await disabled.call('work/handoff',makeBody())).status,503);
+  let calls=0;
+  const api=await gateway(t,{wechatTodo:{
+    snapshot:id=>({device:id}),receipt:(operationId,id)=>({operationId,device:id}),
+    command:(c,id)=>{calls++;assert.equal(id,device);if(c.fail)throw Error('sensitive');return c}
+  }});
+  for(const entry of ['wechat-todo/snapshot','wechat-todo/receipts/'+op,'wechat-todo/command']){
+    for(const token of ['fixture','review'])assert.equal((await api.call(entry,entry.endsWith('command')?{operationId:op}:null,token)).status,403);
+  }
+  assert.equal((await api.call('wechat-todo/command',{operationId:op},undefined,'wrong-device')).status,401);
+  assert.equal(calls,0);
+  assert.equal((await api.call('wechat-todo/snapshot')).body.device,device);
+  assert.equal((await api.call('wechat-todo/receipts/'+op)).body.operationId,op);
+  assert.equal((await api.call('wechat-todo/command',{operationId:op})).body.operationId,op);
+  assert.equal((await api.call('wechat-todo/command',{operationId:'../escape'})).status,400);
+  const failed=await api.call('wechat-todo/command',{operationId:op,fail:true});
+  assert.equal(failed.status,503);assert.ok(!JSON.stringify(failed.body).includes('sensitive'));assert.equal(calls,2);
+});
+test('unsupported workbench and relay revisions fail closed',()=>{
+  for(const wire of [wireWorkbench,wireRelay])assert.throws(()=>wire('unexpected'));
+});

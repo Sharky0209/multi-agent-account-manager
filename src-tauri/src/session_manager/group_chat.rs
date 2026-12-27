@@ -1838,6 +1838,48 @@ impl SessionManager {
       .map(|(snap, _)| snap)
   }
 
+  pub async fn skip_group_serial_member(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: String,
+    msg_id: String,
+  ) -> Result<ManagerSnapshot, String> {
+    let (snapshot, root) = {
+      let mut locked = self.inner.lock().await;
+      let message = locked.store.group_chats.iter_mut().find(|g| g.id == group_id)
+        .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+        .ok_or_else(|| "未找到对应的串行成员任务".to_string())?;
+      let task = message.task.as_ref().filter(|t| t.kind == GroupTaskKind::Serial)
+        .ok_or_else(|| "该消息不是串行成员任务".to_string())?;
+      let root = task.user_msg_id.clone();
+      if message.status != GroupReplyStatus::Queued || task.submission_unconfirmed || task.instruction.is_some() {
+        return Err("只能跳过尚未开始执行的串行成员".to_string());
+      }
+      let previous_error = message.error.clone();
+      let previous_status = message.status;
+      message.status = GroupReplyStatus::Error;
+      message.error = Some("已跳过串行成员".to_string());
+      if let Err(error) = locked.persist_message(&msg_id) {
+        if let Some(message) = locked
+          .store
+          .group_chats
+          .iter_mut()
+          .find(|group| group.id == group_id)
+          .and_then(|group| group.messages.iter_mut().find(|message| message.id == msg_id))
+        {
+          message.status = previous_status;
+          message.error = previous_error;
+        }
+        return Err(error);
+      }
+      (Self::snapshot_from_locked(&locked), root)
+    };
+    self.emit_snapshot(app, &snapshot);
+    self.mark_store_dirty();
+    tauri::async_runtime::spawn(Arc::clone(self).run_group_serial_pipeline(app.clone(), group_id, root));
+    Ok(snapshot)
+  }
+
   #[allow(clippy::too_many_arguments)]
   pub(crate) async fn send_group_message_inner(
     self: &Arc<Self>,
@@ -2032,6 +2074,14 @@ impl SessionManager {
           Some(parts.join("\n"))
         });
         let mut jobs = Vec::with_capacity(total_targets);
+        let serial_card_id = if workflow_mode == GroupWorkflowMode::Serial
+          && linked_task_card_id.is_none()
+          && sender_name_override.as_deref() != Some("进度提醒")
+        {
+          Some(Uuid::new_v4().hyphenated().to_string())
+        } else {
+          None
+        };
         for (offset, (member_key, alias, auto_ch)) in target_accounts.into_iter().enumerate() {
           let stage_label = if workflow_mode == GroupWorkflowMode::Review && total_targets >= 2 {
             if offset == 0 {
@@ -2051,6 +2101,8 @@ impl SessionManager {
             } else {
               format!("A2A 起步 · 最多 {hop_limit} 跳")
             })
+          } else if workflow_mode == GroupWorkflowMode::Serial {
+            Some(format!("串行 {}/{}", offset + 1, total_targets))
           } else {
             None
           };
@@ -2061,6 +2113,7 @@ impl SessionManager {
             match workflow_mode {
               GroupWorkflowMode::Commander if starts_commander => GroupTaskKind::CommanderPlan,
               GroupWorkflowMode::A2aRelay => GroupTaskKind::A2aRelay,
+              GroupWorkflowMode::Serial => GroupTaskKind::Serial,
               _ => GroupTaskKind::Reply,
             },
           );
@@ -2068,7 +2121,7 @@ impl SessionManager {
             task_obj.relay_hop_limit = Some(hop_limit);
             task_obj.instruction = tpl_step0_hint.clone();
           }
-          task_obj.task_card_id = linked_task_card_id.clone();
+          task_obj.task_card_id = linked_task_card_id.clone().or_else(|| serial_card_id.clone());
           locked.store.group_chats[g_idx].messages.push(GroupChatMessage {
             id: reply_msg_id.clone(),
             role: "assistant".to_string(),
@@ -2092,16 +2145,23 @@ impl SessionManager {
           jobs.push((offset, member_key, reply_msg_id, stage_label, auto_ch));
         }
 
-        let created_auto_card = workflow_mode == GroupWorkflowMode::A2aRelay
+        let created_workflow_card = (workflow_mode == GroupWorkflowMode::A2aRelay
+          || workflow_mode == GroupWorkflowMode::Serial)
           && linked_task_card_id.is_none()
           && sender_name_override.as_deref() != Some("进度提醒");
-        if created_auto_card {
+        if created_workflow_card {
           let step_lbl = active_template
             .as_ref()
             .map(|tpl| format!("模板 1/{}", tpl.steps.len()))
-            .unwrap_or_else(|| "A2A 初始处理".to_string());
+            .unwrap_or_else(|| {
+              if workflow_mode == GroupWorkflowMode::Serial {
+                format!("串行 1/{total_targets}")
+              } else {
+                "A2A 初始处理".to_string()
+              }
+            });
           locked.store.group_chats[g_idx].task_cards.push(GroupTaskCard {
-            id: Uuid::new_v4().hyphenated().to_string(),
+            id: serial_card_id.clone().unwrap_or_else(|| Uuid::new_v4().hyphenated().to_string()),
             title: group_tasks::card_title(&effective_raw_content),
             status: GroupTaskCardStatus::InProgress,
             root_user_msg_id: Some(user_id.clone()),
@@ -2127,7 +2187,7 @@ impl SessionManager {
         if let Err(error) = locked.persist_metadata() {
           let messages = &mut locked.store.group_chats[g_idx].messages;
           messages.truncate(messages.len() - jobs.len() - 1);
-          if created_auto_card {
+          if created_workflow_card {
             locked.store.group_chats[g_idx].task_cards.pop();
           }
           return Err(error);
@@ -2217,6 +2277,11 @@ impl SessionManager {
                 .await;
             });
           }
+        }
+        GroupWorkflowMode::Serial => {
+          tauri::async_runtime::spawn(Arc::clone(self).run_group_serial_pipeline(
+            app.clone(), group_id.clone(), user_msg_id.clone(),
+          ));
         }
         _ => {
           for (order_idx, member_key, msg_id, stage_label, auto_ch) in dispatch_jobs {
@@ -2630,6 +2695,7 @@ impl SessionManager {
         completed: Vec<(String, String)>,
         remaining_jobs: Vec<(usize, AccountKey, String, Option<String>, Option<ProviderId>)>,
       },
+      Serial(String),
       Commander,
     }
     let action = {
@@ -2641,6 +2707,9 @@ impl SessionManager {
         .find(|group| group.id == group_id)
         .and_then(|group| {
           let message = group.messages.iter().find(|m| m.id == msg_id)?;
+          if let Some(t) = message.task.as_ref().filter(|t| t.kind == GroupTaskKind::Serial) {
+            return Some(ResumeWorkflow::Serial(t.user_msg_id.clone()));
+          }
           if message.status != GroupReplyStatus::Done {
             return Some(ResumeWorkflow::Commander);
           }
@@ -2740,6 +2809,12 @@ impl SessionManager {
           remaining_jobs,
         ));
       }
+      Some(ResumeWorkflow::Serial(user_msg_id)) => {
+        tauri::async_runtime::spawn(Arc::clone(self).run_group_serial_pipeline(
+          app.clone(), group_id.to_string(), user_msg_id,
+        ));
+      }
+      None => {}
       _ => {
         let _ = self.continue_group_commander(app, group_id, msg_id).await;
       }
@@ -3294,6 +3369,9 @@ impl SessionManager {
           .ok_or_else(|| "未找到可重试的回复消息".to_string())?;
 
         let target_msg = &locked.store.group_chats[g_idx].messages[msg_idx];
+        if target_msg.task.as_ref().is_some_and(|task| task.kind == GroupTaskKind::Serial) {
+          return Err("不能单独重试串行成员。请核对原结果，必要时发起新一轮。".into());
+        }
         let summarize_again = target_msg.status == GroupReplyStatus::Done
           && target_msg.task.as_ref().is_some_and(|task| task.kind == GroupTaskKind::CommanderSummary);
         if !summarize_again && !matches!(
@@ -3694,6 +3772,12 @@ impl SessionManager {
       });
       let m = &mut locked.store.group_chats[group_index].messages[message_index];
       if m.status == GroupReplyStatus::Error && m.error.as_deref() == Some("已手动停止接力") {
+        return false;
+      }
+      if m.task.as_ref().is_some_and(|task| task.kind == GroupTaskKind::Serial)
+        && (m.error.as_deref() == Some("已跳过串行成员") || status == GroupReplyStatus::Queued)
+      {
+        // A claimed serial step never becomes skippable again during transport fallback.
         return false;
       }
       let prev_status = m.status;
@@ -4528,7 +4612,9 @@ impl SessionManager {
       .iter()
       .position(|m| m.id == msg_id)
       .unwrap_or(group.messages.len());
-    if group.workflow_mode == GroupWorkflowMode::Review && stage_clean.is_some() {
+    if matches!(group.workflow_mode, GroupWorkflowMode::Review | GroupWorkflowMode::Serial)
+      && stage_clean.is_some()
+    {
       if let Some(user_pos) = group.messages.iter().position(|m| m.id == user_msg_id) {
         cutoff = cutoff.min(user_pos);
       }

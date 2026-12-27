@@ -74,6 +74,7 @@
     "allow-set-app-theme",
     "allow-coast-location",
     "allow-desk-request",
+    "allow-wechat-todo-local",
     "allow-set-app-language",
     "allow-open-official-site",
     "allow-resolve-uuid-conflict",
@@ -183,6 +184,7 @@
     "allow-test-local-gateway-pool",
     "allow-configure-mobile-pool",
     "allow-stop-group-relay",
+    "allow-skip-group-serial-member",
     "allow-haptic-feedback"
   ]
 }

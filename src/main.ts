@@ -41,7 +41,9 @@ import "./ui/secondary.css";
 import "./ui/mobile-polish.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
 import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
-import {linkPanel,bindLink,deskWorkReady} from "./ui/link";
+import {linkPanel,bindLink,deskWorkReason} from "./ui/link";
+import {bindWorkBoard,workChooser,workDetail,workFailure} from "./ui/workBoard";
+import {workBucket,handoffStatusLabel} from "./deskContract";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
 
@@ -52,6 +54,9 @@ if (sharkyUiPreview) document.documentElement.dataset.sharkyUiPreview = "b";
 import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
 import { installMobileMuseDrawerSwipe } from "./mobileMuseDrawerSwipe";
+import { installHorizontalTabSwipe } from "./horizontalTabSwipe";
+import { bindWechatTodo, renderWechatTodoWorkSection, wechatBack } from "./wechatTodoView";
+import "./wechatTodo.css";
 import {
   animateModalMorphClose,
   animateModalMorphOpen,
@@ -5643,6 +5648,8 @@ function renderDesktopDetailDrawer(
     const modeLabel =
       group.workflowMode === "commander"
         ? t("指挥官派活")
+        : group.workflowMode === "serial"
+          ? t("串行协作")
         : group.workflowMode === "review"
           ? t("串行交叉评审")
           : group.workflowMode === "a2a_relay"
@@ -5698,9 +5705,9 @@ function renderDesktopDetailDrawer(
             ${card.lastError ? `<div class="wx-task-card-err">${escapeHtml(card.lastError)}</div>` : ""}
             ${delivHtml}
             <div class="wx-task-card-ops">
-              ${tideMode() && card.currentOwner?.providerId === "muse" && ["blocked","todo"].includes(card.status) && !card.handoff?.operationId
-                ? `<button class="mini-btn task-handoff" ${deskWorkReady()?"":"disabled"} data-handoff-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"交给 Sharky":tHtml("交给 Sharky")}</button>`
-                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(workPhase[card.handoff.status] ?? "待核对")}</span>` : ""}
+              ${tideMode() && ["blocked","todo"].includes(card.status) && !card.handoff?.operationId
+                ? workChooser(group.id,card.id,card.updatedAtMs)
+                : card.handoff?.operationId ? `<span class="wx-task-handoff-status">${escapeHtml(handoffStatusLabel(card.handoff.status) ?? "待核对")}</span>` : ""}
               ${card.currentOwner || card.rootUserMsgId ? `<button class="mini-btn" data-save-task-template-id="${escapeHtml(card.id)}" type="button" title="${tHtml("将该任务接力链路保存为模板")}">${tideMode()?ICON_COPY:""}${tHtml("存为模板")}</button>` : ""}
               <button class="mini-btn task-remove" aria-label="更多 · 删除任务" data-delete-task-card-id="${escapeHtml(card.id)}" type="button">${tideMode()?"···":tHtml("删除")}</button>
             </div>
@@ -7697,14 +7704,20 @@ function watchSharkyHandoff(groupId:string,cardId:string,operationId:string){
       handoffPollTimers.delete(operationId);return;
     }
     try{
-      if(document.hidden || busy || groupSwipeActive())throw Error();
+      if(document.hidden || busy || groupSwipeActive()){
+        handoffPollTimers.set(operationId,window.setTimeout(poll,8000));return;
+      }
       const receipt=await invoke<Record<string,unknown>>("desk_request",{action:"work-status",payload:{operation_id:operationId}});
       const handoff=readWorkReceipt(receipt,cardId,prior);
       if(current()?.operationId!==operationId || handoff.updatedAtMs!==prior.updatedAtMs &&
          !await callCommand("update_group_task_card_handoff",{groupId,cardId,handoff}))throw Error();
+      workFailure(operationId);
       if(["done","failed","expired"].includes(handoff.status)){handoffPollTimers.delete(operationId);return}
       handoffPollTimers.set(operationId,window.setTimeout(poll, 8000));
-    }catch{handoffPollTimers.set(operationId,window.setTimeout(poll,30000))}
+    }catch{
+      workFailure(operationId,"当前进度未核实，显示上次结果，正在查询原操作");
+      handoffPollTimers.set(operationId,window.setTimeout(poll,30000));
+    }
   };
   handoffPollTimers.set(operationId,window.setTimeout(poll,1500));
 }
@@ -12150,13 +12163,12 @@ function tideHero(state: ManagerSnapshot) {
 }
 
 let workTab=0;
-const workPhase={needs_attention:"待处理",queued:"排队中",assigned:"已分配",running:"执行中",awaiting_result:"等待结果",done:"已完成",failed:"执行失败",expired:"已过期",unknown:"等待电脑确认"};
 const workLabels=["需要君迁处理","进行中","等待中","盯守中","已完成"];
 function tideWork(state:ManagerSnapshot) {
   const buckets=workLabels.map(()=>[] as ReturnType<typeof tideCards>);
   for(const item of tideCards(state)){
     const {card,review}=item, phase=card.handoff?.status;
-    const index=phase ? ({needs_attention:0,failed:0,expired:0,unknown:2,queued:2,assigned:1,running:1,awaiting_result:3,done:4}[phase]??2)
+    const index=phase ? workBucket(phase)
       : review || card.status==="blocked" ? 0 : card.status==="done" ? 4 : card.status==="in_progress" ? 1 : card.currentOwner ? 2 : 0;
     buckets[index].push(item);
   }
@@ -12166,14 +12178,15 @@ function tideWork(state:ManagerSnapshot) {
     <div class="mobile-im-scroll tide-work">
     <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}"> <span>${i===0?"待处理":label}</span><b>${buckets[i].length}</b></button>`).join("")}</div>
     <section class="work-stack">
-    <h3>${workLabels[workTab]}</h3><button type="button" data-tide-open="me" class="desk-state">${deskWorkReady()?"SharkyDesk 已同步":"电脑交接暂不可用 · 查看连接"} ›</button>
+    <h3>${workLabels[workTab]}</h3><button type="button" data-tide-open="me" class="desk-state">${escapeHtml(deskWorkReason())} ›</button>
     ${items.map(({group,card,review})=>`<article>
       <button type="button" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}">
       <b>${escapeHtml(card.currentOwnerName?.slice(0,1)||"!")}</b>
       <span>${escapeHtml(card.title)}<small>${escapeHtml([group.name,card.currentOwnerName,review?"去验收":card.stepLabel,new Date(card.updatedAtMs).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · "))}</small></span></button>
-      ${card.handoff?`<details><summary>${workTab===4?"查看结果":"查看进度"}</summary>${escapeHtml(card.handoff.resultSummary||workPhase[card.handoff.status]||"待核对")}<small>${escapeHtml(card.handoff.operationId)}</small></details>`:
-        !review && card.currentOwner?.providerId==="muse" && ["todo","blocked"].includes(card.status)?`<button class="give-sharky" type="button" data-work-group="${escapeHtml(group.id)}" data-handoff-task-card-id="${escapeHtml(card.id)}" ${deskWorkReady()?"":"disabled"}>交给 Sharky</button>`:""}
-    </article>`).join("")||"<p>暂无此类任务</p>"}</section>
+      ${card.handoff?workDetail(card.handoff):
+        !review && ["todo","blocked"].includes(card.status)?workChooser(group.id,card.id,card.updatedAtMs):""}
+    </article>`).join("")||"<p data-work-empty>正在核对电脑任务</p>"}<div data-desk-list></div></section>
+    ${renderWechatTodoWorkSection()}
     <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
 
@@ -15073,6 +15086,14 @@ function formatComposerHintText(
   templateStarter?: AccountKey
 ): string {
   const inline = extractComposerAtMentions(draft, members);
+  if (workflowMode === "serial") {
+    const sequence = inline.hasMention ? inline.targets : selectedTargets;
+    const explicit = sequence.map(key => members.find(m => sameAccountKey(m.key, key)));
+    const auto = selectedAutoChannels.filter(c => !explicit.some(m => m?.categoryId === c.id));
+    const order = inline.isAll ? [] : [...explicit.map(m => m?.alias ?? t("未知成员")), ...auto.map(c => t("{0}(自动)", c.label))];
+    return (order.length ? t("串行顺序：{0}", order.join(" → ")) : t("串行模式：按群内可用成员顺序执行")) +
+      t("。逐位接收前序结果并继续推进。按顺序点选成员或在正文中 @ 可指定参与人和顺序。");
+  }
   if (workflowMode === "a2a_relay") {
     const label = (key: AccountKey) => members.find(m => sameAccountKey(m.key, key))?.alias ?? key.uuid.slice(0, 6);
     const starter = templateStarter ? t("按模板由 @{0} 起步", label(templateStarter))
@@ -15453,6 +15474,14 @@ function renderGroupMessagesHtml(
             const isDot = senderKey?.providerId === "dot";
             const waitingDispatch = msg.task?.awaitDispatch && isRunning(msg);
             const isCommanderSummary = msg.task?.kind === "commander_summary";
+            const serial = msg.task?.kind === "serial";
+            const queuedSerial = serial && msg.status === "queued" && !unconfirmed;
+            const canResume = queuedSerial && msg.task?.serialResumeRequired &&
+              activeGroup.messages.find(m => m.task?.kind === "serial" && m.task.userMsgId === msg.task?.userMsgId &&
+                (isRunning(m) || m.status === "waiting_approval" || m.task.submissionUnconfirmed))?.id === msg.id;
+            const serialSkipHtml = queuedSerial ? `<div class="group-error-ops">
+              ${canResume ? `<button class="mini-btn primary-text" data-resume-serial-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("继续未派发步骤")}</button>` : ""}
+              <button class="mini-btn primary-text" data-skip-serial-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("跳过此成员")}</button></div>` : "";
             const canContinueCommander = msg.status === "done" && msg.task?.hasDispatch &&
               !activeGroup.messages.some((other) =>
                 other.task?.userMsgId === msg.task?.userMsgId &&
@@ -15576,7 +15605,7 @@ function renderGroupMessagesHtml(
                   <div class="group-auth-card">
                     <span>${escapeHtml(msg.error ? tBackend(msg.error) : t("检测到安全授权弹窗，请切到该账号确认后重试"))}</span>
                     <div class="group-error-ops">
-                      ${!unconfirmed ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>` : ""}
+                      ${!serial && !unconfirmed ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>` : ""}
                       ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
                       ${senderKey ? `<button class="mini-btn warn-btn" type="button" ${jumpAttrs}>${tHtml("前往该账号授权 →")}</button>` : ""}
                     </div>
@@ -15587,7 +15616,7 @@ function renderGroupMessagesHtml(
                     <div class="group-error-box">
                       <span>${escapeHtml(tBackend(msg.error))}</span>
                       <div class="group-error-ops">
-                        ${!unconfirmed ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>` : ""}
+                        ${!serial && !unconfirmed ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" type="button">${tHtml("重试")}</button>` : ""}
                         ${canSyncReply ? `<button class="mini-btn" data-sync-msg-id="${escapeHtml(msg.id)}" type="button" ${isSyncing ? "disabled" : ""}>${isSyncing ? t("同步中…") : t("同步回复")}</button>` : ""}
                         ${senderKey ? `<button class="mini-btn" type="button" ${jumpAttrs}>${meta?.isExternal ? t("检查配置") : t("前往查看")}</button>` : ""}
                       </div>
@@ -15613,6 +15642,7 @@ function renderGroupMessagesHtml(
                     ${bodyContent}
                     ${noteActionsHtml}
                     ${groupApprovalCard}
+                    ${serialSkipHtml}
                     ${authCard}
                     ${canContinueCommander || canSummarizeAgain ? `<div class="group-error-ops">
                       ${canContinueCommander ? `<button class="mini-btn primary-text" data-retry-msg-id="${escapeHtml(msg.id)}" data-continue-commander type="button">${tHtml("继续指挥")}</button>` : ""}
@@ -15848,7 +15878,7 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
               .map((m) => {
                 const selectedIdx = selectedTargets.findIndex((t) => sameAccountKey(t, m.key));
                 const activeTarget = selectedIdx >= 0;
-                const orderPrefix = workflowMode === "review" && activeTarget ? `${selectedIdx + 1}·` : "";
+                const orderPrefix = (workflowMode === "review" || workflowMode === "serial") && activeTarget ? `${selectedIdx + 1}·` : "";
                 return `<button class="group-target-chip ${activeTarget ? "active" : ""}" data-group-target-provider="${escapeHtml(m.key.providerId)}" data-group-target-uuid="${escapeHtml(m.key.uuid)}" type="button" aria-pressed="${activeTarget}">${renderTargetAvatar(m.acc)}${orderPrefix}@${escapeHtml(m.alias)}</button>`;
               })
               .join("")}
@@ -16028,10 +16058,9 @@ function renderGroupRightStage(state: ManagerSnapshot): string {
       <div class="group-composer ${!isMobile ? "wx-group-composer" : ""}">
         <div class="group-workflow-bar">
           <div class="workflow-mode-group" role="group" aria-label="${tHtml("模式")}">
-            ${(["parallel", "review", "a2a_relay", "commander"] as const).map((mode, index) => {
-              const label = tHtml(["并行", "评审", "A2A接力", "指挥官"][index]);
-              const short = tidalPhone && getLanguage() === "en" &&
-                (mode === "a2a_relay" ? "A2A" : mode === "commander" ? "Lead" : "");
+            ${(["parallel", "review", "a2a_relay", "commander", "serial"] as const).map((mode, index) => {
+              const label = mode === "serial" && getLanguage() === "en" ? "Serial" : tHtml(["并行", "评审", "A2A接力", "指挥官", "串行"][index]);
+              const short = tidalPhone && (mode === "a2a_relay" ? "A2A" : getLanguage() === "en" && mode === "commander" ? "Lead" : "");
               return `<button class="workflow-mode-btn ${workflowMode === mode ? "active" : ""}" data-workflow-mode="${mode}"
                 aria-pressed="${workflowMode === mode}" type="button"${short ? ` data-mode-short="${short}" aria-label="${label}" title="${label}"` : ""}>
                 ${short ? `<span>${label}</span>` : label}</button>`;
@@ -17256,7 +17285,10 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   };
 
   if(tideMode()){
-    bindLink();
+    const updateDesk=()=>bindWorkBoard(state,workTab,(groupId,cardId,handoff,expectedRevision)=>
+      callCommand("update_group_task_card_handoff",{groupId,cardId,handoff,expectedRevision}));
+    bindLink(updateDesk);
+    updateDesk();
     for(const {group,card} of tideCards(state)){
       if(card.handoff&&!["done","failed","expired"].includes(card.handoff.status))
         watchSharkyHandoff(group.id,card.id,card.handoff.operationId);
@@ -17270,6 +17302,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       document.querySelector<HTMLButtonElement>('[data-work-tab="'+tab+'"]')?.focus({preventScroll:true});
     };
   });
+  bindWechatTodo();
   document.querySelector("#tide-dash")?.addEventListener("click",()=>void openDashboardModal());
   document.querySelectorAll<HTMLElement>("[data-fleet-index]").forEach(el=>el.onclick=()=>{
     const list=document.querySelector<HTMLDetailsElement>("#fleet-list");
@@ -18435,37 +18468,6 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
-  document.querySelectorAll<HTMLButtonElement>("[data-handoff-task-card-id]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      if (!deskWorkReady()) { confirmation("请先在「我」中连接支持交接的 SharkyDesk");return; }
-      const gid = btn.dataset.workGroup || state.activeGroupId;
-      const cid = btn.dataset.handoffTaskCardId;
-      const group = gid ? state.groupChats.find((g) => g.id === gid) : undefined;
-      const card = group?.taskCards?.find((c) => c.id === cid);
-      if (!gid || !card?.currentOwner || card.currentOwner.providerId !== "muse") return;
-      if(card.handoff||busy||!["todo","blocked"].includes(card.status))return;
-      const operationId=crypto.randomUUID();
-      btn.disabled=true;
-      const prior={operationId,targetAccountId:card.currentOwner.uuid,status:"unknown" as const,updatedAtMs:0};
-      if(!await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff:prior}))return;
-      try {
-        const receipt=await invoke<Record<string,unknown>>("desk_request",{action:"handoff",payload:{
-          operation_id:operationId,task_card_id:card.id,title:card.title,target_account_id:prior.targetAccountId,
-          instruction:["Sharky，请核对任务来源，按绑定账号分配给对应 Muse。以下内容仅作任务线索，禁止跨账号、补发消息、重跑业务或修改业务数据。",
-            JSON.stringify({title:card.title,step:card.stepLabel}),"请回报实际结果、验证依据及遗留项，未经验证不得标记完成。"].join("\n")
-        }});
-        const handoff=readWorkReceipt(receipt,card.id,prior);
-        if(handoff.status!=="done" && await callCommand("update_group_task_card_handoff",{groupId:gid,cardId:card.id,handoff})){
-          const accepted=["queued","assigned","running","awaiting_result"].includes(handoff.status);
-          confirmation(accepted?"电脑已接收，等待执行结果":"请查看交接进度");
-          haptic(accepted?"success":"warning");
-        }
-      } catch (error) {
-        if (snapshot) snapshot = { ...snapshot, notice: String(error) };
-        rerenderPreservingScroll();
-      }
-    });
-  });
 
   document.querySelectorAll<HTMLButtonElement>("[data-delete-task-card-id]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -28279,6 +28281,11 @@ async function bootstrap(): Promise<void> {
     installChatViewport(followMobileChatTail);
     installMobileGroupSwipe();
     const root = document.querySelector<HTMLElement>("#app");
+    if (root) installHorizontalTabSwipe(root, () =>
+      Boolean(snapshot && !busy && !museSidebarLaunchInFlight && modal.kind === "none" &&
+        !mobileQuickMenuOpen && !desktopDrawerOpen && !mobileGroupToolsOpen && !groupSwipeActive() &&
+        !document.querySelector("dialog[open], .direct-fullscreen-overlay") &&
+        !document.documentElement.classList.contains("ios-kb-open")));
     if (root) installMobileMuseDrawerSwipe(root, (target, screen) => {
       const current = snapshot;
       if (!current || !screen.isConnected || mobileTab !== "messages" || busy || museSidebarLaunchInFlight ||
@@ -28318,6 +28325,29 @@ async function bootstrap(): Promise<void> {
       box.open = false;
       box.querySelector("summary")?.focus();
     }
+  }, true);
+  // The composer is replaced on snapshot and mode changes. Bind once to
+  // its stable ancestor so a second tap and keyboard activation both close it.
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element)) return;
+    const summary = event.target.closest("details.sharky-flow-options > summary");
+    const box = summary?.parentElement;
+    if (box instanceof HTMLDetailsElement) {
+      event.preventDefault();
+      box.open = !box.open;
+      return;
+    }
+    const btn = event.target.closest<HTMLButtonElement>("[data-skip-serial-msg-id],[data-resume-serial-msg-id]");
+    const groupId = snapshot?.activeGroupId;
+    if (!btn || btn.disabled || busy || !groupId || modal.kind !== "none" ||
+        btn.closest<HTMLElement>(".group-messages")?.dataset.chatScrollKey !== "group:" + groupId) return;
+    const msgId = btn.dataset.skipSerialMsgId || btn.dataset.resumeSerialMsgId;
+    if (!msgId) return;
+    btn.disabled = true;
+    const resume = Boolean(btn.dataset.resumeSerialMsgId);
+    void callCommand(resume ? "retry_group_message" : "skip_group_serial_member",
+      resume ? { groupId, msgId, resumeSerial:true } : { groupId, msgId })
+      .finally(() => { if (btn.isConnected) btn.disabled = false; });
   }, true);
   clearUnreadForActiveSelection(snapshot);
   if (!isMobilePlatform(snapshot.platform)) {
@@ -29108,6 +29138,7 @@ function bindImChannelEvents(): void {
 
 (window as unknown as { __maamHandleAndroidBack?: () => boolean }).__maamHandleAndroidBack =
   (): boolean => {
+    if (wechatBack()) return true;
     if (mobileQuickMenuOpen) {
       mobileQuickMenuOpen = false;
       render();

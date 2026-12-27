@@ -64,9 +64,10 @@ async fn update_group_task_card_handoff(
   group_id: String,
   card_id: String,
   handoff: storage::SharkyWorkHandoff,
+  expected_revision: Option<u64>,
 ) -> Result<ManagerSnapshot, String> {
   if webview.label() != "manager" { return Err("仅管理页可操作群任务".into()); }
-  mgr.change_board(&app, group_id, BoardChange::Handoff { id: card_id, handoff }).await
+  mgr.change_board(&app, group_id, BoardChange::Handoff { id: card_id, handoff, expected_revision }).await
 }
 
 #[tauri::command]

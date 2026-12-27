@@ -435,6 +435,7 @@ impl SessionManager {
           GroupWorkflowMode::Review => "协作评审",
           GroupWorkflowMode::A2aRelay => "AI互传接力",
           GroupWorkflowMode::Commander => "指挥官统筹",
+          GroupWorkflowMode::Serial => "串行协作",
         };
         (g.id.clone(), g.name.clone(), mode)
       })
@@ -670,6 +671,7 @@ impl SessionManager {
       GroupWorkflowMode::Review => "协作评审",
       GroupWorkflowMode::A2aRelay => "AI互传接力",
       GroupWorkflowMode::Commander => "指挥官统筹",
+      GroupWorkflowMode::Serial => "串行协作",
     };
     Ok((gname, label))
   }

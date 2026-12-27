@@ -1,5 +1,5 @@
 /* Shared mobile palette. Keep semantic roles local to the tidal shell. */
-:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+:root[data-sharky-style="tidal-album"] :is(#app .mobile-shell[data-skin], dialog.wx-todo) {
   --ui-face: -apple-system, BlinkMacSystemFont, "PingFang SC", system-ui, sans-serif;
   --ui-display: Zpix, monospace;
   --ui-space: 4px;
@@ -33,7 +33,7 @@
   --tide-glass: var(--ui-glass);
   --tide-shadow: var(--ui-shadow);
 }
-:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] {
+:root[data-theme="light"][data-sharky-style="tidal-album"] :is(#app .mobile-shell[data-skin], dialog.wx-todo) {
   --ui-bg: radial-gradient(ellipse 65% 32% at 97% 0%,#fff1cc94,transparent),
     radial-gradient(ellipse 85% 55% at 0 40%,#acf0f445,transparent),
     linear-gradient(#f2f8fb,#e4f2f7);

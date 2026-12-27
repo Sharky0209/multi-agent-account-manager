@@ -559,7 +559,7 @@ export interface GroupAutomationConfig {
   lastDailyReportDate?: string | null;
 }
 
-export type GroupWorkflowMode = "parallel" | "review" | "a2a_relay" | "commander";
+export type GroupWorkflowMode = "parallel" | "review" | "a2a_relay" | "commander" | "serial";
 
 export interface GroupThreadBinding {
   member: AccountKey;
@@ -711,7 +711,8 @@ export interface GroupChatMessage {
   replyToId?: string | null;
   task?: {
     userMsgId: string;
-    kind: "reply" | "a2a_relay" | "commander_plan" | "commander_worker" | "commander_summary";
+    kind: "reply" | "a2a_relay" | "serial" | "commander_plan" | "commander_worker" | "commander_summary";
+    serialResumeRequired?: boolean;
     submissionUnconfirmed?: boolean;
     museReceipt?: { sessionId: string; nodeId: string };
     relayHopLimit?: number;
@@ -848,6 +849,77 @@ export interface ManagerSnapshot {
   remoteHosts?: RemoteHostPresence[];
   remoteControlSyncAllowed?: boolean;
   cloudAccount?: CloudAccountSnapshot;
+}
+
+export interface WechatTodoAccount {
+  accountRole: WechatRole;
+  displayName: string | null;
+  nameComplete: boolean;
+}
+
+export type WechatRole = "primary" | "secondary" | "unknown";
+export type TodoAction = "regenerate" | "profile" | "defer" | "resume" | "ignore" | "send";
+export interface WechatProfile {
+  style:string;
+  memory:string[];
+  intimacy:string;
+  stickerFrequency:"less" | "more" | "off";
+  evidence?:string[];
+  sampleCount?:number;
+  version:number;
+}
+
+export interface WechatTodoMessage {
+  atMs: number | null;
+  direction: "in" | "out";
+  kind: "text" | "image" | "voice" | "video" | "sticker" | "file";
+  truncated?: boolean;
+  masked?: boolean;
+  text: string;
+  gapBefore?: boolean;
+  preview?: string;
+}
+
+export interface WechatTodoOption {
+  key: "A" | "B" | "C";
+  bubbles: string[];
+  action?: string;
+  sticker?: { id: string; preview?: string } | null;
+}
+
+export interface WechatTodoItem {
+  rowKey: string;
+  p?: number | null;
+  accountRole: WechatRole;
+  displayName: string | null;
+  topic?: string | null;
+  priority?: { code?: number | string; label?: string } | null;
+  state: "open" | "deferred";
+  itemVersion: string;
+  optionsVersion?: string;
+  messagesComplete?: boolean;
+  bindingComplete?: boolean;
+  directions?: string[];
+  waitingSinceMs?: number | null;
+  wakeAtMs?: number | null;
+  profile?: WechatProfile | null;
+  messages?: WechatTodoMessage[];
+  options?: WechatTodoOption[];
+}
+
+export interface WechatTodoSnapshot {
+  contract: string;
+  completeness: "complete" | "partial" | "stale" | "read_failed";
+  sourceAtMs: number;
+  expiresAtMs?: number | null;
+  scanAtMinMs?: number | null;
+  accounts: WechatTodoAccount[];
+  items: WechatTodoItem[];
+  counts?: { total:number; by_role?:Record<string,number> } | null;
+  isCurrent:boolean;
+  countsComplete:boolean;
+  enabledActions?:TodoAction[];
+  issues?:string[];
 }
 
 export interface UpdateCheckResult {

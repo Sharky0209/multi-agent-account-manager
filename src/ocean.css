@@ -986,10 +986,14 @@
   padding: 0;
 }
 #app .group-workflow-bar .workflow-mode-group {
+  flex: 1 1 0;
   flex-wrap: nowrap;
   min-width: 0;
   flex-shrink: 1;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
 }
+#app .group-workflow-bar .workflow-mode-group .workflow-mode-btn { flex: 0 0 auto; }
 #app .group-workflow-bar .wx-toolbar-right { margin-left: auto; flex-wrap: nowrap; }
 #app .group-workflow-bar .workflow-mode-btn:not(.active),
 #app .group-target-chips .group-target-chip:not(.active) {

@@ -2741,3 +2741,23 @@
     assert_eq!(preview.chars().count(), 1500);
     let _ = std::fs::remove_dir_all(&tmp);
   }
+
+  #[test]
+  fn serial_stage_prompt_carries_prior_member_result_without_collapsing_to_parallel() {
+    let member = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "00000000-0000-4000-8000-000000009901".to_string(),
+    };
+    let (first, _, _) = SessionManager::build_group_serial_stage(&member, 1, 2, &[]);
+    assert!(first.contains("串行协作第 1/2 步"));
+    let (next, _, _) = SessionManager::build_group_serial_stage(
+      &member,
+      2,
+      2,
+      &[("前序成员".to_string(), "已完成接口草案".to_string())],
+    );
+    assert!(next.contains("串行协作第 2/2 步"));
+    assert!(next.contains("前序成员"));
+    assert!(next.contains("已完成接口草案"));
+    assert!(next.contains("不要只复述前序内容"));
+  }

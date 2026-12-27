@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-skip-group-serial-member"
+description = "Enables the skip_group_serial_member command without any pre-configured scope."
+commands.allow = ["skip_group_serial_member"]
+
+[[permission]]
+identifier = "deny-skip-group-serial-member"
+description = "Denies the skip_group_serial_member command without any pre-configured scope."
+commands.deny = ["skip_group_serial_member"]

@@ -13,7 +13,7 @@ export function installGroupSwipe(
   let drag: { front: HTMLElement; back: HTMLElement; width: number } | undefined;
   let settling = false;
   let suppressClick = false;
-  const controls = "button, a, input, textarea, select, summary, details, [contenteditable], [role=button], pre, table, audio, video, .group-composer, .group-member-bar, .group-mention-menu, .sharky-board-overlay";
+  const controls = "button, a, input, textarea, select, summary, details, [contenteditable], [role=button], pre, table, audio, video, .group-composer, .group-member-bar, .group-mention-menu, .sharky-board-overlay, .wx-chat-filter-bar, .work-tabs";
   const engage = 6;
   const scrollLock = 12;
 

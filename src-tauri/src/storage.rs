@@ -1281,6 +1281,7 @@ pub enum GroupWorkflowMode {
   Review,
   A2aRelay,
   Commander,
+  Serial,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1494,6 +1495,7 @@ pub enum GroupTaskKind {
   #[default]
   Reply,
   A2aRelay,
+  Serial,
   CommanderPlan,
   CommanderWorker,
   CommanderSummary,
@@ -1506,6 +1508,8 @@ pub struct GroupReplyTask {
   pub prompt: String,
   #[serde(default)]
   pub kind: GroupTaskKind,
+  #[serde(default)]
+  pub serial_resume_required: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub instruction: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1541,11 +1545,22 @@ pub struct GroupReplyTask {
 }
 
 impl GroupReplyTask {
+  /// Only steps without a persisted claim or any submission evidence are resumable.
+  fn interrupt_serial(&mut self, status: GroupReplyStatus) -> bool {
+    if self.kind != GroupTaskKind::Serial { return false; }
+    self.serial_resume_required = status == GroupReplyStatus::Queued
+      && self.instruction.is_none() && self.submitted_prompt.is_none()
+      && self.dot_receipt.is_none() && self.muse_receipt.is_none() && !self.submission_unconfirmed;
+    self.submission_unconfirmed |= !self.serial_resume_required;
+    self.serial_resume_required
+  }
+
   pub fn new(user_msg_id: &str, prompt: &str, kind: GroupTaskKind) -> Self {
     Self {
       user_msg_id: user_msg_id.to_string(),
       prompt: prompt.to_string(),
       kind,
+      serial_resume_required: false,
       instruction: None,
       fallback_instruction: None,
       attachment: None,
@@ -3167,9 +3182,13 @@ fn migrate_from_value(root: impl std::borrow::Borrow<Value>) -> Result<(Accounts
             GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming => {
               dirty = true;
               if let Some(task) = task.as_mut() {
-                task.submission_unconfirmed |= raw_status == GroupReplyStatus::Streaming;
-                error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
-                GroupReplyStatus::Error
+                if task.interrupt_serial(raw_status) {
+                  GroupReplyStatus::Queued
+                } else {
+                  task.submission_unconfirmed |= raw_status == GroupReplyStatus::Streaming;
+                  error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
+                  GroupReplyStatus::Error
+                }
               } else if content.trim().is_empty() {
                 error.get_or_insert_with(|| "上次应用退出时未完成生成".to_string());
                 GroupReplyStatus::Error
