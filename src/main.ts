@@ -53,8 +53,9 @@ let sharkyUiPreview = sharkyUiPreviewParam === "b" || sharkyUiPreviewParam === "
 if (sharkyUiPreview) document.documentElement.dataset.sharkyUiPreview = "b";
 import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
-import { installMobileMuseDrawerSwipe } from "./mobileMuseDrawerSwipe";
+import { installMobileMuseDrawerSwipe, installMuseTopicSwipe } from "./mobileMuseDrawerSwipe";
 import { installHorizontalTabSwipe } from "./horizontalTabSwipe";
+import {openReplySettings,bindBrainSettings} from "./wechatReplySettings";
 import { bindWechatTodo, renderWechatTodoWorkSection, wechatBack } from "./wechatTodoView";
 import "./wechatTodo.css";
 import {
@@ -12969,6 +12970,14 @@ function renderMobileMeTab(state: ManagerSnapshot): string {
             })()}
             <span class="me-cell-arrow">›</span>
           </button>
+          <button id="open-wechat-settings" class="me-cell" type="button">
+            <span class="me-cell-icon">${ICON_BRAIN}</span>
+            <span class="me-cell-main">
+              <span class="me-cell-label">微信回复与提醒</span>
+              <span class="me-cell-sub">Dot · 内置大脑 / API Key · 自动回复</span>
+            </span>
+            <span class="me-cell-arrow">›</span>
+          </button>
           <button id="open-brain-mobile-btn" class="me-cell" type="button">
             <span class="me-cell-icon">${ICON_BRAIN}</span>
             <span class="me-cell-main">
@@ -13116,6 +13125,7 @@ type DirectShellConfig = {
   emptyDesc: string;
   isModal: boolean;
   canSwitchWebView: boolean;
+  museSideChat?: boolean;
   logoutBtnHtml?: string;
 };
 
@@ -13615,14 +13625,15 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
     : t("给 {0} 发消息（支持图片/文件拖入或粘贴，Enter 发送，Shift+Enter 换行）", cfg.displayName);
 
   const archivedTopics: DirectChatTopic[] = directChat?.archivedTopics ?? [];
-  const hasTopics = archivedTopics.length > 0;
+  const museSide = isMobile && (cfg.providerId === "muse" || cfg.museSideChat);
+  const hasTopics = archivedTopics.length > 0 || museSide;
   const activeTopicTitle = directChat?.activeTopicTitle?.trim() || t("当前对话");
   const topicsPopoverHtml =
     directTopicsOpen && (hasTopics || allMessages.length > 0)
       ? `
         <div class="direct-topics-popover" role="menu">
           <div class="direct-topics-head">
-            <span>${tHtml("历史话题 ({0})", archivedTopics.length)}</span>
+            <span>${museSide ? tHtml("聊天列表") : tHtml("历史话题 ({0})", archivedTopics.length)}</span>
             <button id="direct-topics-close-btn" class="mini-link-btn" type="button">${tHtml("关闭")}</button>
           </div>
           <div class="direct-topic-item active">
@@ -13688,7 +13699,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
         </div>
         <div class="group-header-actions cue-direct-actions wx-mob-hdr-ops">
           <button id="direct-search-toggle-btn" class="wx-hdr-btn icon-only ${directSearchOpen ? "active" : ""}" type="button" title="${tHtml("搜索当前对话")}">${ICON_SEARCH}</button>
-          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
+          ${hasTopics ? `<div class="direct-topics-wrap"><button id="direct-topics-toggle-btn" class="wx-hdr-btn ${directTopicsOpen ? "active" : ""}" type="button" title="${tHtml("历史话题")}">${museSide ? tHtml("聊天列表") : tHtml("话题({0})", archivedTopics.length)}</button>${topicsPopoverHtml}</div>` : ""}
           <button id="cue-direct-new-topic-btn" class="wx-hdr-btn" type="button" ${!canNewTopic || cueStageBusy ? "disabled" : ""}>${tHtml("新对话")}</button>
           ${cfg.extraHeaderActionsHtml}
           ${cfg.logoutBtnHtml ?? ""}
@@ -13699,7 +13710,7 @@ function renderDirectChatShell(state: ManagerSnapshot, cfg: DirectShellConfig): 
       `;
 
   return `
-    <${wrapTag} class="${wrapClass}" data-direct-provider="${escapeHtml(cfg.providerId)}" data-cue-uuid="${escapeHtml(cfg.uuid)}">
+    <${wrapTag} class="${wrapClass}" data-direct-provider="${escapeHtml(cfg.providerId)}" ${museSide ? "data-muse-side" : ""} data-cue-uuid="${escapeHtml(cfg.uuid)}">
       ${headerHtml}
       ${cfg.cueAgentBarHtml ?? ""}
       ${
@@ -13789,6 +13800,7 @@ function renderExternalDirectStageCard(
   return renderDirectChatShell(state, {
     providerId: pid,
     uuid: ext.id,
+    museSideChat: !remoteSt.isRemote && primaryBrainTarget?.kind === "account" && primaryBrainTarget.providerId === "muse",
     displayName: ext.name,
     avatarHtml,
     badgeHtml,
@@ -18696,6 +18708,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     void openBrainModal("model");
   });
+  bindBrainSettings(() => { void openBrainModal("model"); });
+  document.querySelector("#open-wechat-settings")?.addEventListener("click", () => void openReplySettings());
   document.querySelector("#open-brain-mobile-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
     void openBrainModal("model");
@@ -27934,6 +27948,9 @@ async function bootstrap(): Promise<void> {
     }
   };
 
+  await listen("wechat-open-work", () => {
+    if (!document.querySelector("dialog[open]")) document.querySelector<HTMLButtonElement>('[data-mobile-tab="work"]')?.click();
+  });
   await listen<NotificationClickTarget>("notification-open-target", (event) => {
     void navigateNotificationTarget(event.payload);
   });
@@ -28286,6 +28303,9 @@ async function bootstrap(): Promise<void> {
         !mobileQuickMenuOpen && !desktopDrawerOpen && !mobileGroupToolsOpen && !groupSwipeActive() &&
         !document.querySelector("dialog[open], .direct-fullscreen-overlay") &&
         !document.documentElement.classList.contains("ios-kb-open")));
+    if (root) installMuseTopicSwipe(root, () => !busy && !directSearchOpen &&
+      !groupSwipeActive() && !document.querySelector("dialog[open],.direct-topics-popover") &&
+      !document.documentElement.classList.contains("ios-kb-open"));
     if (root) installMobileMuseDrawerSwipe(root, (target, screen) => {
       const current = snapshot;
       if (!current || !screen.isConnected || mobileTab !== "messages" || busy || museSidebarLaunchInFlight ||

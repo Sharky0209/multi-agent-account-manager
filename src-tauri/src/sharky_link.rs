@@ -73,18 +73,20 @@ pub async fn desk_request(
             d.token = credential(&grant, &d.id)?;
             link_vault(&app, "save", &persist(&d)?).await?;
         }
+        // Only provisioning needs the vault lock. A slow model must not hold up WORK.
+        drop(_guard);
         let get = |path: &str| {
             client
                 .get(format!("{ROOT}/{path}"))
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
-        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-model" | "wechat-save-model") {
+        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-auto" | "wechat-auto-set") {
             let p = payload.unwrap_or(Value::Null);
             let request = match action {
                 "wechat-snapshot" => get("wechat-todo/snapshot"),
-                "wechat-model" => get("wechat-todo/model"),
-                "wechat-save-model" => client.post(format!("{ROOT}/wechat-todo/model"))
+                "wechat-auto" => get("wechat-todo/auto-reply"),
+                "wechat-auto-set" => client.post(format!("{ROOT}/wechat-todo/auto-reply"))
                     .bearer_auth(&d.token).header("X-Device-Id",&d.id).json(&p),
                 "wechat-receipt" => get(&format!("wechat-todo/receipts/{}", operation(&p["operationId"])?)),
                 _ => {

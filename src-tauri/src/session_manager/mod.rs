@@ -1901,7 +1901,7 @@ impl SessionManager {
     self.store_mutation_version.fetch_add(1, Ordering::SeqCst);
   }
 
-  fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
+  pub(crate) fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();
     let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);

@@ -46,13 +46,14 @@ IPA_PATH="$OUT_DIR/account-manager-ios-unsigned.ipa"
 rm -rf "$BUILD_DIR" "$PAYLOAD_DIR" "$IPA_PATH"
 mkdir -p "$BUILD_DIR" "$SYM_DIR" "$OBJ_DIR"
 
+unset IPHONEOS_DEPLOYMENT_TARGET
 xcodebuild \
   -project "$PROJECT_DIR/Sharky.xcodeproj" \
   -target "Sharky_iOS" \
   -configuration release \
   -sdk iphoneos \
-  PRODUCT_NAME="$APP_NAME" \
-  PRODUCT_BUNDLE_IDENTIFIER="$APP_ID" \
+  SHARKY_APP_NAME="$APP_NAME" \
+  SHARKY_APP_ID="$APP_ID" \
   MARKETING_VERSION="$VERSION" \
   CURRENT_PROJECT_VERSION="$VERSION" \
   CONFIGURATION_BUILD_DIR="$BUILD_DIR" \
@@ -64,7 +65,6 @@ xcodebuild \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \
   DEVELOPMENT_TEAM="" \
-  IPHONEOS_DEPLOYMENT_TARGET=16.0 \
   build
 
 APP_PATH="$(find "$BUILD_DIR" -maxdepth 1 -name '*.app' -print -quit)"
@@ -78,6 +78,17 @@ fi
 EXECUTABLE="$APP_PATH/$(plutil -extract CFBundleExecutable raw "$APP_PATH/Info.plist")"
 if codesign -d "$EXECUTABLE" >/dev/null 2>&1; then
   codesign --remove-signature "$EXECUTABLE"
+fi
+WIDGET="$APP_PATH/PlugIns/SharkyLiveActivity.appex"
+test -s "$WIDGET/Info.plist"
+test "$(plutil -extract CFBundleIdentifier raw "$WIDGET/Info.plist")" = "$APP_ID.widget"
+test "$(plutil -extract MinimumOSVersion raw "$WIDGET/Info.plist")" = 16.2
+test "$(plutil -extract MinimumOSVersion raw "$APP_PATH/Info.plist")" = 16.0
+test "$(plutil -extract NSSupportsLiveActivities raw "$APP_PATH/Info.plist")" = true
+WIDGET_EXE="$WIDGET/$(plutil -extract CFBundleExecutable raw "$WIDGET/Info.plist")"
+lipo "$WIDGET_EXE" -verify_arch arm64
+if codesign -d "$WIDGET_EXE" >/dev/null 2>&1; then
+  codesign --remove-signature "$WIDGET_EXE"
 fi
 cp -f "$ROOT_DIR/src-tauri/fonts/zpix.ttf" "$APP_PATH/zpix.ttf"
 ICON_SRC_DIR="$ROOT_DIR/src-tauri/icons/ios"

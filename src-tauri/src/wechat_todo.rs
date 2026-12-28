@@ -7,33 +7,40 @@ use crate::sync_bundle::{decrypt_sync_event_json, encrypt_sync_event_json};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{io::Write, path::Path, process::{Command, Stdio}, sync::Arc};
-#[cfg(mobile)]
-use std::sync::atomic::AtomicU64;
-#[cfg(mobile)]
-use std::sync::atomic::Ordering;
+use std::{path::Path, sync::Arc};
 use tauri::{AppHandle, Emitter, State};
 
 const MAX_BYTES: usize = 1_450_000; // encrypted event must fit the 2 MiB server limit
 pub(crate) const CACHE_ERROR: &str = "微信待办缓存不可用";
-#[cfg(mobile)]
-static LAST_TODO_NOTIFICATION: AtomicU64 = AtomicU64::new(0);
-
-#[cfg(mobile)]
-fn notify_todo_change(app: &AppHandle, snapshot: &Value) {
-  use tauri_plugin_notification::NotificationExt;
-  if snapshot["completeness"] != "complete" { return; }
-  let Some(stamp)=snapshot["sourceAtMs"].as_u64() else { return; };
-  let previous=LAST_TODO_NOTIFICATION.swap(stamp, Ordering::Relaxed);
-  if previous==0 || stamp<=previous { return; }
-  let counts=&snapshot["counts"];
-  let total=counts["total"].as_u64().unwrap_or(0);
-  let primary=counts["by_role"]["primary"].as_u64().unwrap_or(0);
-  let secondary=counts["by_role"]["secondary"].as_u64().unwrap_or(0);
-  let _=app.notification().builder().title("Sharky 微信待办").body(format!("有新的待回复记录 · 共 {total} 条（主号 {primary} / 副号 {secondary}）")).show();
+// A new snapshot time, profile edit or priority change isn't a new message.
+fn attention(s: &Value) -> Option<Vec<(&str, u64, bool)>> {
+  if s["completeness"] != "complete" || s["isCurrent"] != true || s["countsComplete"] != true {
+    return None;
+  }
+  Some(s["items"].as_array()?.iter().filter_map(|r| {
+    if r["state"] != "open" || r["promotion"] == true || r["bindingComplete"] != true {
+      return None;
+    }
+    let last = r["messages"].as_array()?.last()?;
+    Some((r["rowKey"].as_str()?, last["atMs"].as_u64()?, r["priority"]["code"] == 0))
+  }).collect())
 }
-#[cfg(not(mobile))]
-fn notify_todo_change(_app: &AppHandle, _snapshot: &Value) {}
+
+fn notification_summary(old: &Value, current: &Value) -> Option<String> {
+  let before = attention(old)?;
+  let rows = attention(current)?;
+  let mut new_count = 0;
+  let mut urgent = 0;
+  for &(key, at, high) in &rows {
+    if !before.iter().any(|&(k,t,_)| key == k && t >= at) {
+      new_count += 1;
+      if high { urgent += 1; }
+    }
+  }
+  if new_count == 0 { return None; }
+  let priority = if urgent > 0 { format!("其中 {urgent} 条紧急，") } else { String::new() };
+  Some(format!("新增 {new_count} 条，{priority}共 {} 条待回复", rows.len()))
+}
 
 fn configured(c: &WebDavConfig) -> bool {
   c.provider == CloudSyncProvider::SelfHosted
@@ -42,21 +49,6 @@ fn configured(c: &WebDavConfig) -> bool {
     && !c.sync_device_id.is_empty()
     && !c.url.is_empty()
     && c.sync_passphrase.trim().chars().count() >= 4
-}
-
-fn reply_settings(action: &str, payload: Option<&Value>) -> Result<Value, String> {
-  let python=std::env::var("SHARKY_PYTHON").unwrap_or_else(|_| r"C:\Users\shark\AppData\Local\Programs\Python\Python312\python.exe".into());
-  let script=std::env::var("SHARKY_REPLY_SETTINGS_SCRIPT").unwrap_or_else(|_| r"D:\SharkyPet-Recover-20261220\wechat-assistant\reply_settings.py".into());
-  let mut command=Command::new(python);command.args(["-B",script.as_str()]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-  #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
-  let mut child=command.spawn().map_err(|_| "回复设置服务不可用")?;
-  let mut body=serde_json::Map::new();body.insert("action".into(),json!(action));
-  if let Some(p)=payload { if let Some(obj)=p.as_object(){for (k,v) in obj {body.insert(k.clone(),v.clone());}} }
-  if let Some(stdin)=child.stdin.as_mut(){stdin.write_all(serde_json::to_string(&body).unwrap().as_bytes()).map_err(|_| "回复设置请求失败")?;}
-  let output=child.wait_with_output().map_err(|_| "回复设置服务不可用")?;
-  let value:Value=serde_json::from_slice(&output.stdout).map_err(|_| "回复设置返回异常")?;
-  if !output.status.success() || value["ok"]!=true {return Err(value["error"].as_str().unwrap_or("回复设置保存失败").into())}
-  Ok(value)
 }
 
 fn checked_source(s: &Value, now: u64) -> Result<u64, String> {
@@ -305,7 +297,11 @@ pub async fn wechat_todo_local(
     return Ok(mgr.wechat_brain_status().await);
   }
   let dir = mgr.app_data_dir().await;
-  let cfg = mgr.inner.lock().await.store.settings.webdav.clone();
+  let (cfg, notifications) = {
+    let locked = mgr.inner.lock().await;
+    let settings = &locked.store.settings;
+    (settings.webdav.clone(), settings.reply_notification_enabled)
+  };
   #[cfg(mobile)]
   let desk = desk_cache(&app, &dir).await?;
   #[cfg(not(mobile))]
@@ -315,11 +311,24 @@ pub async fn wechat_todo_local(
   };
   match action.as_str() {
     "activity" => {
-      #[cfg(mobile)] { return crate::platform::mobile::wechat_activity(&app,&payload.unwrap_or(json!({}))).await; }
-      #[cfg(not(mobile))] { let _=payload; return Ok(json!({"enabled":false,"authorized":false})); }
+      #[cfg(target_os = "ios")]
+      {
+        let live = payload.as_ref().is_some_and(|p| p["live"] == true);
+        let data = desk.as_ref().ok_or("等待电脑绑定")?.read("desk")?.unwrap_or(Value::Null);
+        let snapshot = &data["snapshot"];
+        let stamp = snapshot["sourceAtMs"].as_u64().unwrap_or(0);
+        let now = now_ms();
+        let rows = attention(snapshot).unwrap_or_default();
+        let update = json!({
+          "total": rows.len(), "urgent": rows.iter().filter(|r| r.2).count(), "updatedAtMs": stamp,
+          "live": live && now.saturating_sub(stamp) < 60_000 && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now
+        });
+        drop(desk);
+        return crate::platform::mobile::wechat_activity(&app, &update).await;
+      }
+      #[cfg(not(target_os = "ios"))]
+      Ok(json!({"enabled":false,"authorized":false}))
     }
-    "reply-settings" => reply_settings("read",None),
-    "save-reply-settings" => reply_settings("update",payload.as_ref()),
     "read" => {
       let mut data = json!({"source":"none","local":{}});
       if let Some(cache) = &desk {
@@ -342,8 +351,16 @@ pub async fn wechat_todo_local(
     "cache" => {
       let snapshot = payload.ok_or("缺少快照")?;
       let cache = desk.ok_or("等待电脑绑定")?;
-      cache.accept("desk", "paired", &snapshot)?;
-      notify_todo_change(&app, &snapshot);
+      let previous = cache.read("desk")?;
+      let accepted = cache.accept("desk", "paired", &snapshot)?;
+      if notifications && accepted && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now_ms() {
+        if let Some(body) = previous.and_then(|row| notification_summary(&row["snapshot"], &snapshot)) {
+          let app = app.clone();
+          tauri::async_runtime::spawn_blocking(move || {
+            SessionManager::send_system_notification(&app, 1879400511, "Sharky · 微信待办", &body);
+          });
+        }
+      }
       Ok(cache.read("desk")?.ok_or(CACHE_ERROR)?["snapshot"].clone())
     }
     "save" => {
@@ -500,6 +517,19 @@ mod tests {
     data["snapshot"]["enabledActions"]=json!([]);
     assert!(brain_prompt(&data,&p,101).is_err());
   }
+  #[test]
+  fn no_notification_for_timestamp_only_changes_or_ads() {
+    let s = |stamp,at,promotion| json!({
+      "completeness":"complete","isCurrent":true,"countsComplete":true,"sourceAtMs":stamp,
+      "items":[{"rowKey":"primary:P1","state":"open","bindingComplete":true,
+        "messages":[{"atMs":at}],"priority":{"code":0},"promotion":promotion}]
+    });
+    let old=s(1,1,false);
+    assert_eq!(notification_summary(&old, &s(2,1,false)),None);
+    assert_eq!(notification_summary(&old, &s(2,2,true)),None);
+    assert!(notification_summary(&old, &s(2,2,false)).unwrap().contains("1 条紧急"));
+  }
+
   #[test]
   fn ordered_private_snapshot_survives_reopen() {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

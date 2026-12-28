@@ -70,3 +70,43 @@ export function installMobileMuseDrawerSwipe(
   window.addEventListener("blur", stop);
   window.addEventListener("orientationchange", stop);
 }
+
+/** The app's side chat has its own history. It must never switch a Muse account. */
+export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): void {
+  let start:{id:number;x:number;y:number;panel:HTMLElement;armed:boolean}|undefined;
+  const reset=()=>{start=undefined};
+  root.addEventListener("touchstart", e=>{
+    reset();
+    if (e.touches.length!==1 || !(e.target instanceof Element) || !ready() ||
+        e.target.closest("input, textarea, button, a, details, audio, video, pre, table, [role=button], [contenteditable]") ||
+        window.getSelection()?.type==="Range") return;
+    const list=e.target.closest(".group-messages");
+    const panel=list?.closest<HTMLElement>("[data-muse-side]");
+    if(!panel)return;
+    for(let node:Element|null=e.target;node&&node!==list;node=node.parentElement){
+      if(node.scrollWidth>node.clientWidth+2&&/scroll|auto/.test(getComputedStyle(node).overflowX))return;
+    }
+    const t=e.touches[0];
+    start={id:t.identifier,x:t.clientX,y:t.clientY,panel,armed:false};
+  },{capture:true,passive:true});
+  root.addEventListener("touchmove", e=>{
+    const p=start,t=e.touches[0];
+    if(!p)return;
+    if(e.touches.length!==1||t.identifier!==p.id||!p.panel.isConnected||!ready())return reset();
+    const dx=t.clientX-p.x,dy=Math.abs(t.clientY-p.y);
+    if(!p.armed){
+      if(Math.max(Math.abs(dx),dy)<10)return;
+      if(dx<dy*.65 || dx<=0 || !e.cancelable)return reset();
+      p.armed=true;
+    }
+    if(e.cancelable)e.preventDefault();
+  },{capture:true,passive:false});
+  root.addEventListener("touchcancel",reset,true);
+  root.addEventListener("touchend",e=>{
+    const p=start,t=e.changedTouches[0]; reset();
+    if(!p?.armed||!t||t.identifier!==p.id||e.touches.length||!p.panel.isConnected||!ready())return;
+    if(e.cancelable)e.preventDefault();
+    if(t.clientX-p.x<Math.max(44,Math.abs(t.clientY-p.y)*.65))return;
+    p.panel.querySelector<HTMLButtonElement>("#direct-topics-toggle-btn")?.click();
+  },{capture:true,passive:false});
+}

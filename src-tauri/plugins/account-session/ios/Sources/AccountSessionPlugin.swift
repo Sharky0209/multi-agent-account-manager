@@ -233,24 +233,34 @@ public class AccountSessionPlugin: Plugin {
     } catch { invoke.reject("无效请求") }
   }
 
-  @available(iOS 16.2, *)
   @objc public func wechatActivity(_ invoke: Invoke) {
-    struct Payload: Decodable { let action: String?; let total: Int?; let urgent: Int?; let updatedAtMs: Int64?; let live: Bool? }
+    guard #available(iOS 16.2, *) else {
+      invoke.resolve(["enabled": false, "authorized": false])
+      return
+    }
+    struct Payload: Decodable { let total: Int; let urgent: Int; let updatedAtMs: Int64; let live: Bool }
     do {
       let p = try invoke.parseArgs(Payload.self)
-      let activities = Activity<SharkyTodoAttributes>.activities
-      if p.action == "end" || p.live == false {
-        Task { for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) } }
-        invoke.resolve(["enabled": true, "authorized": true]); return
+      let allowed = ActivityAuthorizationInfo().areActivitiesEnabled
+      Task { @MainActor in
+        let activities = Activity<SharkyTodoAttributes>.activities
+        guard p.live, p.total > 0, allowed else {
+          for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) }
+          invoke.resolve(["enabled": false, "authorized": allowed])
+          return
+        }
+        let state = SharkyTodoAttributes.ContentState(total: p.total, urgent: p.urgent, updatedAtMs: p.updatedAtMs)
+        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(300))
+        do {
+          if let current = activities.first {
+            await current.update(content)
+          } else {
+            _ = try Activity.request(attributes: SharkyTodoAttributes(title: "Sharky"), content: content, pushType: nil)
+          }
+          invoke.resolve(["enabled": true, "authorized": true])
+        } catch { invoke.reject("灵动岛暂不可用，请检查实时活动权限") }
       }
-      let state = SharkyTodoAttributes.ContentState(total: max(0,p.total ?? 0), urgent: max(0,p.urgent ?? 0), updatedAtMs: p.updatedAtMs ?? Int64(Date().timeIntervalSince1970 * 1000))
-      let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
-      Task {
-        if let current = activities.first { await current.update(content) }
-        else { _ = try? Activity.request(attributes: SharkyTodoAttributes(title: "Sharky"), content: content, pushType: nil) }
-      }
-      invoke.resolve(["enabled": true, "authorized": true])
-    } catch { invoke.reject("无法更新灵动岛") }
+    } catch { invoke.reject("无法读取待办计数") }
   }
   private let coast = CoastLocator()
   @objc public func coastLocation(_ invoke: Invoke) { DispatchQueue.main.async { self.coast.start(invoke) } }

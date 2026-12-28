@@ -115,7 +115,24 @@ dialog.wx-todo[open] {
 .wx-todo footer .wx-primary:not(:disabled) {background:var(--ui-signal);color:var(--ui-on-signal);flex-grow:1.6;font-weight:700}
 .wx-reply-settings[open]{position:fixed;inset:0;margin:auto;padding:0;width:min(92vw,480px);height:max-content;max-height:90dvh;border:1px solid var(--ui-rim);border-radius:20px;background:var(--ui-bg);color:var(--ui-ink);box-shadow:var(--ui-shadow);font:400 15px/1.5 var(--ui-face)}
 .wx-reply-settings::backdrop{background:#051522cc}
-.wx-settings-form{display:grid;gap:13px;padding:18px}.wx-settings-form header,.wx-settings-form footer{display:flex;align-items:center;justify-content:space-between;gap:8px}.wx-settings-form header strong{font-size:19px}.wx-settings-form label{display:grid;gap:5px}.wx-settings-form input,.wx-settings-form select{min-height:44px;padding:10px 12px;border:1px solid var(--ui-rule);border-radius:12px;background:var(--ui-glass);color:var(--ui-ink);font:inherit}.wx-settings-form .wx-setting-check{display:flex;align-items:center;gap:9px}.wx-settings-form .wx-setting-check input{width:22px}.wx-settings-note,.wx-settings-status{color:var(--ui-muted);margin:0}.wx-settings-form footer button{min-height:44px;padding:8px 14px;border:1px solid var(--ui-rule);border-radius:12px;background:var(--ui-glass);color:var(--ui-ink)}.wx-settings-form footer .wx-primary{background:var(--ui-signal);color:var(--ui-on-signal)}
+.wx-reply-settings[open]{background:var(--ui-bg,#061826);overflow-y:auto;overscroll-behavior:contain}
+.wx-settings-form {display:grid;gap:15px;padding:14px 18px 18px;line-height:1.45}
+.wx-settings-form :is(header,footer,.wx-setting-check){display:flex;align-items:center;justify-content:space-between;gap:8px}
+.wx-settings-form section{display:grid;gap:8px;border-top:1px solid var(--ui-rule);padding-top:14px}
+.wx-settings-form header strong{font:20px var(--pixel);color:var(--ui-focus,#ff9e4d)}
+.wx-settings-form :is(h3,p,small){margin:0}
+.wx-settings-form :is(p,small){font-size:13px;color:var(--ui-muted);overflow-wrap:anywhere}
+.wx-settings-form h3{font-size:16px}
+.wx-settings-form label{display:grid;gap:5px}
+.wx-settings-form :is(button,select){font:inherit;min-height:44px;min-width:44px;padding:7px 10px;color:var(--ui-ink);background:var(--ui-glass);border:1px solid var(--ui-rule);border-radius:8px}
+.wx-settings-form select{width:100%;font-size:16px}
+.wx-settings-form .wx-setting-check{justify-content:flex-start;min-height:44px}
+.wx-settings-form input{width:21px;height:21px;accent-color:#ff942e}
+.wx-settings-form [data-brain]{color:var(--ui-link)}
+.wx-settings-form :is(.wx-primary,[data-apply]){background:#ff963b;color:#201509;font-weight:650;box-shadow:0 3px #a44819}
+.wx-settings-form [data-confirm] p{margin-bottom:8px;color:var(--ui-ink)}
+.wx-settings-form [data-note]:empty{display:none}
+.wx-settings-form button:disabled{opacity:.64}
 :root.ios-kb-open .wx-todo .wx-replies {max-height:43%;flex-shrink:0}
 :root.ios-kb-open .wx-todo .wx-line.wx-meta {display:none}
 @media(max-height:490px){

@@ -899,7 +899,7 @@ export interface WechatTodoItem {
   state: "open" | "deferred";
   itemVersion: string;
   optionsVersion?: string;
-  suggestionSource?: "dot" | "api" | "local" | "rules" | "none";
+  suggestionSource?: "dot" | "api" | "brain" | "local" | "rules" | "none" | "unknown";
   promotion?: boolean;
   context?: WechatTodoMessage[];
   contextComplete?: boolean;

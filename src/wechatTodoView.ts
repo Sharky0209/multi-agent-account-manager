@@ -3,7 +3,7 @@ import {listen} from "@tauri-apps/api/event";
 import {escapeHtml} from "./i18n";
 import {haptic} from "./ui/motion";
 import {installWechatBackSwipe} from "./wechatBackSwipe";
-import {openReplySettings,closeReplySettings} from "./wechatReplySettings";
+import {openReplySettings,closeReplySettings,replyRoute,autoDraft,islandEnabled,updateIsland} from "./wechatReplySettings";
 import type {WechatRole as Role, WechatTodoSnapshot as Snapshot, WechatTodoItem as Item, WechatTodoOption as Option, TodoAction as Action} from "./types";
 import {accountName, actions, checkedSnapshot, expires, imageData, itemsFor, keyOf, matches, presets, quality, ready, roles, validOptions, type Operation, type Receipt} from "./wechatTodo";
 
@@ -112,8 +112,8 @@ function schedule(){
   const left=snapshot?expires(snapshot)-Date.now():0;
   refreshTimer=window.setTimeout(()=>{if(left>0&&Date.now()>=expires(snapshot!))repaint();void refresh()},left>0?Math.min(left+50,30000):30000);
 }
-async function refresh(force=false){
-  if(reading||busy||document.hidden||!document.querySelector(".wechat-todo-section"))return;
+async function refresh(force=false,fromDesk=false){
+  if(reading||busy||document.hidden||(!fromDesk&&!document.querySelector(".wechat-todo-section")))return;
   reading=true;
   try{
     if(!loaded||force){
@@ -131,9 +131,10 @@ async function refresh(force=false){
     const current=checkedSnapshot(await local<Snapshot>("cache",incoming));
     if(current.sourceAtMs!==incoming.sourceAtMs)throw Error("快照版本落后");
     snapshot=current;live=true;issue="";
-    void local("activity",{action:"sync",total:current.items.filter(i=>i.state==="open").length,
-      urgent:current.items.filter(i=>!i.promotion&&i.state==="open"&&Number(i.priority?.code)===0).length,
-      newCount:current.items.filter(i=>i.state==="open").length,live:true}).catch(()=>{});
+    if(document.documentElement.dataset.platform==="ios"){
+      void updateIsland(islandEnabled()&&stage()==="complete")
+        .catch(()=>console.warn("微信实时活动暂不可用"));
+    }
     if(key && !row()){pending=undefined;history=[];selected="";message="待办有变化，请返回列表查看最新消息"}
     else if(row() && (row()?.optionsVersion??"")!==(history.at(-1)?.version??"")){
       history=originalChoices(row()!);round=0;selected="";pending=undefined;
@@ -149,6 +150,10 @@ async function refresh(force=false){
   }
 }
 const handle=(e:Event)=>{const target=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-todo]"):null;if(target&&!target.disabled)void click(target)};
+// Share SharkyLink's existing foreground refresh, including outside the WORK tab.
+window.addEventListener("sharky-desk-ready",()=>{
+  if(!document.querySelector(".wechat-todo-section")&&Date.now()-stamp>=15000)void refresh(false,true);
+});
 export function bindWechatTodo(){
   const root=document.querySelector<HTMLElement>(".wechat-todo-section");
   if(!root){if(screen?.open)screen.close();clearTimeout(refreshTimer);return;}
@@ -218,7 +223,7 @@ function compose(r:Item){
   const old=round!==history.length-1;
   const c=choice(), owner=can(r,"send");
   const current=history[round],source=current?.source;
-  const model=source==="dot"?"Dot":source==="api"?"API":source==="local"?"本地模型":source==="rules"?"本地规则":"";
+  const model=source==="dot"?"Dot":source==="api"?"API":source==="brain"?"内置大脑":source==="local"?"电脑模型":source==="rules"?"本地规则":"";
   const generate=can(r,"regenerate");
   const waiting=user.log.find(op=>op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
@@ -357,11 +362,15 @@ function show(next:Pane){
   pane=next;paint();
 }
 async function flushDraft(){if(saveTimer){saveTimer=0;await save()}}
-function pick(r:Item){
+function pick(r:Item,manualOnly=false){
   threadTop=undefined;
   key=keyOf(r);role=r.accountRole;history=originalChoices(r);round=0;
   selected=draft().text?"D":"";directions=[];pending=undefined;pinned=false;
   show("detail");
+  if(!manualOnly && autoDraft() && !r.promotion && !history.length && !selected && can(r,"regenerate") &&
+     !user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate")){
+    void submit(r,"regenerate",{directions:[],instruction:""});
+  }
 }
 export function wechatBack(){
   if(closeReplySettings())return true;
@@ -453,6 +462,9 @@ async function finish(op:Operation,res:Receipt|undefined){
   op.status=result?.status??"unknown";
   const target=row();
   message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
+  if(op.status==="unavailable"&&op.action==="regenerate"){
+    message=result?.reason==="no_new_safe_options"?"没有更合适的新建议，已保留原稿":"未获得合格建议，请换个方向或检查回复设置";
+  }
   if(op.status==="unknown"&&op.action==="regenerate"){
     watchGeneration(op);
     if(polling.has(op.operationId))message="正在等待生成结果，会自动查询原操作";
@@ -485,7 +497,9 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>){
   if(!can(r,action))return notify("当前状态已变化，请核对原操作");
   const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action,accountRole:r.accountRole,
     rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending"};
-  const command={...data,...op,confirmed:action!=="regenerate"};
+  const command:Record<string,unknown>={...data,...op,confirmed:action!=="regenerate"};
+  const route=replyRoute();
+  if(action==="regenerate")command.route=route;
   const before=visibleItems(),index=before.findIndex(i=>keyOf(i)===key);
   const next=before.slice(index+1).concat(before.slice(0,index)).find(i=>i.state==="open"&&!blocked(i));
   busy=true;pending=undefined;
@@ -499,10 +513,24 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>){
     if(!live||document.hidden||!snapshot||!ready(snapshot,r,action)){
       op.status="stale";message="未提交，请重新核对当前消息";await save();
     }else{
-      try{result=await remote<Receipt>("command",command)}catch{result=undefined}
+      if(action==="regenerate"&&route==="brain"){
+        try{
+          const brain=await local<{options:Option[]}>("brain",command);
+          if(!Array.isArray(brain.options)||brain.options.length!==3)throw Error();
+          command.brainOptions=brain.options;
+        }catch{
+          op.status="unavailable";message="未取得内置大脑建议，请检查 API 模型或刷新待办";
+          await save();return;
+        }
+      }
+      try{result=await remote<Receipt>("command",command)}
+      catch(e){
+        const code=String(e).match(/HTTP (400|403|409|413|429)$/)?.[1];
+        result=code?{...op,status:code==="409"?"stale":"rejected"}:undefined;
+      }
       await finish(op,result);
     }
-  }finally{busy=false}
+  }finally{busy=false;repaint()}
   pane="detail";
   const changed=op.status==="verified"&&!["regenerate","profile"].includes(action);
   if(changed){key="";pane="list"}
@@ -532,7 +560,7 @@ async function click(b:HTMLButtonElement){
     case "filter":filter=value;listTop=0;show("list");return;
     case "item":case "quick":{
       const item=visibleItems()[i];if(!item)return;
-      pick(item);if(id==="quick"){pinned=true;paint()}return;
+      pick(item,id==="quick");if(id==="quick"){pinned=true;paint()}return;
     }
     case "log":logOrigin=screen?.open?pane:undefined;if(!logOrigin)key="";show("log");return;
     case "finish":user.follow.splice(i,1);await save();repaint();return;

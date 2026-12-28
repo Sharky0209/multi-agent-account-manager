@@ -52,6 +52,9 @@ targets:
     settings:
       base:
         ENABLE_BITCODE: false
+        PRODUCT_NAME: "$(SHARKY_APP_NAME)"
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SHARKY_APP_ID)"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
         ARCHS: [arm64]
         TARGETED_DEVICE_FAMILY: "1,2"
         LIBRARY_SEARCH_PATHS:
@@ -90,13 +93,17 @@ targets:
       path: Widget/Info.plist
       properties:
         CFBundleDisplayName: Sharky Live
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         NSExtension:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
-          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SharkyLiveActivityBundle
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.ldjx.accountmanager.widget
-        SWIFT_VERSION: "5.9"
+        PRODUCT_NAME: SharkyLiveActivity
+        PRODUCT_BUNDLE_IDENTIFIER: "$(SHARKY_APP_ID).widget"
+        APPLICATION_EXTENSION_API_ONLY: true
+        SKIP_INSTALL: true
+        SWIFT_VERSION: "5.0"
         IPHONEOS_DEPLOYMENT_TARGET: "16.2"
     dependencies:
       - sdk: ActivityKit.framework

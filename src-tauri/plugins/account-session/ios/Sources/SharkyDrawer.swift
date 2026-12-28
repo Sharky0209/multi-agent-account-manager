@@ -211,7 +211,7 @@ private let museSidebarProbe = #"""
     guard let host = host, overlay.isHidden, !probing, let web = page?(),
           let target = touch.view, target === web || target.isDescendant(of: web) else { return false }
     let point = touch.location(in: host)
-    guard host.bounds.contains(point) else { return false }
+    guard host.bounds.contains(point), web.bounds.width > 0, web.bounds.height > 0 else { return false }
     leftOrigin = point
     return true
   }
@@ -496,6 +496,14 @@ private let museSidebarProbe = #"""
 
   private var quickRequest: UInt64?
 
+  func showSessionList() {
+    guard left.isEnabled, !probing, overlay.isHidden, let web = accountPage?(),
+          web === page?(), let url = web.url, url.scheme == "https",
+          ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? "") else { return }
+    begin("sessions")
+    animate(to: 1)
+  }
+
   func accounts(previous: Bool = false) {
     right.invalidate()
     leftSwipe = nil
@@ -705,7 +713,11 @@ private let museSidebarProbe = #"""
             ["muse.ai", "www.muse.ai"].contains(url.host?.lowercased() ?? ""),
             host.bounds.width > 0, host.bounds.height > 0 else { return }
       officialGestureBegan?()
-      let start = CGPoint(x: origin.x / host.bounds.width, y: origin.y / host.bounds.height)
+      // The web content can be inset below a native header. Hit-test in WK coordinates.
+      let point = web.convert(origin, from: host)
+      guard web.bounds.contains(point) else { return }
+      let start = CGPoint(x: (point.x - web.bounds.minX) / web.bounds.width,
+                          y: (point.y - web.bounds.minY) / web.bounds.height)
       let swipe = LeftSwipe(page: web, url: url, revision: officialDocumentRevision,
                            entryRequestId: requestId, point: start)
       leftSwipe = swipe
@@ -717,8 +729,8 @@ private let museSidebarProbe = #"""
     case .ended, .cancelled, .failed:
       guard let swipe = leftSwipe else { return }
       guard ownsLeftSwipe(swipe) else { leftSwipe = nil; return }
-      let threshold = min(max(24, host.bounds.width * (1 - swipe.point.x) * 0.45), max(36, min(68, width * 0.21)))
-      guard pan.state == .ended, dx >= threshold || (dx >= 48 && pan.velocity(in: host).x >= 320) else {
+      let threshold = min(max(24, host.bounds.width * (1 - swipe.point.x) * 0.45), max(36, min(54, width * 0.17)))
+      guard pan.state == .ended, dx >= abs(pan.location(in: host).y - origin.y) * 0.6, dx >= threshold || (dx >= 48 && pan.velocity(in: host).x >= 320) else {
         leftSwipe = nil
         if let id = swipe.request { finishOfficial(id, opened: false, report: false) }
         return

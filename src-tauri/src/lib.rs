@@ -3398,7 +3398,9 @@ pub fn run() {
             let _ = win.set_focus();
           }
           if let Some(notif_id) = performed.notification().map(|n| n.id()) {
-            if let Some(target) = mgr_notif.take_notification_target(notif_id) {
+            if notif_id == 1879400511 {
+              let _ = app_notif.emit("wechat-open-work", ());
+            } else if let Some(target) = mgr_notif.take_notification_target(notif_id) {
               let _ = app_notif.emit("notification-open-target", &target);
             }
           }

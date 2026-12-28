@@ -803,6 +803,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         : AccountSessionLanguage.text("还没看到可点的会话。选「识别官方入口」后点一次网页左上角菜单，看到会话后本页就能记住入口。",
                                       "No visible conversation yet. Choose Learn the menu, then tap the top-left menu. It will be remembered for this page only after a chat row appears."),
       preferredStyle: .alert)
+    if !managerTimedOut {
+      let owner = currentSpec.switchSeq
+      alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("查看当前账号会话列表", "List chats for this account"), style: .default) { [weak self] _ in
+        guard let self = self, self.currentSpec.switchSeq == owner else { return }
+        self.dismiss(animated: true) { [weak self] in
+          guard let self = self, self.currentSpec.switchSeq == owner else { return }
+          self.drawer?.showSessionList()
+        }
+      })
+    }
     alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("复制侧栏失败诊断", "Copy sidebar failure diagnostics"), style: .default) { [weak self] _ in
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in self?.readMuseSidebarDiagnostics() }
     })

@@ -72,7 +72,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   static func accepts(_ pan: UIPanGestureRecognizer, in host: UIView, direction: CGFloat) -> Bool {
     let delta = pan.translation(in: host)
     let p = max(abs(delta.x), abs(delta.y)) >= 6 ? delta : pan.velocity(in: host)
-    return direction * p.x > 0 && abs(p.x) >= 0.70 * abs(p.y)
+    return direction * p.x > 0 && abs(p.x) >= (direction > 0 ? 0.60 : 0.70) * abs(p.y)
   }
 
   func gestureRecognizerShouldBegin(_ gesture: UIGestureRecognizer) -> Bool {

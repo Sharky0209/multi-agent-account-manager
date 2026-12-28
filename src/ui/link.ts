@@ -87,6 +87,7 @@ async function refresh(){
      if(joined && document.querySelector("#link-sheet[open]"))confirmation("已连接 SharkyDesk");
      if(joined)glint(document.querySelector("#link-sheet[open] output")||document.querySelector(".tide-device strong"));
      if(next.summary)last=next.summary;
+     if(next.online && next.capabilities?.includes("wechat_todo"))window.dispatchEvent(new Event("sharky-desk-ready"));
      error=!next.online?'电脑服务离线':next.summary?'':'已连 · 快照未更新';
    }
  }catch(e){status=undefined;error=typeof e==='string'?e:'未连接，稍后自动重试';if(registered)delay=30000}
