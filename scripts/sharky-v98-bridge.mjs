@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { chromium } from "playwright-core";
 
-const read = file => readFileSync(file,"utf8");
+const read = file => readFileSync(file,"utf8").replace(/\r\n/g,"\n");
 const native = "src-tauri/plugins/account-session/ios/Sources/";
 const drawer = read(native+"SharkyDrawer.swift");
 const veto = read(native+"SharkyRightSwipe.swift").match(/static let hitTest = #"""\n([\s\S]*?)\n"""#/)[1];
