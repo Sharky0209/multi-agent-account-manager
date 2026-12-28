@@ -83,7 +83,7 @@ targets:
   SharkyLiveActivity:
     type: app-extension
     platform: iOS
-    deploymentTarget: "16.1"
+    deploymentTarget: "16.2"
     sources:
       - path: Widget
     info:
@@ -97,7 +97,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ldjx.accountmanager.widget
         SWIFT_VERSION: "5.9"
-        IPHONEOS_DEPLOYMENT_TARGET: "16.1"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.2"
     dependencies:
       - sdk: ActivityKit.framework
       - sdk: WidgetKit.framework

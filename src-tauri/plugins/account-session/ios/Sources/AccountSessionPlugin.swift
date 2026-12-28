@@ -233,7 +233,7 @@ public class AccountSessionPlugin: Plugin {
     } catch { invoke.reject("无效请求") }
   }
 
-  @available(iOS 16.1, *)
+  @available(iOS 16.2, *)
   @objc public func wechatActivity(_ invoke: Invoke) {
     struct Payload: Decodable { let action: String?; let total: Int?; let urgent: Int?; let updatedAtMs: Int64?; let live: Bool? }
     do {
