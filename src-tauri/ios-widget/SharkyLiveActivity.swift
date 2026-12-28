@@ -11,6 +11,7 @@ struct SharkyTodoAttributes: ActivityAttributes {
   var title: String
 }
 
+@available(iOS 16.2, *)
 struct SharkyLiveActivityView: View {
   let context: ActivityViewContext<SharkyTodoAttributes>
   var body: some View {
@@ -26,11 +27,13 @@ struct SharkyLiveActivityView: View {
   }
 }
 
+@available(iOS 16.2, *)
 @main
 struct SharkyLiveActivityBundle: WidgetBundle {
   var body: some Widget { SharkyLiveActivity() }
 }
 
+@available(iOS 16.2, *)
 struct SharkyLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: SharkyTodoAttributes.self) { context in
