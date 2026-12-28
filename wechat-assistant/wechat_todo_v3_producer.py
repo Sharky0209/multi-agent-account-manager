@@ -18,7 +18,7 @@ ANCHOR = ("account","target","mid","stamp")
 def scoped_version(row, item):
     return version_of(*(row[k] for k in ANCHOR),item["account_role"],item["row_key"],
                       item["state"],item["ledger_status"],item["priority"],item["waiting_since"],
-                      item.get("wake_at"),item["item_version"])
+                      item.get("wake_at"),item["item_version"],row.get("changed",0))
 
 
 def compose_snapshot(v2: Mapping, *, accounts=None, anchors=None, conversation_for=None,

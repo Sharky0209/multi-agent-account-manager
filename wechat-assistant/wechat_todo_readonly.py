@@ -267,6 +267,8 @@ def _ledger_rows(path: Path, *, bound: bool = False) -> tuple[list[dict], bool]:
             has_pins = {"account", "target"}.issubset(
                 _columns(db, "preferred_contacts"))
             if has_details:
+                if bound and "changed" in detail_cols:
+                    anchor += " COALESCE(d.changed, 0) AS changed,"
                 pin_join = (
                     "LEFT JOIN preferred_contacts AS p"
                     " ON p.account = i.account AND p.target = i.target"
