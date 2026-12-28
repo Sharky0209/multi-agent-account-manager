@@ -3845,6 +3845,44 @@ async fn send_and_stream_with_session(
   }
 }
 
+fn draft_profile(profiles: &[DotProfile]) -> Option<&DotProfile> {
+  let mut primary = profiles.iter().filter(|p| p.is_primary);
+  let profile = match (primary.next(), primary.next()) {
+    (Some(p), None) => p,
+    (None, None) if profiles.len() == 1 => &profiles[0],
+    _ => return None,
+  };
+  if profile.is_paused || matches!(profile.status.as_deref(), Some("deleting"|"disabled"|"paused"))
+    || profile.messaging_room_id.as_deref().is_none_or(|r| r.trim().is_empty()) {
+    return None;
+  }
+  Some(profile)
+}
+
+pub(crate) async fn draft_in_existing_room(
+  profile_dir: &Path, proxy_url: Option<&Url>, cookie_header: &str, prompt: &str,
+) -> Result<String, String> {
+  let session = match resolve_session_info(profile_dir, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(s) => s,
+    _ => return Err("无法核实所选 Dot 账号的登录状态".into()),
+  };
+  let client = build_protocol_http_client(proxy_url, 90).map_err(|_| "无法连接 Dot")?;
+  let profiles = match fetch_dot_profiles(&client, proxy_url, &session).await {
+    ProtocolOutcome::Ok(p) => p,
+    _ => return Err("无法读取所选账号的 Dot 列表".into()),
+  };
+  let p = draft_profile(&profiles).ok_or("需要唯一且可用的主 Dot 会话")?;
+  let room = p.messaging_room_id.as_deref().ok_or("缺少 Dot 会话")?;
+  match send_and_receive_via_messaging_room(
+    &client, proxy_url, &session, &p.id, room, prompt, None, None, false, false, false,
+  ).await {
+    ProtocolOutcome::Ok(result) if result.complete && result.reply.media.is_empty()
+      && !result.reply.text.trim().is_empty() => Ok(result.reply.text),
+    ProtocolOutcome::NeedsAuth(_) => Err("所选 Dot 账号需要登录".into()),
+    _ => Err("未确认本轮完整的 Dot 草稿，请核对原会话".into()),
+  }
+}
+
 pub async fn send_and_stream_reply_with_meta(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
@@ -4188,6 +4226,24 @@ mod tests {
     assert_eq!(creds.display_name.as_deref(), Some("Alice"));
     assert_eq!(creds.refresh_token.as_deref(), Some("rt_1"));
     assert_eq!(creds.expires_at_ms, Some(1999999999u64 * 1000));
+  }
+
+  #[test]
+  fn drafts_require_an_unambiguous_existing_active_dot_room() {
+    let p = parse_dot_profiles(&serde_json::json!({"items":[
+      {"id":"one","aeon_kind":"orbit","messaging_room_id":"r1","status":"active","is_primary":true},
+      {"id":"two","aeon_kind":"orbit","messaging_room_id":"r2","status":"active","is_primary":false}
+    ]}));
+    assert_eq!(draft_profile(&p).unwrap().id, "one");
+    let mut p = p;
+    p[1].is_primary = true;
+    assert!(draft_profile(&p).is_none());
+    p[1].is_primary = false;
+    p[0].is_paused = true;
+    assert!(draft_profile(&p).is_none());
+    p[0].is_paused = false;
+    p[0].messaging_room_id = None;
+    assert!(draft_profile(&p).is_none());
   }
 
   #[test]

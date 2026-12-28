@@ -314,6 +314,12 @@ pub async fn wechat_todo_local(
       #[cfg(target_os = "ios")]
       {
         let live = payload.as_ref().is_some_and(|p| p["live"] == true);
+        // Only a provider tag may reach the lock screen. Omit to keep a running
+        // timer on a routine snapshot refresh, or explicitly clear with "".
+        let drafting = payload.as_ref().and_then(|p| p["drafting"].as_str());
+        if !matches!(drafting, None | Some("" | "muse" | "dot" | "gpt" | "api" | "gemini")) {
+          return Err("无效的起草来源".into());
+        }
         let data = desk.as_ref().ok_or("等待电脑绑定")?.read("desk")?.unwrap_or(Value::Null);
         let snapshot = &data["snapshot"];
         let stamp = snapshot["sourceAtMs"].as_u64().unwrap_or(0);
@@ -321,7 +327,8 @@ pub async fn wechat_todo_local(
         let rows = attention(snapshot).unwrap_or_default();
         let update = json!({
           "total": rows.len(), "urgent": rows.iter().filter(|r| r.2).count(), "updatedAtMs": stamp,
-          "live": live && now.saturating_sub(stamp) < 60_000 && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now
+          "drafting": drafting,
+          "live": live && now.saturating_sub(stamp) < 300_000 && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now
         });
         drop(desk);
         return crate::platform::mobile::wechat_activity(&app, &update).await;
@@ -378,8 +385,8 @@ pub async fn wechat_todo_local(
       let payload = payload.ok_or("缺少内置大脑请求")?;
       let data = cache.read("desk")?.ok_or(CACHE_ERROR)?;
       let prompt = brain_prompt(&data, &payload, now_ms())?;
-      let options = mgr.generate_local_brain_options(&prompt).await?;
-      Ok(json!({"options":options}))
+      drop(cache);
+      mgr.generate_local_brain_options(&app, &prompt, &payload).await
     }
     _ => Err("不支持的本机操作".into()),
   }

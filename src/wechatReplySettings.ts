@@ -3,20 +3,60 @@ import {installWechatBackSwipe} from "./wechatBackSwipe";
 
 type Route="dot"|"brain"|"local"|"rules";
 type Control={ok:boolean; enabled:boolean; listener:boolean; overrideCount:number; epoch:number; operationId?:string};
-type Brain={available:boolean;name:string};
+type BrainTarget={id:string;name:string;provider:string;family?:string};
+type Brain={available:boolean;name:string;provider:string;reason?:string;targets:BrainTarget[]};
+const sharedConversation=(p:string)=>p==="dot";
+const family=(target:BrainTarget)=>target.family||target.provider;
+const modelLabel=(target:BrainTarget)=>target.provider==="api"?
+  (family(target)==="gpt"?"GPT API · ":"自定义 API · ")+target.name:target.name;
+const brainStatus=()=>invoke<Brain>("wechat_todo_local",{action:"brain-status"});
 let dialog:HTMLDialogElement|undefined;
-let openBrain:()=>void;
-export function bindBrainSettings(open:()=>void){openBrain=open}
+type OpenBrain=(restore?:()=>void)=>void;
+let openBrain:OpenBrain;
+export function bindBrainSettings(open:OpenBrain){openBrain=open}
 const remote=(action:string,payload?:unknown)=>invoke<Control>("desk_request",{action,payload});
 const storage="sharky.wechat.";
 export function replyRoute():Route{
   const route=localStorage.getItem(storage+"route");
   return route==="brain"||route==="local"||route==="rules"?route:"dot";
 }
-export function autoDraft(){return localStorage.getItem(storage+"autoDraft")==="yes"}
+export function autoDraft(){
+  return localStorage.getItem(storage+"autoDraft")==="yes" &&
+    !(replyRoute()==="brain" && sharedConversation(localStorage.getItem(storage+"provider")||""));
+}
+export async function draftTarget(){
+  const status=await brainStatus();
+  const id=localStorage.getItem(storage+"brainId");
+  const target=status.targets.find(t=>t.id===id&&t.provider===localStorage.getItem(storage+"provider"));
+  if(!target || !status.available)throw Error("已选大脑不可用，请在回复设置中重新选择");
+  return target;
+}
+export function confirmSharedDraft(target:BrainTarget):Promise<boolean>{
+  if(!sharedConversation(target.provider))return Promise.resolve(true);
+  return new Promise(resolve=>{
+    const sheet=document.createElement("dialog");
+    sheet.className="wx-reply-settings";
+    sheet.innerHTML='<form method="dialog" class="wx-settings-form"><header><strong>使用已选账号起草</strong></header><p></p><footer><button value="cancel">取消</button><button class="wx-primary" value="yes">仅本次生成</button></footer></form>';
+    sheet.querySelector("p")!.textContent=target.name+" 会在该账号已有会话中收到本轮消息和少量前文，服务端可能保留记录。不会发送微信。";
+    document.body.append(sheet);
+    sheet.onclose=()=>{sheet.remove();resolve(sheet.returnValue==="yes")};
+    sheet.showModal();
+  });
+}
 export function islandEnabled(){return localStorage.getItem(storage+"island")!=="off"}
+let drafting="";
+let islandQueue:Promise<void>=Promise.resolve();
 export function updateIsland(live:boolean){
-  return invoke<{authorized:boolean;enabled:boolean}>("wechat_todo_local",{action:"activity",payload:{live}});
+  const payload={live,drafting:live?drafting:""};
+  const next=islandQueue.then(()=>invoke<{authorized:boolean;enabled:boolean}>("wechat_todo_local",{action:"activity",payload}));
+  // A failed ActivityKit request must not block the following update.
+  islandQueue=next.then(()=>{},()=>{});
+  return next;
+}
+export function showDraftActivity(target?:BrainTarget){
+  drafting=target?family(target):"";
+  if(document.documentElement.dataset.platform==="ios"&&islandEnabled())
+    void updateIsland(true).catch(()=>console.warn("起草状态暂时无法显示在灵动岛"));
 }
 
 export function closeReplySettings(){
@@ -24,7 +64,7 @@ export function closeReplySettings(){
   dialog.close();
   return true;
 }
-export async function openReplySettings(){
+export async function openReplySettings(fromBrain=false, restore?:()=>void){
   if(dialog?.open)return;
   const el=dialog=document.createElement("dialog");
   el.className="wx-reply-settings";
@@ -35,15 +75,16 @@ export async function openReplySettings(){
     <section>
       <label>生成建议时使用<select data-route>
         <option value="dot">Dot 优先 · 电脑端</option>
-        <option value="brain">本机内置大脑 · API Key</option>
+        <option value="brain">本机内置大脑 · 账号 / API</option>
         <option value="local">电脑本地模型接口</option>
         <option value="rules">仅本地规则</option>
       </select></label>
       <p data-tip></p>
-      <button type="button" data-brain>配置内置大脑 / API Key　›</button>
-      <small data-model>正在读取本机模型…</small>
+      <label data-pick hidden>用于微信的账号或模型<select data-target></select></label>
+      <button type="button" data-brain>选择 AI 账号 / 配置 API Key　›</button>
+      <small data-model role="status">正在读取本机模型…</small>
       <label class="wx-setting-check"><input type="checkbox" data-draft>打开聊天时自动起草</label>
-      <small>仅补充没有建议的普通消息，跳过推广。草稿不会自动发送。</small>
+      <small>只为缺少建议的非推广消息起草，不会自动发送。</small>
     </section>
     <section><h3>电脑端自动回复</h3>
       <button type="button" data-toggle disabled>正在同步…</button>
@@ -56,42 +97,68 @@ export async function openReplySettings(){
     <section>
       <h3>消息提醒</h3>
       ${ios?'<label class="wx-setting-check"><input type="checkbox" data-live>灵动岛与锁屏实时活动</label>':""}
-      <small data-island>按应用通知设置提醒新增待办。只显示数量，不显示私聊内容。推广不计入提醒。</small>
+      <small data-island>${ios?"灵动岛显示待回复、紧急数量和本机大脑起草进度。":""}新增提醒排除推广，不显示私聊正文。</small>
     </section>
-    <footer><button type="button" data-dismiss>关闭</button><button type="button" data-save class="wx-primary">保存偏好</button></footer>
-    <small role="status" data-note></small></div>`;
+    <footer><small role="status" data-note></small><button type="button" data-dismiss>关闭</button><button type="button" data-save class="wx-primary">保存偏好</button></footer></div>`;
   document.body.append(el);
-  el.onclose=()=>{el.remove();if(dialog===el)dialog=undefined};
+  el.onclose=()=>{el.remove();if(dialog===el)dialog=undefined;restore?.()};
   el.showModal();
   installWechatBackSwipe(el,()=>el.open,closeReplySettings);
   const get=<T extends HTMLElement=HTMLElement>(q:string)=>el.querySelector<T>("[data-"+q+"]")!;
   const select=get<HTMLSelectElement>("route"),draft=get<HTMLInputElement>("draft");
-  select.value=replyRoute();
+  select.value=fromBrain?"brain":replyRoute();
   draft.checked=autoDraft();
   const live=get<HTMLInputElement>("live");
   if(live)live.checked=islandEnabled();
   const tips:Record<Route,string>={
     dot:"仅在生成时把本轮消息和少量前文交给 Dot。失败时使用电脑模型或本地规则。",
-    brain:"复用本机大脑选中的 API 模型，在手机上请求。无需重复填写密钥。",
+    brain:"从内置大脑选一个账号或 API 生成三条建议。账号不可用时不会改用其他账号。",
     local:"调用电脑上已配置的 Magpie 模型网关，服务可能转发给模型提供方。",
     rules:"不调用模型，只用本地模板起草，复杂消息可能没有建议。",
   };
-  const tip=()=>get("tip").textContent=tips[select.value as Route];
+  const chooser=get<HTMLSelectElement>("target");
+  let targets:BrainTarget[]=[];
+  const chosen=()=>targets.find(t=>t.id===chooser.value);
+  const tip=()=>{
+    const accountMode=select.value==="brain";
+    get("pick").hidden=!accountMode||!targets.length;
+    get("note").textContent="";
+    const provider=accountMode?chosen()?.provider:"";
+    draft.disabled=!!provider&&sharedConversation(provider);
+    if(draft.disabled)draft.checked=false;
+    get("tip").textContent=draft.disabled?"该账号使用已有会话，每次起草都将单独确认。":
+      provider==="muse"?"每次生成新建一条独立 Muse 旁聊，服务端会保留记录。":tips[select.value as Route];
+    if(chosen())get("model").textContent=(accountMode?"已选模型 · ":"内置大脑可用 · ")+modelLabel(chosen()!);
+  };
+  chooser.onchange=tip;
   select.onchange=tip;tip();
   el.querySelectorAll<HTMLButtonElement>("[data-dismiss]").forEach(b=>b.onclick=closeReplySettings);
   get("brain").onclick=()=>{
+    const resume=restore;
+    restore=undefined;
     el.close();
     document.querySelector<HTMLDialogElement>("dialog.wx-todo[open]")?.close();
-    openBrain();
+    openBrain(resume);
   };
-  let brain:Brain|undefined;
-  void invoke<Brain>("wechat_todo_local",{action:"brain-status"}).then(b=>{
-    brain=b;
-    get("model").textContent=b?.available?"已选模型 · "+b.name:"请在内置大脑中选择 API 模型";
+  void brainStatus().then(b=>{
+    targets=b?.available&&Array.isArray(b.targets)?b.targets:[];
+    const pinned=localStorage.getItem(storage+"brainId");
+    const missing=pinned&&!targets.some(t=>t.id===pinned);
+    if(missing)chooser.add(new Option("原账号已移除，请重新选择",""));
+    for(const t of targets){
+      const duplicate=targets.some(other=>other!==t&&modelLabel(other)===modelLabel(t));
+      chooser.add(new Option(modelLabel(t)+(duplicate?" · "+t.id.slice(-6):""),t.id));
+    }
+    if(pinned&&!missing)chooser.value=pinned;
+    get("model").textContent=missing?"之前的账号已不可用，请重新选择。":b?.reason||"请在内置大脑勾选已登录账号或配置 API。";
+    tip();
   }).catch(()=>{get("model").textContent="本机模型状态暂不可用"});
   get("save").onclick=async()=>{
-    if(select.value==="brain"&&!brain?.available){
-      get("note").textContent="请先点「配置内置大脑 / API Key」选择模型";return;
+    if(select.value==="brain"){
+      const target=chosen();
+      if(!target){get("note").textContent="请先选择可用的账号或 API 模型";return}
+      localStorage.setItem(storage+"brainId",target.id);
+      localStorage.setItem(storage+"provider",target.provider);
     }
     localStorage.setItem(storage+"route",select.value);
     localStorage.setItem(storage+"autoDraft",draft.checked?"yes":"no");

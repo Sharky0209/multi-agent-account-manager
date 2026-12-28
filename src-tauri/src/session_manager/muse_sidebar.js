@@ -22,6 +22,7 @@
     '对话列表', '打开对话列表', '展开对话列表', '会话列表', '打开会话列表', '展开会话列表',
   ]);
   const closeLabels = new Set(['close sidebar', 'hide sidebar', 'close conversation list',
+    'close chat list', 'close chat history', '关闭聊天列表', '收起聊天列表',
     '关闭侧栏', '关闭侧边栏', '收起侧栏', '收起侧边栏', '关闭会话列表', '收起会话列表', '关闭对话列表']);
   const knownControls = new Set(['open-sidebar-button', 'sidebar-toggle', 'sidebar-trigger',
     'open-conversation-list', 'chat-sidebar-trigger', 'toggle-sidebar-button', 'mobile-sidebar-toggle']);
@@ -332,9 +333,8 @@
     const outer = relevant.filter(el => !relevant.some(other => other !== el && other.contains(el)));
     return outer.length === 1 ? outer[0] : null;
   }
-  function officialVisible() {
+  function officialVisible(panel = identify()) {
     if (gesture?.preview) return false; // visual preview is not an official open state
-    const panel = identify();
     if (!panel) return false;
     const { x, y, box } = geometry(panel);
     if (x < Math.max(72, box.width * .8) || y < Math.min(120, box.height * .55)) return false;
@@ -868,6 +868,70 @@
     }
     return -1;
   }
+
+  // While Muse owns a conversation sheet a left swipe belongs to that
+  // sheet, not the native account switcher. Only activate a verified
+  // dismiss control or the sheet's own right-hand backdrop.
+  function dismissal(panel) {
+    const matches=controls().filter(btn => clickable(btn) &&
+      (closeLabels.has(label(btn)) || mapped(btn) === panel && btn.getAttribute('aria-expanded') === 'true'));
+    if (matches.length) return matches.length === 1 ? matches[0] : null;
+    const right=innerWidth-5, mid=innerHeight*.5;
+    if (panel.getBoundingClientRect().right >= right) return null;
+    const el=hitAt(right,mid);
+    if (!(el instanceof HTMLElement) || within(panel,el) || el.contains(panel) ||
+        el.closest('button,a,input,textarea,select,form,article,[role=button],[contenteditable],[data-message-id]')) return null;
+    const rect=el.getBoundingClientRect();
+    const marked=el.matches('[data-slot="sheet-overlay"],[data-slot="dialog-overlay"],[data-vaul-overlay],' +
+      '[data-testid="sidebar-backdrop"],[data-testid="hatch-chat-switcher-overlay"]');
+    const sibling=el.parentElement===panel.parentElement && el.childElementCount===0 &&
+      !el.textContent.trim() && ['absolute','fixed'].includes(getComputedStyle(el).position);
+    return (marked || sibling) && rect.height>=innerHeight*.8 && rect.right>=innerWidth-5 ? el : null;
+  }
+  let dismissDrag;
+  function clearDismiss() {
+    if (dismissDrag) document.documentElement.removeAttribute('data-sharky-sidebar-drag');
+    dismissDrag=undefined;
+  }
+  document.addEventListener('touchstart', e=>{
+    clearDismiss();
+    const target=e.target;
+    if (!e.isTrusted || !documentNonce || e.touches.length!==1 || !(target instanceof Element) ||
+        target.closest('article,[data-message-id],form,input,textarea,select,[contenteditable],audio,video,pre,table,[role=slider]') ||
+        document.getSelection()?.type==='Range' || Math.abs((visualViewport?.scale??1)-1)>.02) return;
+    const panel=identify();
+    if (!panel || !officialVisible(panel)) return;
+    const outside=!within(panel,target);
+    if (outside && dismissal(panel)!==target) return;
+    for (let node=target; node && node!==panel; node=node.parentElement)
+      if (node.scrollWidth>node.clientWidth+2 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return;
+    const t=e.touches[0];
+    dismissDrag={panel,url:location.href,id:t.identifier,x:t.clientX,y:t.clientY,armed:false};
+    document.documentElement.setAttribute('data-sharky-sidebar-drag','');
+  },{capture:true,passive:true});
+  document.addEventListener('touchmove', e=>{
+    const d=dismissDrag,t=e.touches[0];
+    if (!d || !e.isTrusted) return;
+    if (e.touches.length!==1 || t.identifier!==d.id || !d.panel.isConnected || d.url!==location.href) return clearDismiss();
+    const dx=d.x-t.clientX,dy=Math.abs(t.clientY-d.y);
+    if (!d.armed) {
+      if (Math.max(Math.abs(dx),dy)<9) return;
+      if (dx<=0 || dx<dy*.65 || !e.cancelable) return clearDismiss();
+      d.armed=true;
+    }
+    if (e.cancelable) e.preventDefault();
+  },{capture:true,passive:false});
+  document.addEventListener('touchend', e=>{
+    const d=dismissDrag,t=e.changedTouches[0];
+    clearDismiss();
+    if (!d?.armed || !e.isTrusted || e.touches.length || t?.identifier!==d.id) return;
+    if (e.cancelable) e.preventDefault();
+    if (d.x-t.clientX<Math.max(44,Math.abs(d.y-t.clientY)*.65) || d.url!==location.href ||
+        !d.panel.isConnected || d.panel!==identify() || !officialVisible(d.panel)) return;
+    dismissal(d.panel)?.click();
+  },{capture:true,passive:false});
+  document.addEventListener('touchcancel',clearDismiss,true);
+  addEventListener('pagehide',clearDismiss);
 
   // Do not let a native preview mask a real toggle operated independently by
   // the user or survive a browser navigation/detached provider document.

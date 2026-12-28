@@ -118,7 +118,8 @@ private val museSidebarProbe =
     }
     // Same touch-origin veto as WKWebView, verified in the bridge tests.
     private val hitTest = """
-if (window !== window.top || document.getSelection()?.type === 'Range' ||
+if (window !== window.top || document.documentElement.hasAttribute('data-sharky-sidebar-drag') ||
+    document.getSelection()?.type === 'Range' ||
     Math.abs((window.visualViewport?.scale ?? 1) - 1) > 0.02) return false;
 const px = x * innerWidth, py = y * innerHeight;
 let node = document.elementFromPoint(px, py);

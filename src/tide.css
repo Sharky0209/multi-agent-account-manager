@@ -100,6 +100,72 @@
 #app .tide-card .pop{line-height:16px}
 :root[data-theme="light"] #app .mobile-shell .tide-work .tide-section:not(.tide-feature) strong,
 :root[data-theme="light"] #app .tide-fleet>.tide-row strong,:root[data-theme="light"] #app .tide-link,:root[data-theme="light"] #app .tide-contacts{color:#006378}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .mobile-im-header .tide-word{
+  color:#086170;
+  filter:none;
+  text-shadow:0 1px #fff;
+  transform:none;
+  letter-spacing:.5px;
+}
+:root[data-theme="light"] #app .mobile-im-header .tide-word:before{content:none}
+:root[data-theme="light"] #app .mobile-im-header .tide-word:after{
+  background:linear-gradient(165deg,#108c93 10%,#086170 70%);
+  background-clip:text;-webkit-background-clip:text;
+  -webkit-text-stroke:0;
+  text-shadow:none;
+}
+:root[data-theme="light"] #app .mobile-im-title .sharky-wordmark{text-shadow:none}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-screen="work"]{
+  --ui-selected:#d6f1ee;
+  --ui-signal:linear-gradient(125deg,#ffcd90,#ffa15f);
+  --ui-on-signal:#4c260d;
+  --ui-muted:#456976;
+  --hud-corner:transparent;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin]{
+  --work-ink:#a94411;
+  --work-wash:#ffe9d6;
+  --work-rim:#df904b38;
+}
+/* The glass capsule owns ::before. Keep the coral in the upper sprite
+   band still and tile only the back wave from the lower band. */
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin] .mobile-bottom-nav::after{
+  background-image:url("/sharky-ui-five/tidal-water.svg"),url("/sharky-ui-five/tidal-water.svg");
+  background-size:100% 400%,320px 400%;
+  background-repeat:no-repeat,repeat-x;
+  background-position:center top,0 bottom;
+}
+@media(prefers-reduced-motion:no-preference){
+  :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin]{
+    & .mobile-bottom-nav::after{animation:sharky-rolling-tide 12s steps(160,end) infinite}
+    & .mobile-im-title>img{animation:sharky-dive 4s ease-in-out infinite}
+    & .mobile-im-title .tide-word:after{
+      background-size:100% 180%;
+      animation:sharky-sunlight 4s ease-in-out infinite alternate;
+    }
+  }
+  @keyframes sharky-rolling-tide{to{background-position:center top,-320px bottom}}
+  @keyframes sharky-dive{
+    0%,100%{transform:translateY(1px) rotate(-3deg)}
+    46%{transform:translateY(-3px) rotate(4deg)}
+    68%{transform:translateY(-1px) rotate(1deg)}
+  }
+  @keyframes sharky-sunlight{to{background-position-y:100%}}
+}
+:root[data-theme="light"] #app .tide-card{
+  background:linear-gradient(145deg,#e8f7f4,#cfecef);
+  border-color:#3f9ca866;
+  box-shadow:inset 0 1px #ffffffaa,0 6px 18px #31748122;
+}
+:root[data-theme="light"] #app .tide-card .shade{
+  background:linear-gradient(90deg,#e7f8f7ee,#e0f2f2aa 46%,transparent 72%);
+}
+:root[data-theme="light"] #app .tide-card .tide-action{color:#123a46}
+:root[data-theme="light"] #app .tide-action span{color:#386d78}
+:root[data-theme="light"] #app .tide-action strong{
+  color:#4b260f;background:linear-gradient(125deg,#ffd58c,#f29a47);
+  box-shadow:inset 0 1px #fff7,0 2px #b8662c44;
+}
 .tide-lights{position:fixed;inset:0;z-index:28;pointer-events:none;overflow:hidden}
 .tide-lights i{position:absolute;display:block;margin:-43px 0 0 -43px;width:86px;height:86px;background:radial-gradient(#8bf6ff99,transparent 69%);pointer-events:none}
 .tide-lights:before,.tide-lights:after{content:"";position:absolute;inset:-8% 0;opacity:.48;pointer-events:none;animation:tide-drift 18s ease-in-out infinite alternate;background:radial-gradient(circle at 83% 28%,#b1ffff 0 1px,#65e2fc55 1.5px,transparent 5px),radial-gradient(circle at 31% 59%,#8fe8ff 0 .7px,transparent 2px),radial-gradient(circle at 12% 83%,#bbffff 0 .8px,#41d4ff55 1px,transparent 4px),radial-gradient(circle at 68% 68%,#8eeeff 0 .8px,transparent 2px),radial-gradient(circle at 57% 12%,#b9ecff 0 .8px,transparent 3px)}

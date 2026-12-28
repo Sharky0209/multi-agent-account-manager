@@ -6157,6 +6157,38 @@ fn side_chat_account_lock(account_uuid: &str) -> Arc<tokio::sync::Mutex<()>> {
 
 pub const BRAIN_SIDE_CHAT_TITLE: &str = "Sharky内置大脑旁聊";
 
+/// One text-only turn in a new, provider-side session. No lookup by title,
+/// no direct/translation thread binding and no tool approval callback.
+pub(crate) async fn send_wechat_draft(
+  account_uuid: &str,
+  proxy_url: Option<&url::Url>,
+  cookie_header: &str,
+  prompt: &str,
+) -> ProtocolOutcome<ProtocolReply> {
+  let _guard = side_chat_account_lock(account_uuid).lock_owned().await;
+  let client = match build_protocol_http_client(proxy_url, 30) {
+    Ok(client) => client,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+  let mut conn = match connect_muse_noise(&client, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(conn) => conn,
+    ProtocolOutcome::NeedsAuth(e) => return ProtocolOutcome::NeedsAuth(e),
+    ProtocolOutcome::FallbackWebView(e) => return ProtocolOutcome::FallbackWebView(e),
+    ProtocolOutcome::NeedsApproval { .. } => {
+      return ProtocolOutcome::FallbackWebView("Muse 草稿不处理审批".into());
+    }
+  };
+  let sid = match start_fresh_session(&mut conn, "Sharky 微信草稿").await {
+    Ok(sid) => sid,
+    Err(err) => return ProtocolOutcome::FallbackWebView(err),
+  };
+  // Same exact-session + user-node filter as the group transport. The
+  // receipt stays in memory and is never bound to a group or normal chat.
+  conn.group_turn = Some(GroupReceipt { session_id: sid.clone(), node_id: Uuid::new_v4().to_string() });
+  send_on_connected_muse(&mut conn, proxy_url, cookie_header, Some(&sid), prompt,
+    &[], None, None, None).await
+}
+
 pub async fn send_side_chat_prompt(
   account_uuid: &str,
   proxy_url: Option<&url::Url>,

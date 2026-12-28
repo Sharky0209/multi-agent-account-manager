@@ -40,6 +40,8 @@ struct SharkyTodoAttributes: ActivityAttributes {
     var total: Int
     var urgent: Int
     var updatedAtMs: Int64
+    var drafting: String?
+    var draftStartedAtMs: Int64?
   }
   var title: String
 }
@@ -238,22 +240,47 @@ public class AccountSessionPlugin: Plugin {
       invoke.resolve(["enabled": false, "authorized": false])
       return
     }
-    struct Payload: Decodable { let total: Int; let urgent: Int; let updatedAtMs: Int64; let live: Bool }
+    struct Payload: Decodable {
+      let total: Int
+      let urgent: Int
+      let updatedAtMs: Int64
+      let live: Bool
+      let drafting: String?
+    }
     do {
       let p = try invoke.parseArgs(Payload.self)
       let allowed = ActivityAuthorizationInfo().areActivitiesEnabled
       Task { @MainActor in
         let activities = Activity<SharkyTodoAttributes>.activities
-        guard p.live, p.total > 0, allowed else {
+        let refreshed = Date(timeIntervalSince1970: Double(p.updatedAtMs) / 1000)
+        let staleDate = refreshed.addingTimeInterval(300)
+        guard p.live, p.total > 0, allowed, staleDate > Date() else {
           for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) }
           invoke.resolve(["enabled": false, "authorized": allowed])
           return
         }
-        let state = SharkyTodoAttributes.ContentState(total: p.total, urgent: p.urgent, updatedAtMs: p.updatedAtMs)
-        let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(300))
+        let previous = activities.first?.content.state
+        let tag = p.drafting ?? previous?.drafting ?? ""
+        let provider: String? = tag.isEmpty ? nil : tag
+        var started: Int64?
+        if let provider {
+          if previous?.drafting == provider {
+            started = previous?.draftStartedAtMs
+          }
+          if started == nil {
+            started = Int64(Date().timeIntervalSince1970 * 1000)
+          }
+        }
+        let state = SharkyTodoAttributes.ContentState(
+          total: p.total, urgent: p.urgent, updatedAtMs: p.updatedAtMs,
+          drafting: provider, draftStartedAtMs: started)
+        let content = ActivityContent(state: state, staleDate: staleDate)
         do {
           if let current = activities.first {
-            await current.update(content)
+            // Starting and finishing a draft use the same cached snapshot.
+            if current.content.state.updatedAtMs <= p.updatedAtMs && current.content.state != state {
+              await current.update(content)
+            }
           } else {
             _ = try Activity.request(attributes: SharkyTodoAttributes(title: "Sharky"), content: content, pushType: nil)
           }

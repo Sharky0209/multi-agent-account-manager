@@ -223,3 +223,99 @@
 @media(prefers-reduced-motion:reduce){
   :root[data-sharky-style="tidal-album"] dialog.wx-todo *{transition:none!important;animation:none!important}
 }
+
+/* Daylight at the quay. The modals live on body, outside the shell palette. */
+:root[data-theme="light"][data-sharky-style="tidal-album"] :is(#app .tide-work .wechat-todo-section,dialog.wx-todo[open],dialog.wx-reply-settings[open]) {
+  --arcade-foam:#143847;
+  --arcade-cyan:#086f78;
+  --arcade-orange:#a94812;
+  --arcade-gold:#894919;
+  --ui-ink:var(--arcade-foam);
+  --ui-muted:#456976;
+  --ui-link:var(--arcade-cyan);
+  --ui-focus:var(--arcade-orange);
+  --ui-bg:radial-gradient(ellipse 80% 26% at 10% 0%,#e0f5f3,transparent),linear-gradient(#f4fbfc,#eaf6f7);
+  --ui-glass:linear-gradient(125deg,#fff,#f5fcfc);
+  --ui-edge:#1266741a;
+  --ui-rim:#12667420;
+  --ui-rule:#12667424;
+  --ui-shadow:inset 0 1px #fff,0 5px 15px #0a48510b;
+  --ui-selected:#d6f1ee;
+  --ui-signal:linear-gradient(120deg,#ffb267,#f88f42);
+  --hud-corner:transparent;
+  background:var(--ui-bg);
+  color:var(--ui-ink);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .tide-work .wechat-todo-section {
+  border-radius:17px;
+  background:var(--ui-glass);
+  box-shadow:var(--ui-shadow);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-top h3,
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(header strong,h3) {
+  text-shadow:none;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-top h3::before {
+  content:"";
+  display:inline-block;
+  width:4px;
+  height:4px;
+  margin:0 17px 5px 0;
+  background:#086f78;
+  box-shadow:4px -4px #086f78,8px 0 #086f78,12px -4px #ea7e34;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .wechat-todo-section button.wx-account {
+  border-color:var(--ui-rule);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-sub,
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg time {
+  color:var(--ui-muted);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo[open] {
+  border:0;
+  box-shadow:none;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] :is(dialog.wx-todo,#app .tide-work .wechat-todo-section)::before {
+  content:none;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(header,.wx-replies,.wx-replies .wx-line:first-child) {
+  border-color:var(--ui-rule);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-hint {
+  color:var(--ui-focus);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-scroll {
+  scrollbar-color:#87bec0 transparent;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(.wx-messages,.wx-replies) {
+  background:transparent;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(.wx-msg>div,.wx-preview,.wx-choice,footer button,.wx-form input,.wx-form select,.wx-form textarea) {
+  background:#fff;
+  border-color:var(--ui-rule);
+  box-shadow:0 2px 5px #0a485107;
+  color:var(--ui-ink);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-out>div {
+  background:#d8f3ef;
+  border-color:#b5e5de;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-promo {
+  background:#fff3df;
+  border-color:#f4dab3;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice:is([aria-pressed="true"],:focus-visible) {
+  background:#fff3e8;
+  border-color:#ea7e3480;
+  box-shadow:inset 3px 0 #ea7e34;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo footer button:disabled {
+  background:#e4f0f2;
+  color:var(--ui-muted);
+  opacity:1;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo footer .wx-primary:not(:disabled) {
+  border-color:transparent;
+  background:var(--ui-signal);
+  box-shadow:0 2px 0 #ca6826;
+}

@@ -88,6 +88,38 @@ try {
       document.body.appendChild(portal);
     });
     assert.equal(await command("visible"),1,"unlabelled Chinese portal");
+    const swipeDismiss=async(dx,dy,abort=false)=>{
+      const touch=(type,t)=>cdp.send("Input.dispatchTouchEvent",{type,
+        touchPoints:t===undefined?[]:[{x:225+dx*t,y:498+dy*t}]});
+      await touch("touchStart",0);
+      assert.equal(await hit(.5,.6),false,"open sidebar must reserve its left swipe");
+      for(const t of [.25,.5,.75,1])await touch("touchMove",t);
+      await touch(abort?"touchCancel":"touchEnd");
+      await page.waitForFunction(()=>!document.documentElement.hasAttribute("data-sharky-sidebar-drag"));
+    };
+    await page.evaluate(()=>{
+      window.wrong=window.closes=0;
+      const trap=document.createElement("button");
+      trap.id="unsafe";
+      trap.style="position:fixed;inset:0 0 0 auto;width:20%;height:100%";
+      trap.onclick=()=>wrong++;
+      document.body.appendChild(trap);
+    });
+    await swipeDismiss(-90,8);
+    assert.equal(await page.evaluate(()=>wrong),0,"right-side button is never a backdrop");
+    await page.evaluate(()=>{
+      const veil=document.createElement("div");
+      veil.dataset.slot="sheet-overlay";
+      veil.style="position:fixed;inset:0 0 0 auto;width:20%";
+      veil.onclick=()=>{closes++;veil.previousElementSibling.remove();veil.remove()};
+      document.getElementById("unsafe").replaceWith(veil);
+    });
+    await swipeDismiss(-12,110);await swipeDismiss(-90,12,true);await swipeDismiss(-24,5);
+    assert.equal(await page.evaluate(()=>closes),0);
+    await swipeDismiss(-90,78);
+    assert.equal(await page.evaluate(()=>closes),1);
+    assert.equal(await command("visible"),0);
+    assert.equal(await hit(.5,.6),true,"native account switcher restored");
     const report=await run("window.__sharkySidebarReport()");
     assert.ok(!report.includes('"sample"') && !report.includes("https:") && !report.includes("主聊天"));
     await page.evaluate(()=>document.body.replaceChildren());

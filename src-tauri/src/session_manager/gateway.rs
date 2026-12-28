@@ -663,6 +663,39 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn wechat_compatible_api_discovers_model_and_receives_three_streamed_options() {
+    let cfg = config();
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let base = format!("http://{}/v1", listener.local_addr().unwrap());
+    let (_control, rx) = watch::channel(cfg.clone());
+    let hits = Arc::new(AtomicU64::new(0));
+    let server = tokio::spawn(serve(listener, rx, hits.clone(), Arc::new(|_pool, prompt, progress| {
+      Box::pin(async move {
+        assert_eq!(prompt, "[system]\n只起草\n\n[user]\n下午讨论方案");
+        let body = json!({"options":[
+          {"action":"答复","bubbles":["下午可以"]},
+          {"action":"推进","bubbles":["我先整理要点","下午讨论"]},
+          {"action":"提议","bubbles":["先过一下预算吧"]}
+        ]}).to_string();
+        progress.unwrap().send("{".to_string()).unwrap();
+        Ok(body)
+      })
+    })));
+    let listed = crate::group_transport::fetch_openai_models(&base, &cfg.api_key).await.unwrap();
+    assert_eq!(listed, vec!["ocean"]);
+    let api: crate::storage::ExternalAgentRecord = serde_json::from_value(json!({
+      "id":Uuid::new_v4().to_string(),"name":"fixture","kind":"openai_api","baseUrl":base,
+      "apiKey":cfg.api_key,"model":listed[0]
+    })).unwrap();
+    let text = crate::group_transport::execute_openai_api_turn(&api, "只起草", "下午讨论方案", |_| {}).await.unwrap();
+    server.abort();
+    let parsed: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(parsed["options"].as_array().unwrap().len(), 3);
+    assert_eq!(parsed["options"][1]["bubbles"][1], "下午讨论");
+    assert_eq!(hits.load(Ordering::Relaxed), 1);
+  }
+
+  #[tokio::test]
   async fn real_loopback_models_auth_completions_and_stream() {
     let cfg = config();
     let key = &cfg.api_key;

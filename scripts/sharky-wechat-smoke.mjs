@@ -9,7 +9,7 @@ const version=JSON.parse(await readFile("package.json","utf8")).version;
 const browser=await chromium.launch({executablePath:process.env.SHARKY_CHROMIUM,headless:true});
 const server=await preview({preview:{host:"127.0.0.1",port:0},logLevel:"error"});
 const base=server.resolvedUrls.local[0],errors=[];
-function setup(){
+function setup(brainTest){
  const ipc=window.__TAURI_INTERNALS__,stub=ipc.invoke;
  const picture="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
  const options=[{key:"A",bubbles:["下午先看方案","再一起过一下细节"]},{key:"B",bubbles:["我想听听你的取舍"]},{key:"C",bubbles:["好呀，先挑重点"],sticker:{id:"safe",preview:picture}}];
@@ -22,8 +22,18 @@ function setup(){
    contextComplete:true,context:Array.from({length:12},(_,j)=>({text:(i?"路线":"上次的方案")+j,kind:"text",direction:j%2?"out":"in",atMs:Date.now()-6000000+j*30000})),
    promotion:i===1,optionsVersion:i?null:"V1",options:i?[]:options,suggestionSource:i?"none":"rules",profile:{style:"自然",intimacy:"朋友",memory:["讨论路线"],evidence:["多轮交流"],version:1,stickerFrequency:"less"}}));
  items.push({...items[0],rowKey:"primary:P3",displayName:"小海",topic:"已推迟的计划",state:"deferred",wakeAtMs:Date.now()+3600000});
+ if(brainTest)items[0].messages=items[0].messages.filter(m=>m.kind==="text");
  let local={},cached;
  window.calls=[];
+ window.brainCalls=[];
+ window.activities=[];
+ window.targets=[
+   {id:"muse:muse-1",name:"Muse · Demo",provider:"muse"},
+   {id:"dot:dot-1",name:"Dot · Demo",provider:"dot"},
+   {id:"api:gpt-1",name:"gpt-4o",provider:"api",family:"gpt"},
+   {id:"api:custom-1",name:"local-chat",provider:"api"},
+   {id:"muse:muse-2",name:"Muse · Another",provider:"muse"},
+ ];
  window.mode="online";
  window.s={items,accounts,contract:"wechat-todo/v3",sourceAtMs:Date.now(),expiresAtMs:Date.now()+4500000,
    counts:{total:3,by_role:{primary:2,secondary:1}},completeness:"complete",countsComplete:true,isCurrent:true,
@@ -31,13 +41,38 @@ function setup(){
  window.SpeechRecognition=class{processLocally=false;start(){setTimeout(()=>{this.onresult({results:[[{transcript:"本机听写"}]]});this.onend()},10)}abort(){}};
  ipc.invoke=async(cmd,args={})=>{
   const {action,payload}=args;
+  if(brainTest&&(cmd==="upsert_external_agent"||cmd==="update_computer_use_settings")){
+    const state=await stub("get_manager_state",{});
+    if(cmd==="upsert_external_agent")window.savedAgent=structuredClone(args);
+    else{
+      window.savedSettings=state.settings.computerUse=structuredClone(args.settings);
+      const agent=window.savedAgent;
+      if(agent&&agent.id===args.settings.localBrainAgentId)
+        window.targets.push({id:"api:"+agent.id,name:agent.model,provider:"api"});
+    }
+    if(window.savedAgent)state.externalAgents.push(window.savedAgent);
+    return state;
+  }
   if(cmd==="wechat_todo_local"){
    if(action==="read")return structuredClone({local,snapshot:cached,source:"desk"});
    if(action==="cache"){cached=structuredClone(payload);return structuredClone(cached)}
    if(action==="save"){local=structuredClone(payload);return true}
+   if(action==="activity"){
+     window.activities.push(structuredClone(payload));
+     return {authorized:true,enabled:payload.live};
+   }
+   if(action==="brain-status")return structuredClone({available:true,...window.targets[0],targets:window.targets});
+   if(action==="brain"){
+    window.brainCalls.push(structuredClone(payload));
+    const target=window.targets.find(t=>t.id===payload.brainId);
+    return {provider:window.mode==="wrong-provider"?"dot":target.provider,
+     brainId:window.mode==="wrong-id"?window.targets[0].id:target.id,
+     options:["答复","表态","推进"].map(action=>({action,scene:"none",bubbles:[target.name+" · "+action]}))};
+   }
   }
   if(cmd==="desk_request"&&action?.startsWith("wechat-")){
    if(window.mode==="offline")throw Error("offline");
+   if(action==="wechat-auto")return {ok:true,enabled:false,listener:false,epoch:1,overrideCount:0};
    if(action==="wechat-snapshot")return structuredClone(window.s);
    if(action==="wechat-receipt"){
     if(window.mode==="slow") {
@@ -52,9 +87,10 @@ function setup(){
    const r=items.find(i=>i.rowKey===payload.rowKey);
    if(window.mode==="mismatch")return {...payload,status:"verified",itemVersion:"wrong"};
    if(payload.action==="regenerate"){
-    r.options=options.map(o=>({...o,bubbles:["新版"+o.key]}));r.optionsVersion="V2";
-    r.suggestionSource=window.mode==="slow"?"api":"dot";
-    window.result=structuredClone({...payload,options:r.options,optionsVersion:"V2",suggestionSource:r.suggestionSource,status:"verified"});
+    r.options=payload.brainOptions?.map(({bubbles},i)=>({key:"ABC"[i],bubbles}))??options.map(o=>({...o,bubbles:["新版"+o.key]}));
+    r.optionsVersion=payload.brainOptions?"brain-"+window.calls.length:"V2";
+    r.suggestionSource=payload.brainOptions?"brain":window.mode==="slow"?"api":"dot";
+    window.result=structuredClone({...payload,options:r.options,optionsVersion:r.optionsVersion,suggestionSource:r.suggestionSource,status:"verified"});
     if(window.mode==="slow")throw Error("timeout");
     return window.result;
    }
@@ -105,20 +141,128 @@ async function gestures(p,d,summary,tap,ctl,width){
  assert.equal(await p.evaluate(()=>window.calls.length),0);
  await summary.locator(".wx-account").first().tap();
 }
-async function test(width,platform){
+async function openWork(width,platform,brainTest=false){
  const p=await browser.newPage({viewport:{width,height:width===320?668:844},hasTouch:true,isMobile:true,locale:"zh-CN",deviceScaleFactor:1,serviceWorkers:"block"});
  p.setDefaultTimeout(4500);
  p.on("pageerror",e=>{errors.push(e.message);console.log(e.message)});
  await p.route("**/*",r=>r.request().url().startsWith(base)?r.continue():r.abort());
  await p.addInitScript(fixture,{platform,version,group:false,review:true});
- await p.addInitScript(setup);
+ await p.addInitScript(setup,brainTest);
+ if(brainTest)await p.addInitScript(()=>localStorage.setItem("sharky_theme_mode","light"));
  await p.goto(base);
  const d=p.locator("dialog.wx-todo"),summary=p.locator(".wechat-todo-section");
  const ctl=k=>d.locator('[data-todo="'+k+'"]'), tap=async k=>ctl(k).first().tap();
  const shot=async name=>{if(process.env.SHARKY_SHOTS)await p.screenshot({path:path.join(process.env.SHARKY_SHOTS,name+"-"+width+".png"),animations:"disabled"})};
  await p.locator('[data-mobile-tab="work"]').tap();
+ if(brainTest)assert.equal(await p.evaluate(()=>document.documentElement.dataset.theme),"light");
  await summary.locator(".wx-account").first().waitFor();
  await p.evaluate(()=>document.fonts.ready);
+ return {p,d,summary,ctl,tap,shot};
+}
+async function brainRoutes(){
+ const {p,d,summary,ctl,tap,shot}=await openWork(390,"ios",true);
+ await summary.locator(".wx-account").first().tap();
+ await tap("item");
+ const sheet=p.locator("dialog.wx-reply-settings[open]");
+ const select=sheet.locator("[data-target]");
+ const targets=await p.evaluate(()=>window.targets);
+ for(const [index,target] of targets.entries()){
+   await tap("settings");
+   await sheet.locator("[data-route]").selectOption("brain");
+   if(index)assert.equal(await select.inputValue(),targets[index-1].id);
+   await select.selectOption(target.id);
+   assert.ok((await sheet.locator("[data-model]").innerText()).includes(target.name));
+   if(target.provider==="api")assert.match(await select.locator("option:checked").innerText(),
+     target.family==="gpt"?/GPT API/:/自定义 API/);
+   const dot=target.provider==="dot";
+   assert.equal(await sheet.locator("[data-draft]").isDisabled(),dot);
+   if(dot||target.family==="gpt")await shot("reply-"+(target.family??target.provider));
+   await sheet.locator("[data-save]").tap();
+   await sheet.waitFor({state:"hidden"});
+   await p.evaluate(()=>{window.activities=[]});
+   await tap("again");await tap("direction");
+   await d.locator("[data-field=instruction]").fill("提议下午讨论");
+   await tap("generate");
+   if(dot){
+     await sheet.getByText(/服务端可能保留记录/).waitFor();
+     await shot("reply-dot-confirm");
+     await sheet.locator("[value=cancel]").tap();
+     await sheet.waitFor({state:"hidden"});
+     assert.deepEqual(await p.evaluate(()=>[window.brainCalls.length,window.calls.length,
+       window.activities.some(a=>a.drafting)]),[index,index,false]);
+     await tap("generate");
+     await sheet.locator("[value=yes]").tap();
+   }
+   await d.getByText(target.name+" · 答复",{exact:true}).waitFor();
+   assert.equal(await ctl("choose").count(),3);
+   const activities=await p.evaluate(()=>window.activities);
+   assert.deepEqual(activities.filter(a=>a.drafting).map(a=>a.drafting),[target.family??target.provider]);
+   assert.equal(activities.at(-1).drafting,"");
+   assert.doesNotMatch(JSON.stringify(activities),/brainId|apiKey|第一版|下午讨论|小河|Demo/);
+   const {local,remote}=await p.evaluate(()=>({local:window.brainCalls.at(-1),remote:window.calls.at(-1)}));
+   assert.equal(local.brainId,target.id);
+   assert.equal(local.brainProvider,target.provider);
+   assert.equal(!!local.dotConfirmed,dot);
+   assert.equal(local.instruction,"提议下午讨论");
+   assert.equal(local.directions.length,1);
+   assert.equal(remote.action,"regenerate");
+   assert.equal(remote.route,"brain");
+   assert.equal(remote.brainOptions.length,3);
+   assert.equal(remote.rowKey,"primary:P2");
+   for(const k of ["operationId","accountRole","rowKey","itemVersion","instruction","directions"])
+     assert.deepEqual(remote[k],local[k]);
+   assert.doesNotMatch(JSON.stringify(remote),/brainId|apiKey|baseUrl|dotConfirmed|brainProvider/);
+ }
+ for(const mode of ["wrong-provider","wrong-id"]){
+   await p.evaluate(mode=>{window.mode=mode;window.activities=[]},mode);
+   await tap("again");await tap("generate");
+   await d.getByText(/未取得内置大脑建议/).waitFor();
+   assert.equal(await p.evaluate(()=>window.activities.at(-1)?.drafting),"");
+   await tap("back");
+ }
+ await p.evaluate(()=>{window.mode="online";window.targets.pop()});
+ await tap("again");await tap("generate");
+ await d.getByText(/已选大脑不可用/).waitFor();
+ assert.deepEqual(await p.evaluate(()=>[window.brainCalls.length,window.calls.length]),[targets.length+2,targets.length]);
+ await tap("back");await tap("settings");
+ assert.equal(await select.inputValue(),"");
+ await sheet.locator("[data-save]").tap();
+ await sheet.getByText(/请先选择可用的账号/).waitFor();
+ // Exercise the app's existing account picker and masked API editor, then return to WeChat.
+ await sheet.locator("[data-brain]").tap();
+ assert.ok(await p.locator("#brain-use-wechat").isChecked());
+ await shot("brain-accounts");
+ await p.locator('[data-brain-account-key="muse:sample-0"]').tap();
+ await p.locator('[data-brain-account-key="dot:sample-8"]').tap();
+ await p.locator("#brain-jump-api").tap();
+ await shot("brain-api");
+ await p.locator("#brain-url-input").fill("https://example.invalid/v1");
+ assert.equal(await p.locator("#brain-key-input").getAttribute("type"),"password");
+ await p.locator("#brain-key-input").fill("offline-fixture-only");
+ await p.locator("#brain-model-input").fill("fixture-chat");
+ await p.locator("#brain-save-btn").tap();
+ await sheet.waitFor();
+ assert.equal(await sheet.locator("[data-route]").inputValue(),"brain");
+ const {agent,settings,leaked}=await p.evaluate(()=>({agent:window.savedAgent,settings:window.savedSettings,
+   leaked:JSON.stringify([window.calls,localStorage]).includes("offline-fixture-only")}));
+ assert.equal(leaked,false);
+ assert.equal(agent.apiKey,"offline-fixture-only");
+ assert.equal(agent.baseUrl,"https://example.invalid/v1");
+ assert.equal(agent.kind,"openai_api");
+ assert.equal(settings.localBrainAgentId,agent.id);
+ assert.ok(["muse:sample-0","dot:sample-8"].every(id=>settings.localBrainAgentKeys.includes(id)));
+ await select.selectOption("api:"+agent.id);
+ assert.match(await sheet.locator("[data-model]").innerText(),/fixture-chat/);
+ await sheet.locator("[data-save]").tap();
+ await d.locator('[data-todo="again"]').waitFor();
+ await tap("settings");await sheet.locator("[data-brain]").tap();
+ await p.locator("#modal-cancel-btn").tap();
+ await d.locator('[data-todo="again"]').waitFor();
+ await p.close();
+ console.log("iOS mock: Muse x2, Dot consent, GPT and custom API, island states, wrong provider/ID and removed account passed");
+}
+async function test(width,platform){
+ const {p,d,summary,ctl,tap,shot}=await openWork(width,platform);
  await p.waitForTimeout(300);
  assert.equal(await summary.locator(".wx-account").count(),2);
  assert.equal(await summary.locator(".wx-account img").count(),2);
@@ -197,5 +341,5 @@ async function test(width,platform){
  await p.close();
  console.log(JSON.stringify({platform,width,metrics,commands:calls.map(c=>c.action),realSends:0}));
 }
-try{await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+try{await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

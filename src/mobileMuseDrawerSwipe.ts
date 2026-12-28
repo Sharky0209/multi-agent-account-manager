@@ -73,13 +73,25 @@ export function installMobileMuseDrawerSwipe(
 
 /** The app's side chat has its own history. It must never switch a Muse account. */
 export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): void {
-  let start:{id:number;x:number;y:number;panel:HTMLElement;armed:boolean}|undefined;
+  let start:{id:number;x:number;y:number;panel:HTMLElement;armed:boolean;closing:boolean}|undefined;
   const reset=()=>{start=undefined};
   root.addEventListener("touchstart", e=>{
     reset();
-    if (e.touches.length!==1 || !(e.target instanceof Element) || !ready() ||
-        e.target.closest("input, textarea, button, a, details, audio, video, pre, table, [role=button], [contenteditable]") ||
+    if (e.touches.length!==1 || !(e.target instanceof Element) ||
+        e.target.closest("input, textarea, a, details, audio, video, pre, table, [contenteditable]") ||
         window.getSelection()?.type==="Range") return;
+    const chat=e.target.closest<HTMLElement>("[data-muse-side]");
+    const open=chat?.querySelector<HTMLElement>(".direct-topics-popover");
+    if(open){
+      // The archived title is itself a button. A tap selects it, a left
+      // drag dismisses the list just like the close button in this chat.
+      if(!open.contains(e.target) && !e.target.closest(".group-messages"))return;
+      if(e.target.closest("button, [role=button]") && !e.target.closest(".direct-topic-pick"))return;
+      const t=e.touches[0];
+      start={id:t.identifier,x:t.clientX,y:t.clientY,panel:open,armed:false,closing:true};
+      return;
+    }
+    if(!ready() || e.target.closest("button, [role=button]"))return;
     const list=e.target.closest(".group-messages");
     const panel=list?.closest<HTMLElement>("[data-muse-side]");
     if(!panel)return;
@@ -87,16 +99,17 @@ export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): 
       if(node.scrollWidth>node.clientWidth+2&&/scroll|auto/.test(getComputedStyle(node).overflowX))return;
     }
     const t=e.touches[0];
-    start={id:t.identifier,x:t.clientX,y:t.clientY,panel,armed:false};
+    start={id:t.identifier,x:t.clientX,y:t.clientY,panel,armed:false,closing:false};
   },{capture:true,passive:true});
   root.addEventListener("touchmove", e=>{
     const p=start,t=e.touches[0];
     if(!p)return;
-    if(e.touches.length!==1||t.identifier!==p.id||!p.panel.isConnected||!ready())return reset();
+    if(e.touches.length!==1||t.identifier!==p.id||!p.panel.isConnected||(!p.closing&&!ready()))return reset();
     const dx=t.clientX-p.x,dy=Math.abs(t.clientY-p.y);
+    const direction=p.closing?-dx:dx;
     if(!p.armed){
       if(Math.max(Math.abs(dx),dy)<10)return;
-      if(dx<dy*.65 || dx<=0 || !e.cancelable)return reset();
+      if(direction<dy*.65 || direction<=0 || !e.cancelable)return reset();
       p.armed=true;
     }
     if(e.cancelable)e.preventDefault();
@@ -104,9 +117,14 @@ export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): 
   root.addEventListener("touchcancel",reset,true);
   root.addEventListener("touchend",e=>{
     const p=start,t=e.changedTouches[0]; reset();
-    if(!p?.armed||!t||t.identifier!==p.id||e.touches.length||!p.panel.isConnected||!ready())return;
+    if(!p?.armed||!t||t.identifier!==p.id||e.touches.length||!p.panel.isConnected||(!p.closing&&!ready()))return;
     if(e.cancelable)e.preventDefault();
-    if(t.clientX-p.x<Math.max(44,Math.abs(t.clientY-p.y)*.65))return;
+    const dx=t.clientX-p.x;
+    if((p.closing?-dx:dx)<Math.max(44,Math.abs(t.clientY-p.y)*.65))return;
+    if(p.closing){
+      p.panel.querySelector<HTMLButtonElement>("#direct-topics-close-btn")?.click();
+      return;
+    }
     p.panel.querySelector<HTMLButtonElement>("#direct-topics-toggle-btn")?.click();
   },{capture:true,passive:false});
 }

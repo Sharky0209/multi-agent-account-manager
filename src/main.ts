@@ -508,6 +508,8 @@ type ModalMode =
     }
   | {
       kind: "brain";
+      useForWechat: boolean;
+      returnToTodo?: () => void;
       tab: "model" | "computer" | "mcp" | "gateway";
       nameDraft: string;
       baseUrlDraft: string;
@@ -1843,7 +1845,7 @@ const BRAIN_MODEL_PRESETS: Array<{
   },
   {
     presetId: "openai",
-    label: "OpenAI",
+    label: "GPT · OpenAI",
     name: "内置大脑",
     baseUrl: "https://api.openai.com/v1",
     model: "gpt-4o",
@@ -7597,6 +7599,7 @@ if (typeof document !== "undefined") {
 }
 
 async function closeCurrentModal(): Promise<void> {
+  const returnToTodo = modal.kind === "brain" ? modal.returnToTodo : undefined;
   const prev = modalReturnStack.pop();
   if (prev) {
     await setModal(prev, { preserveReturnStack: true });
@@ -7609,6 +7612,7 @@ async function closeCurrentModal(): Promise<void> {
     }
   }
   await setModal({ kind: "none" });
+  returnToTodo?.();
 }
 
 async function setModal(
@@ -9968,7 +9972,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const brainAccountsPickerHtml = `
       <div class="setting-field">
         <div class="setting-field-head" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-          <label class="modal-desc">${tHtml("选择已登录 Agent 账号（支持多选，自动轮询兜底，已选 {0} 个）", bModal.localBrainKeysDraft.length)}</label>
+          <label class="modal-desc">${isDesktop?tHtml("选择已登录 Agent 账号（支持多选，自动轮询兜底，已选 {0} 个）", bModal.localBrainKeysDraft.length):tHtml("账号 · 已选 {0} 个",bModal.localBrainKeysDraft.length)}</label>
           <div style="display:inline-flex;gap:6px;">
             <button id="brain-keys-select-all-btn" class="mini-btn" type="button" ${saving || brainAccountOptions.length === 0 ? "disabled" : ""}>${tHtml("全选已登录")}</button>
             <button id="brain-keys-clear-btn" class="mini-btn" type="button" ${saving || bModal.localBrainKeysDraft.length === 0 ? "disabled" : ""}>${tHtml("清空")}</button>
@@ -9983,7 +9987,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
                     return `<label class="preset-chip" style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
                       <input type="checkbox" data-brain-account-key="${escapeHtml(item.key)}" ${checked ? "checked" : ""} ${saving ? "disabled" : ""} />
                       <span class="wx-brand-tag">${escapeHtml(item.tag)}</span>
-                      <span>${escapeHtml(item.label)}</span>
+                      <span class="brain-account-name">${escapeHtml(item.label)}</span>
                       ${item.offline ? `<span class="ext-remote-pill offline">${tHtml("离线")}</span>` : ""}
                     </label>`;
                   })
@@ -10051,12 +10055,16 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
     const modelTabHtml = `
       ${
         !isDesktop
-          ? `<div class="brain-mobile-note">${tHtml("本机内置大脑仅在当前设备生效，不会覆盖电脑端大脑（如 Magpie）；远程控电脑请直接点击消息列表中的 💻 电脑 Agent。")}</div>${mobilePickHtml}`
+          ? `<div class="brain-mobile-note">
+              <label class="modal-check-row"><input type="checkbox" id="brain-use-wechat" ${bModal.useForWechat?"checked":""} ${saving?"disabled":""}/>保存后选择微信待办使用的模型</label>
+              <small>Muse、ChatGPT · Dot、Gemini 或兼容 API</small>
+              <button type="button" class="mini-btn" id="brain-jump-api">填写 API Key ↓</button>
+            </div>${mobilePickHtml}`
           : ""
       }
       ${brainAccountsPickerHtml}
       <div class="setting-field-head" style="margin-top:6px;">
-        <span class="modal-desc">${tHtml("或自定义 OpenAI 兼容 API（可选，支持原生视觉控电脑）")}</span>
+        <span class="modal-desc">${isDesktop?tHtml("或自定义 OpenAI 兼容 API（可选，支持原生视觉控电脑）"):tHtml("GPT / 自定义 API · 兼容 Chat Completions")}</span>
       </div>
       <div class="skill-presets-row">
         <span class="skill-presets-label">${tHtml("快速填充：")}</span>
@@ -10072,7 +10080,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
       <div class="setting-field">
         <label class="modal-desc" for="brain-key-input">API Key</label>
-        <input id="brain-key-input" class="modal-input" maxlength="512" type="password" placeholder="${tHtml("本机 Magpie / Ollama 无鉴权可留空")}" value="${escapeHtml(bModal.apiKeyDraft)}" ${saving ? "disabled" : ""} />
+        <input id="brain-key-input" class="modal-input" maxlength="512" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="${tHtml("粘贴 API Key，免鉴权接口可留空")}" value="${escapeHtml(bModal.apiKeyDraft)}" ${saving ? "disabled" : ""} />
       </div>
       <div class="setting-field">
         <label class="modal-desc" for="brain-model-input">${tHtml("模型名称")}</label>
@@ -10084,7 +10092,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
       </div>
       <label class="modal-check-row ext-cap-check">
         <input id="brain-vision-checkbox" class="setting-checkbox" type="checkbox" ${bModal.supportsVisionDraft ? "checked" : ""} ${saving ? "disabled" : ""} />
-        <span>${tHtml("支持视觉识图 (Vision · 控电脑截屏识图必需)")}</span>
+        <span>${isDesktop?tHtml("支持视觉识图 (Vision · 控电脑截屏识图必需)"):tHtml("支持视觉识图（单聊和群聊）")}</span>
       </label>
     `;
 
@@ -10412,9 +10420,9 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
 
     return `
       <div class="${modalOverlayClass()}" role="dialog" aria-modal="true">
-        <div class="modal-card brain-modal-card">
+        <div class="modal-card brain-modal-card${isDesktop?"":" phone-brain"}">
           <div class="modal-title">${tHtml("内置大脑")}</div>
-          <div class="modal-desc">${tHtml("为Sharky配置唯一的主大模型（支持视觉识图与控制电脑），可用于单聊与群聊协作。")}</div>
+          <div class="modal-desc">${isDesktop?tHtml("为Sharky配置唯一的主大模型（支持视觉识图与控制电脑），可用于单聊与群聊协作。"):tHtml("勾选已登录账号，或在下方填写 GPT / 自定义 API Key。")}</div>
           ${
             isDesktop
               ? `
@@ -10434,7 +10442,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
           <div class="modal-footer brain-footer">
             <div class="brain-footer-left">
               ${hasSavedBrain ? `<button id="brain-open-direct-btn" class="mini-btn primary-text" type="button" ${saving ? "disabled" : ""}>${tHtml("开始单聊")}</button>` : ""}
-              <button id="brain-open-external-btn" class="mini-link-btn" type="button" ${saving ? "disabled" : ""}>${tHtml("其他外部 API/CLI →")}</button>
+              <button id="brain-open-external-btn" class="mini-link-btn" type="button" ${saving ? "disabled" : ""}>${isDesktop?tHtml("其他外部 API/CLI →"):tHtml("管理 API")}</button>
             </div>
             <div class="brain-footer-right">
               <button id="modal-cancel-btn" class="btn" type="button" ${saving ? "disabled" : ""}>${tHtml("取消")}</button>
@@ -14610,7 +14618,7 @@ async function openGroupKnowledgeModal(
   });
 }
 
-async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gateway" = "model"): Promise<void> {
+async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gateway" = "model", useForWechat = false, returnToTodo?: () => void): Promise<void> {
   const cu = snapshot?.settings.computerUse;
   const lm = snapshot?.settings.localMcp;
   const gw = snapshot?.settings.localGateway;
@@ -14621,6 +14629,7 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
   const defaultBrainId = isDesktop ? BUILTIN_BRAIN_AGENT_ID : MOBILE_BRAIN_AGENT_ID;
   const targetModal: Extract<ModalMode, { kind: "brain" }> = {
     kind: "brain",
+    useForWechat, returnToTodo,
     tab: isDesktop ? initialTab : "model",
     nameDraft: brain?.name ?? (isDesktop ? t("内置大脑") : t("本机内置大脑")),
     baseUrlDraft: brain?.baseUrl ?? "",
@@ -18708,7 +18717,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     void openBrainModal("model");
   });
-  bindBrainSettings(() => { void openBrainModal("model"); });
+  bindBrainSettings(restore => { void openBrainModal("model", true, restore); });
   document.querySelector("#open-wechat-settings")?.addEventListener("click", () => void openReplySettings());
   document.querySelector("#open-brain-mobile-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -25266,6 +25275,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     });
   });
 
+  document.querySelector<HTMLInputElement>("#brain-use-wechat")?.addEventListener("change", ev => {
+    if (modal.kind === "brain") modal.useForWechat = (ev.currentTarget as HTMLInputElement).checked;
+  });
+  document.querySelector("#brain-jump-api")?.addEventListener("click", () => {
+    document.querySelector("#brain-url-input")?.scrollIntoView({block:"center"});
+  });
   document.querySelectorAll<HTMLButtonElement>("[data-brain-preset-id]").forEach((btn) => {
     btn.addEventListener("click", () => {
       if (modal.kind !== "brain" || modal.saving) return;
@@ -25273,6 +25288,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const preset = BRAIN_MODEL_PRESETS.find((p) => p.presetId === pid);
       if (!preset) return;
       if (!modal.nameDraft.trim()) modal.nameDraft = t(preset.name);
+      if (modal.baseUrlDraft.trim().replace(/\/+$/, "") !== preset.baseUrl) modal.apiKeyDraft = "";
       modal.baseUrlDraft = preset.baseUrl;
       modal.modelDraft = preset.model;
       modal.providerPresetDraft = preset.presetId;
@@ -25355,7 +25371,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       input.addEventListener("input", () => {
         if (modal.kind !== "brain") return;
         if (input.id === "brain-name-input") modal.nameDraft = input.value;
-        else if (input.id === "brain-url-input") modal.baseUrlDraft = input.value;
+        else if (input.id === "brain-url-input") {
+          const host = (value: string) => value.trim().replace(/^https?:\/\//i, "").split("/")[0].toLowerCase();
+          if (modal.baseUrlDraft && host(modal.baseUrlDraft) !== host(input.value)) {
+            modal.apiKeyDraft = "";
+            const keyInput = document.querySelector<HTMLInputElement>("#brain-key-input");
+            if (keyInput) keyInput.value = "";
+          }
+          modal.baseUrlDraft = input.value;
+          modal.providerPresetDraft = "";
+          modal.fetchedModels = [];
+        }
         else if (input.id === "brain-key-input") modal.apiKeyDraft = input.value;
         else if (input.id === "brain-model-input") modal.modelDraft = input.value;
         if (modal.error) {
@@ -25425,7 +25451,17 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
   document.querySelector("#brain-save-btn")?.addEventListener("click", async () => {
     const cur = modal;
     if (cur.kind !== "brain" || cur.saving) return;
-    const hasModelInput = Boolean(cur.baseUrlDraft.trim() || cur.modelDraft.trim());
+    const hasModelInput = Boolean(cur.baseUrlDraft.trim() || cur.modelDraft.trim() || cur.apiKeyDraft.trim());
+    if (cur.localBrainKeysDraft.length > 30) {
+      cur.error = t("最多选择 30 个账号，请取消部分勾选后再保存");
+      rerenderPreservingScroll();
+      return;
+    }
+    if (/^https:\/\/api\.openai\.com(?:\/|$)/i.test(cur.baseUrlDraft.trim()) && !cur.apiKeyDraft.trim()) {
+      cur.error = t("请填写 OpenAI API Key。使用 ChatGPT · Dot 账号时只需勾选账号并清空 API 配置。");
+      rerenderPreservingScroll();
+      return;
+    }
     if (hasModelInput && (!cur.baseUrlDraft.trim() || !cur.modelDraft.trim())) {
       cur.tab = "model";
       cur.error = t("请填写完整的 Base URL 和模型名称");
@@ -25469,7 +25505,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             appBlocklist: blocklist,
             appAllowlist: snapshot?.settings.computerUse?.appAllowlist ?? [],
             allowRemoteControl: cur.cuAllowRemoteControlDraft,
-            localBrainAgentId: hasModelInput ? targetBrainId : (cur.localBrainIdDraft || null),
+            localBrainAgentId: hasModelInput ? targetBrainId : null,
             localBrainAgentKeys: cur.localBrainKeysDraft,
           },
         });
@@ -25483,7 +25519,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
             appBlocklist: prevCu?.appBlocklist ?? [],
             appAllowlist: prevCu?.appAllowlist ?? [],
             allowRemoteControl: prevCu?.allowRemoteControl ?? false,
-            localBrainAgentId: hasModelInput ? targetBrainId : (cur.localBrainIdDraft || null),
+            localBrainAgentId: hasModelInput ? targetBrainId : null,
             localBrainAgentKeys: cur.localBrainKeysDraft,
           },
         });
@@ -25491,6 +25527,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal === cur) {
         await setModal({ kind: "none" });
         showInlineNotice(t("内置大脑配置已保存"));
+        if (cur.useForWechat) void openReplySettings(true, cur.returnToTodo);
+        else cur.returnToTodo?.();
       }
     } catch (err) {
       if (modal === cur) cur.error = String(err);
@@ -28281,12 +28319,6 @@ async function bootstrap(): Promise<void> {
       });
     }
     return;
-  }
-  if(tideMode() && !localStorage.getItem("coast-theme-v1")){
-    localStorage.setItem("coast-theme-v1","1");
-    themeMode="dark";
-    localStorage.setItem(THEME_STORAGE_KEY,themeMode);
-    applyTheme();
   }
   document.documentElement.dataset.platform = snapshot.platform;
   syncAndroidDocumentZoom(clampUiZoomPercent(snapshot.settings.uiZoomPercent));

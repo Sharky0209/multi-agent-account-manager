@@ -321,6 +321,22 @@ impl SessionManager {
     }
     outcome
   }
+  /// Dot keeps a server-side room. The caller must first confirm this exact
+  /// brain selection. Do not create/resume a Dot or reuse a local chat binding.
+  pub(crate) async fn wechat_draft_dot(
+    &self, app: &AppHandle, key: &AccountKey, proxy: Option<&Url>, prompt: &str,
+  ) -> Result<String, String> {
+    if !key.provider_id.is_dot() { return Err("所选账号不是 Dot".into()); }
+    let profile = self.app_data_dir().await.join("profiles").join(&key.uuid);
+    let cookie = if crate::protocol_dot::has_oauth_credentials(&profile) {
+      String::new()
+    } else {
+      self.read_protocol_cookie_header_for_key(app, key).await
+        .map_err(|_| "请在所选 ChatGPT · Dot 账号中重新登录")?
+    };
+    crate::protocol_dot::draft_in_existing_room(&profile, proxy, &cookie, prompt).await
+  }
+
   pub(super) fn uses_native_direct_stage(acc: &AccountRecord) -> bool {
     acc.provider_id.is_cue()
       || acc.provider_id.is_dot()

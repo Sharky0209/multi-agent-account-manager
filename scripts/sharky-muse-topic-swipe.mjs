@@ -18,7 +18,8 @@ try {
       const api=window.__TAURI_INTERNALS__,stub=api.invoke;
       api.invoke=async(cmd,args)=>{
         if(cmd==="wechat_todo_local"&&args.action==="activity")return {authorized:true,enabled:true};
-        if(cmd==="wechat_todo_local"&&args.action==="brain-status")return {available:true,name:"Demo"};
+        if(cmd==="wechat_todo_local"&&args.action==="brain-status")return {available:true,name:"Demo",provider:"muse",
+          targets:[{id:"muse:sample-0",provider:"muse",name:"Demo"}]};
         if(cmd==="desk_request"&&args.action==="wechat-auto")return {ok:true,enabled:false,epoch:3,listener:true,overrideCount:2};
         if(cmd==="desk_request"&&args.action==="wechat-auto-set")throw Error("unexpected auto switch");
         const s=await stub(cmd,args);
@@ -33,7 +34,7 @@ try {
     await p.locator('[data-mobile-tab="me"]').first().tap();
     await p.locator('#open-wechat-settings').tap();
     const settings=p.locator("dialog.wx-reply-settings");
-    await settings.getByText("已选模型 · Demo").waitFor();
+    await settings.locator("[data-model]").filter({hasText:"Demo"}).waitFor();
     await settings.locator("[data-toggle]").tap();
     await settings.locator("[data-cancel]").tap();
     await settings.locator("[data-route]").selectOption("brain");
@@ -45,8 +46,8 @@ try {
     await area.waitFor();await p.evaluate(()=>document.fonts.ready);
     const cdp=await p.context().newCDPSession(p);
     const topics=p.locator(".direct-topics-popover");
-    async function swipe(dx,dy,abort=false) {
-      const box=await area.boundingBox();
+    async function swipe(dx,dy,abort=false,origin=area) {
+      const box=await origin.boundingBox();
       const x=box.x+box.width*.4,y=box.y+box.height*.53;
       const fire=(type,t)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:t===undefined?[]:[{x:x+t*dx,y:y+t*dy}]});
       await fire("touchStart",0);
@@ -57,12 +58,21 @@ try {
     assert.equal(await topics.count(),0);
     await swipe(120,102);await topics.waitFor();
     assert.match(await topics.innerText(),/本账号的存档/);
+    const archive=topics.locator(".direct-topic-pick");
+    await swipe(-9,72,false,archive);await swipe(-88,10,true,archive);
+    assert.equal(await topics.count(),1);
+    await swipe(-84,58,false,archive);
+    await topics.waitFor({state:"detached"});
+    await swipe(100,8);await topics.waitFor();
+    await swipe(-96,37);
+    await topics.waitFor({state:"detached"});
+    await swipe(100,8);await topics.waitFor();
     await p.locator("#direct-topics-close-btn").tap();
     await topics.waitFor({state:"detached"});
     await swipe(94,-55);await topics.waitFor();
     assert.equal(await p.locator("[data-muse-side]").getAttribute("data-cue-uuid"),"sample-0");
     assert.equal(await p.evaluate(()=>window.__sharkyCalls.filter(x=>/send|switch_direct_topic/.test(x.cmd)).length),0);
-    console.log(platform,"preferences, Muse topic swipe, dismiss, reopen, vertical/short/cancel passed");
+    console.log(platform,"preferences, Muse open, close over archive and chat, reopen, vertical/short/cancel passed");
     await p.close();
   }
 }finally{await browser.close();server.httpServer.close()}

@@ -3,7 +3,7 @@ import {listen} from "@tauri-apps/api/event";
 import {escapeHtml} from "./i18n";
 import {haptic} from "./ui/motion";
 import {installWechatBackSwipe} from "./wechatBackSwipe";
-import {openReplySettings,closeReplySettings,replyRoute,autoDraft,islandEnabled,updateIsland} from "./wechatReplySettings";
+import {openReplySettings,closeReplySettings,replyRoute,autoDraft,islandEnabled,updateIsland,draftTarget,confirmSharedDraft,showDraftActivity} from "./wechatReplySettings";
 import type {WechatRole as Role, WechatTodoSnapshot as Snapshot, WechatTodoItem as Item, WechatTodoOption as Option, TodoAction as Action} from "./types";
 import {accountName, actions, checkedSnapshot, expires, imageData, itemsFor, keyOf, matches, presets, quality, ready, roles, validOptions, type Operation, type Receipt} from "./wechatTodo";
 
@@ -495,10 +495,22 @@ async function finish(op:Operation,res:Receipt|undefined){
 }
 async function submit(r:Item,action:Action,data:Record<string,unknown>){
   if(!can(r,action))return notify("当前状态已变化，请核对原操作");
+  const route=replyRoute();
+  let brainTarget:Awaited<ReturnType<typeof draftTarget>>|undefined;
+  if(action==="regenerate"&&route==="brain"){
+    busy=true;
+    try{
+      const target=await draftTarget();
+      if(!screen?.open||!row()||keyOf(r)!==key||document.hidden)return;
+      if(!await confirmSharedDraft(target))return;
+      brainTarget=target;
+    }catch{return notify("已选大脑不可用，请在回复设置中重新选择")}
+    finally{busy=false}
+    if(!screen?.open||keyOf(r)!==key||!can(r,action)||document.hidden)return;
+  }
   const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action,accountRole:r.accountRole,
     rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending"};
   const command:Record<string,unknown>={...data,...op,confirmed:action!=="regenerate"};
-  const route=replyRoute();
   if(action==="regenerate")command.route=route;
   const before=visibleItems(),index=before.findIndex(i=>keyOf(i)===key);
   const next=before.slice(index+1).concat(before.slice(0,index)).find(i=>i.state==="open"&&!blocked(i));
@@ -513,15 +525,19 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>){
     if(!live||document.hidden||!snapshot||!ready(snapshot,r,action)){
       op.status="stale";message="未提交，请重新核对当前消息";await save();
     }else{
-      if(action==="regenerate"&&route==="brain"){
+      if(brainTarget){
+        showDraftActivity(brainTarget);
         try{
-          const brain=await local<{options:Option[]}>("brain",command);
-          if(!Array.isArray(brain.options)||brain.options.length!==3)throw Error();
+          const brain=await local<{options:Option[];provider:string;brainId:string}>("brain",{
+            ...command,brainId:brainTarget.id,brainProvider:brainTarget.provider,dotConfirmed:brainTarget.provider==="dot",
+          });
+          if(brain.provider!==brainTarget.provider||brain.brainId!==brainTarget.id||
+             !Array.isArray(brain.options)||brain.options.length!==3)throw Error();
           command.brainOptions=brain.options;
-        }catch{
-          op.status="unavailable";message="未取得内置大脑建议，请检查 API 模型或刷新待办";
+        }catch(e){
+          op.status="unavailable";message=typeof e==="string" && !/https?:|bearer|token|sk-/i.test(e)?e.slice(0,85):"未取得内置大脑建议，请检查账号、模型或刷新待办";
           await save();return;
-        }
+        }finally{showDraftActivity()}
       }
       try{result=await remote<Receipt>("command",command)}
       catch(e){
@@ -530,7 +546,10 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>){
       }
       await finish(op,result);
     }
-  }finally{busy=false;repaint()}
+  }finally{
+    busy=false;repaint();
+    if(brainTarget&&Date.now()-stamp>=30000)void refresh(false,true);
+  }
   pane="detail";
   const changed=op.status==="verified"&&!["regenerate","profile"].includes(action);
   if(changed){key="";pane="list"}
@@ -549,7 +568,16 @@ async function click(b:HTMLButtonElement){
   message="";
   switch(id){
     case "refresh":await refresh(true);return;
-    case "settings":void openReplySettings();return;
+    case "settings":{
+      const card=key, current=pane;
+      const restore=screen?.open?()=>{
+        if(screen?.open||card!==key||!document.querySelector(".wechat-todo-section"))return;
+        if(card&&!row()){key="";message="待办已变化，请重新选择";show("list")}
+        else show(current);
+      }:undefined;
+      void openReplySettings(false,restore);
+      return;
+    }
     case "connect":document.querySelector<HTMLButtonElement>('[data-mobile-tab="me"]')?.click();return;
     case "back":case "cancel":wechatBack();return;
     case "close":screen?.close();return;

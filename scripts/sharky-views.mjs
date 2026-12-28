@@ -141,7 +141,13 @@ async function verifyContactsAndProfile(open, platform) {
       });
       await page.reload();
     }
-    await page.locator('[data-mobile-tab="contacts"]').click();
+    if (language === "zh-CN") {
+      await page.locator('.mobile-bottom-nav [data-mobile-tab="work"]').tap();
+      await page.locator('[data-screen="work"] .mobile-im-header [data-tide-open="contacts"]').tap();
+      await page.locator('[data-screen="contacts"] #mobile-contact-search').waitFor();
+    } else {
+      await page.locator('[data-mobile-tab="contacts"]').click();
+    }
     await page.locator('.qq-section .account-row').first().waitFor();
     const first=page.locator('button.qq-section-title').first();
     await first.press("Enter");
@@ -458,6 +464,8 @@ export async function verifyMobileViews(open, shot, platform) {
         const n = document.querySelector(".mobile-bottom-nav");
         const water = getComputedStyle(n,"::after");
         const tide = getComputedStyle(n,"::before");
+        const still = matchMedia("(prefers-reduced-motion:reduce)").matches ||
+          document.documentElement.matches('[data-reduce-motion="true"],[data-perf-mode="true"]');
         const art = [...n.querySelectorAll("[data-mobile-dock-art] > svg")];
         const labelBottom = Math.max(...[...n.querySelectorAll(".mobile-nav-label")].map(el=>el.getBoundingClientRect().bottom));
         const b = [...n.querySelectorAll("button[data-mobile-tab]")].map(el=>el.getBoundingClientRect());
@@ -467,7 +475,8 @@ export async function verifyMobileViews(open, shot, platform) {
           palette:art.map(svg=>new Set([...svg.querySelectorAll('path')].map(el=>getComputedStyle(el).fill)).size),
           surface:innerHeight-labelBottom-parseFloat(water.height),
           tide:parseFloat(tide.borderRadius)>=20 && parseFloat(tide.bottom)>=0 &&
-            tide.pointerEvents==="none" && water.animationName==="none",
+            tide.pointerEvents==="none" && tide.animationName==="none" &&
+            water.animationName===(still ? "none" : "sharky-rolling-tide"),
           water:water.backgroundImage.includes("tidal-water.svg") && parseFloat(water.height)>0 &&
             water.bottom === "0px" && water.pointerEvents === "none",
           bottom:b.map(r=>Math.round(r.bottom)), height:b.map(r=>Math.round(r.height)),
