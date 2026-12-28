@@ -26,7 +26,7 @@ export function installGroupSwipe(
   function intent(dx: number, dy: number): "wait" | "start" | "cancel" {
     const ax = Math.abs(dx);
     // Hold a short diagonal sample, then lock the axis until release.
-    if (dx >= engage && dx >= dy * .70) return "start";
+    if (dx >= engage && dx >= dy * .55) return "start";
     if (dx < 0 && ax >= engage && ax > dy * 0.9) return "cancel";
     if ((dy >= scrollLock && dy > ax * 1.8) || (dy >= 24 && dy * .70 > ax)) return "cancel";
     return "wait";

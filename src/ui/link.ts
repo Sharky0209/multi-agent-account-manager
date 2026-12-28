@@ -1,6 +1,6 @@
 import {glint,confirmation} from "./motion";
 import {invoke} from '@tauri-apps/api/core';
-import {getDeskAvailability, validBoard, type DeskStatus} from "../deskContract";
+import {getDeskAvailability, normalizeBoard, type DeskStatus} from "../deskContract";
 
 let status:DeskStatus|undefined,last:DeskStatus["summary"],busy=false,started=false,error='',device='',registered=false;
 let changed:()=>void=()=>{};
@@ -36,7 +36,9 @@ function paint(){
     '中继'+(live?'在线':'离线'),status?.protocol?'协议 '+status.protocol:'协议未确认',
     availability.missing.length?'未开放 '+availability.missing.join('、'):'',
     '模型登录状态请到对应账号核对'].filter(Boolean).join(' · ');
- sheet.querySelector('p')!.textContent=last?last.count+' 个账号 · '+last.jobs.length+' 条任务 · '+time:'尚未同步电脑快照';
+ const board=deskBoard();
+ const count=board?'WORK '+board.tasks.length+(board.partial?'+':''):'WORK 未同步';
+ sheet.querySelector('p')!.textContent=last?last.count+' 个账号 · '+count+' · 接力 '+last.jobs.length+' · '+time:'尚未同步电脑快照';
  sheet.querySelector<HTMLElement>('.claim-hint')!.hidden=registered;
  const retry=sheet.querySelector<HTMLButtonElement>('#recheck')!;
  retry.disabled=busy||Date.now()<nextTry;retry.textContent=busy?'正在连接…':'立即重试';
@@ -66,9 +68,9 @@ async function refresh(){
    }
    const next=await invoke<DeskStatus>('desk_request',{action:'sync'});
    if(!next||next.device!==device)throw Error();
-   if(next.summary?.board && !validBoard(next.summary.board)){
-     next.summary.board=null;
-     next.workError="INVALID_SNAPSHOT";
+   if(next.summary?.board){
+     next.summary.board=normalizeBoard(next.summary.board);
+     if(!next.summary.board && !next.workError)next.workError="INVALID_SNAPSHOT";
    }
    if(next.summary?.board && (Date.now()-next.summary.board.observedAt>120000||next.summary.board.observedAt-Date.now()>60000)){
      next.summary.board=null;

@@ -687,3 +687,10 @@ pub async fn link_vault(app:&AppHandle, action:&str, value:&str)->Result<String,
     .await.map_err(|_|"无法访问设备安全存储".to_string())?;
   Ok(reply["value"].as_str().unwrap_or_default().to_owned())
 }
+
+#[cfg(mobile)]
+pub async fn wechat_activity(app:&AppHandle, payload:&serde_json::Value)->Result<serde_json::Value,String>{
+  app.state::<MobileSessionBridge<tauri::Wry>>().0
+    .run_mobile_plugin_async::<serde_json::Value>("wechatActivity",payload.clone())
+    .await.map_err(|e|e.to_string())
+}

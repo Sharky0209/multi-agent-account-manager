@@ -14,25 +14,36 @@ function check(ok, code='WORK_INVALID', status=400) {
 }
 function taskStatus(state) {
   switch(state) {
-    case '待办': case '待确认': case '待验收': return 'needs_attention';
-    case '执行中': case '运行中': case '回复中': return 'running';
-    case '等待中': case '排队中': return 'queued';
-    case '已回复': return 'needs_attention';
-    case '已完成': case '执行成功': return 'done';
-    case '失败': case '异常': case '已中断': return 'failed';
+    case '待办': case '待确认': case '待验收': case '已回复': case '本轮结束':
+    case '已暂停': return 'needs_attention';
+    case '执行中': case '运行中': case '回复中': case '有进展': return 'running';
+    case '等待中': case '排队中': case '待发送': case '待执行': return 'queued';
+    case '待接收端核对': case '部分已核对': case '已提交待核对': return 'awaiting_result';
+    case '已完成': case '执行成功': case '已送达': return 'done';
+    case '失败': case '异常': case '已中断': case '有失败': return 'failed';
+    case '已取消': case '已过期': case '已跳过': return 'expired';
     default: return 'unknown';
   }
 }
-function project(rows) {
-  const tasks=[];
+function project(rows, warnings=[]) {
+  const tasks=[], seen=new Set(), ambiguous=new Set();
   for(const r of rows) {
     // Account health and chat content are not task cards.
-    if(!r || r.route==='account' || !r.title || !r.at || typeof r.key!=='string' || !id.test(r.key))continue;
+    if(!r || r.route==='account')continue;
+    if(seen.has(r.key)){ambiguous.add(r.key);warnings.push('工作台任务重复');continue;}
+    seen.add(r.key);
+    const at=r.source==='微信'&&Number.isFinite(r.at)?Math.trunc(r.at):r.at;
+    if(typeof r.title!=='string'||!r.title.trim()||!Number.isSafeInteger(at)||at<=0||
+       typeof r.key!=='string'||!id.test(r.key)||typeof r.source!=='string'){
+      warnings.push('工作台任务信息不全');continue;
+    }
     const status=taskStatus(r.state);
-    tasks.push({id:r.key,title:r.title.slice(0,200),source:r.source,owner:r.owner||'',status,
-      updatedAtMs:r.at,canDelegate:r.source==='工作台'&&r.state==='待办'});
+    const title=r.source==='Codex' && /^# Files mentioned by the user:/i.test(r.title)?'Codex 附件任务':r.title;
+    tasks.push({id:r.key,title:title.slice(0,200),source:r.source,owner:typeof r.owner==='string'?r.owner:'',status,
+      sourceState:typeof r.state==='string' && /^[\u4e00-\u9fff]{2,12}$/.test(r.state)?r.state:undefined,
+      updatedAtMs:at,canDelegate:r.source==='工作台'&&r.state==='待办'});
   }
-  return tasks;
+  return tasks.filter(t=>!ambiguous.has(t.id));
 }
 function createWork({dir,locked,targets,readBoard,start,inspect,now=Date.now}) {
   const file=path.join(dir,'work-operations.json');
@@ -69,18 +80,24 @@ function createWork({dir,locked,targets,readBoard,start,inspect,now=Date.now}) {
     const {device_id,request,participantId,scope,...out}=row;
     return {...out,protocol:1,service:'sharkydesk-mobile'};
   }
-  function readback(row) {
+  function readback(row, persist=true) {
     if(terminal.has(row.status))return receipt(row);
+    // Refresh may inspect the current result but must not write the operation
+    // store. Only explicit receipt checks and worker callbacks commit changes.
+    const update=(status,summary,evidence)=>{
+      if(persist)advance(row,status,summary,evidence);
+      else row={...row,status,result_summary:summary,evidence};
+    };
     let r;
     try { r=inspect(row); }
-    catch {advance(row,'unknown','原任务记录不可读，未重新派发');return receipt(row);}
+    catch {update('unknown','原任务记录不可读，未重新派发');return receipt(row);}
     if(!r) {
-      if(now()-row.updated_at>120000)advance(row,'unknown','没有收到原任务凭据，等待核对');
+      if(now()-row.updated_at>120000)update('unknown','没有收到原任务凭据，等待核对');
       return receipt(row);
     }
     if(r.turn!=='receipt.json'||r.agent!==row.participantId||
         (r.submitted&&r.contextVM!==row.scope)) {
-      advance(row,'unknown','原任务身份不匹配，已阻止重发');
+      update('unknown','原任务身份不匹配，已阻止重发');
     } else if(r.status==='done'){
       const proof=r.result?.proof;
       if(r.result?.ok===true && r.submitted===true && r.thread && Number.isSafeInteger(proof?.user) &&
@@ -94,12 +111,12 @@ function createWork({dir,locked,targets,readBoard,start,inspect,now=Date.now}) {
         const verified=/^完成状态[：:]\s*已完成\s*$/mu.test(text) &&
           /^验证依据[：:]\s*\S.{5,}$/mu.test(text) &&
           !/(未完成|未修复|未验证|未验收|待核实|待确认|无法验证|仍需|尚未|仍有缺口)/u.test(text);
-        advance(row,verified?'done':'needs_attention',text.slice(0,4000),evidence);
+        update(verified?'done':'needs_attention',text.slice(0,4000),evidence);
       }else if(!r.submitted&&r.result?.beforeSubmit){
-        advance(row,'failed','电脑确认未提交，请在工作台检查账号');
-      }else advance(row,'unknown','结果凭据不完整，请核对原任务');
+        update('failed','电脑确认未提交，请在工作台检查账号');
+      }else update('unknown','结果凭据不完整，请核对原任务');
     }else if(r.submitted&&row.status!=='unknown'){
-      advance(row,'awaiting_result','已提交，正在等待结果');
+      update('awaiting_result','已提交，正在等待结果');
     }
     return receipt(row);
   }
@@ -142,11 +159,12 @@ function createWork({dir,locked,targets,readBoard,start,inspect,now=Date.now}) {
       const board=await readBoard();
       guard();
       check(board&&!board.locked&&Array.isArray(board.rows),'WORK_UNAVAILABLE',503);
-      const tasks=project(board.rows);
+      const warnings=[...(board.warnings||[])];
+      const tasks=project(board.rows,warnings);
       const operations=[];
       for(const row of records.values()){
         if(row.device_id!==device)continue;
-        const op=readback(row);
+        const op=readback(row,false);
         operations.push(op);
         if(row.source_kind==='desktop'){
           const task=tasks.find(t=>t.id===row.task_card_id&&t.updatedAtMs===row.card_revision);
@@ -154,7 +172,7 @@ function createWork({dir,locked,targets,readBoard,start,inspect,now=Date.now}) {
             resultSummary:op.result_summary,canDelegate:false,owner:op.target_name});
         }
       }
-      return {ok:true,protocol:1,observedAt:now(),partial:!!board.warnings?.length,
+      return {ok:true,protocol:1,observedAt:now(),partial:warnings.length>0,
         targets:targets().map(({id,name,provider,sharky,ready,reason})=>({id,name,provider,sharky,ready,reason})),
         tasks,operations};
     }
@@ -249,6 +267,33 @@ function bindWorkbench({dir,base,locked,readBoard,options,account,cli}) {
     if(fs.statSync(receipt).size>2097152)throw Error('WORK_RECEIPT_OVERSIZE');
     return JSON.parse(fs.readFileSync(receipt,'utf8'));
   }
-  return createWork({dir,locked,targets:actors,readBoard,start,inspect});
+  // store.snapshot() can complete an overdue focus timer and notify the
+  // desktop. Reading only the saved tasks keeps a phone refresh observational.
+  function mobileTasks(warnings) {
+    try{
+      const raw=JSON.parse(fs.readFileSync(path.join(dir,'workbench.json'),'utf8'));
+      if(raw.version!==1||!Array.isArray(raw.tasks))throw Error('WORK_TASKS_INVALID');
+      const tasks=raw.tasks.filter(t=>t && typeof t.id==='string' && t.id &&
+        typeof t.title==='string' && t.title.trim() && typeof t.done==='boolean' &&
+        Number.isSafeInteger(t.createdAt) && (t.completedAt==null || Number.isSafeInteger(t.completedAt)));
+      if(tasks.length!==raw.tasks.length)warnings.push('部分本地任务无法读取');
+      return tasks;
+    }catch{
+      warnings.push('本地任务暂不可用');
+      return [];
+    }
+  }
+  // The desktop roster may take 14 s per request. Let a slow source finish
+  // its shared read without consuming the phone's 12 s sync request budget.
+  async function mobileAccounts(load) {
+    let timer;
+    try{
+      const timeout=new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('WORK_ROSTER_TIMEOUT')),3500);
+      });
+      return await Promise.race([load(),timeout]);
+    }finally{clearTimeout(timer);}
+  }
+  return {...createWork({dir,locked,targets:actors,readBoard,start,inspect}),mobileTasks,mobileAccounts};
 }
 module.exports={createWork,project,bindWorkbench};

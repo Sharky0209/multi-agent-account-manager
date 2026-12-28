@@ -506,17 +506,9 @@ impl SessionManager {
         locked.store.settings.silent_sync_interval_mins,
       )
     };
-    if !force {
-      if interval_mins == 0 {
-        return;
-      }
-      let cooldown_ms = (interval_mins as u64) * 60_000;
-      let last = self.last_sync_timestamp.load(Ordering::SeqCst);
-      if now > last && now - last < cooldown_ms {
-        return;
-      }
+    if !account_refresh::claim_quota_refresh(&self.last_sync_timestamp, now, interval_mins, force) {
+      return;
     }
-    self.last_sync_timestamp.store(now, Ordering::SeqCst);
 
     self.schedule_account_refresh(app, force).await;
     #[cfg(not(desktop))]

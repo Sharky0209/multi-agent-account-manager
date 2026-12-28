@@ -13,13 +13,14 @@ function setup(){
  const ipc=window.__TAURI_INTERNALS__,stub=ipc.invoke;
  const picture="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
  const options=[{key:"A",bubbles:["下午先看方案","再一起过一下细节"]},{key:"B",bubbles:["我想听听你的取舍"]},{key:"C",bubbles:["好呀，先挑重点"],sticker:{id:"safe",preview:picture}}];
- const accounts=["primary","secondary"].map((accountRole,i)=>({accountRole,nameComplete:true,displayName:["小舟","青岸"][i]}));
- const items=accounts.map(({accountRole},i)=>({accountRole,rowKey:accountRole+":P2",itemVersion:"rev-"+i,displayName:"小河",
+ const accounts=["primary","secondary"].map((accountRole,i)=>({accountRole,nameComplete:true,displayName:["小舟","青岸"][i],avatar:picture}));
+ const items=accounts.map(({accountRole},i)=>({accountRole,rowKey:accountRole+":P2",itemVersion:"rev-"+i,displayName:"小河",avatar:i?"https://invalid.example/":picture,
    topic:i?"出发清单":"交流方案",state:"open",priority:{label:"重要",code:1},messagesComplete:true,bindingComplete:true,waitingSinceMs:Date.now()-10000,
    messages:[{text:i?"另一份清单":"第一版完成了\n一起过一下吗",direction:"in",kind:"text",atMs:Date.now()-5000000},
              {text:"语音转写内容",kind:"voice",direction:"in",atMs:Date.now()-60000,gapBefore:true},
              {text:"现场图片",kind:"image",direction:"in",preview:picture,atMs:Date.now()}],
-   optionsVersion:"V1",options,profile:{style:"自然",intimacy:"朋友",memory:["讨论路线"],evidence:["多轮交流"],version:1,stickerFrequency:"less"}}));
+   contextComplete:true,context:Array.from({length:12},(_,j)=>({text:(i?"路线":"上次的方案")+j,kind:"text",direction:j%2?"out":"in",atMs:Date.now()-6000000+j*30000})),
+   promotion:i===1,optionsVersion:i?null:"V1",options:i?[]:options,suggestionSource:i?"none":"rules",profile:{style:"自然",intimacy:"朋友",memory:["讨论路线"],evidence:["多轮交流"],version:1,stickerFrequency:"less"}}));
  items.push({...items[0],rowKey:"primary:P3",displayName:"小海",topic:"已推迟的计划",state:"deferred",wakeAtMs:Date.now()+3600000});
  let local={},cached;
  window.calls=[];
@@ -38,7 +39,13 @@ function setup(){
   if(cmd==="desk_request"&&action?.startsWith("wechat-")){
    if(window.mode==="offline")throw Error("offline");
    if(action==="wechat-snapshot")return structuredClone(window.s);
-   if(action==="wechat-receipt")return {...window.calls.at(-1),status:"verified"};
+   if(action==="wechat-receipt"){
+    if(window.mode==="slow") {
+      window.queries.push(payload.operationId);
+      return structuredClone(window.result);
+    }
+    return {...window.calls.at(-1),status:"verified"};
+   }
    if(action!=="wechat-command")throw Error("unexpected");
    window.calls.push(structuredClone(payload));
    if(window.mode==="timeout")throw Error("timeout");
@@ -46,7 +53,10 @@ function setup(){
    if(window.mode==="mismatch")return {...payload,status:"verified",itemVersion:"wrong"};
    if(payload.action==="regenerate"){
     r.options=options.map(o=>({...o,bubbles:["新版"+o.key]}));r.optionsVersion="V2";
-    return structuredClone({...payload,options:r.options,optionsVersion:"V2",status:"verified"});
+    r.suggestionSource=window.mode==="slow"?"api":"dot";
+    window.result=structuredClone({...payload,options:r.options,optionsVersion:"V2",suggestionSource:r.suggestionSource,status:"verified"});
+    if(window.mode==="slow")throw Error("timeout");
+    return window.result;
    }
    if(payload.action==="profile"){r.profile={...r.profile,version:2,style:payload.style};return {...payload,status:"verified",profile:r.profile}}
    if(payload.action==="resume")Object.assign(r,{state:"open",itemVersion:"next"});
@@ -57,6 +67,43 @@ function setup(){
   }
   return stub(cmd,args);
  };
+}
+async function gestures(p,d,summary,tap,ctl,width){
+ const cdp=await p.context().newCDPSession(p);
+ async function drag(target,dx,dy=0,cancel=false){
+  const box=await target.first().boundingBox();
+  const x=box.x+Math.min(box.width*.25,50), y=box.y+box.height*.5;
+  const send=(type,t)=>cdp.send("Input.dispatchTouchEvent",{type,touchPoints:t==null?[]:[{x:x+t*dx,y:y+t*dy,id:1}]});
+  await send("touchStart",0);
+  for(const sample of [.19,.33,.72,1])await send("touchMove",sample);
+  await send(cancel?"touchCancel":"touchEnd");
+  await d.evaluateAll(nodes=>Promise.all(nodes.flatMap(n=>n.getAnimations().map(a=>a.finished.catch(()=>{})))));
+ }
+ const right=width*.45;
+ await drag(ctl("item"),right,8,true);
+ await drag(ctl("item"),34);
+ assert.equal(await ctl("item").count(),2);
+ await tap("item");
+ const chat=d.locator(".wx-messages");
+ assert.equal(await d.locator(".wx-out").count(),6);
+ assert.match(await d.innerText(),/前文 12 条/);
+ assert.match(await ctl("settings").innerText(),/本地规则/);
+ assert.match(await ctl("model").innerText(),/用模型生成/);
+ assert.ok(await chat.evaluate(el=>el.scrollTop>0));
+ await drag(chat,3,72);
+ await chat.waitFor();
+ await chat.evaluate(el=>el.scrollTop=0);
+ await tap("profile");
+ await drag(d.locator(".wx-form h3"),right,6);
+ await chat.waitFor();
+ assert.equal(await chat.evaluate(el=>el.scrollTop),0);
+ await drag(chat,right,12);
+ await d.locator(".wx-items").waitFor();
+ await tap("log");await tap("back");await d.locator(".wx-items").waitFor();
+ await drag(ctl("item"),right,12);
+ await d.waitFor({state:"detached"});
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
+ await summary.locator(".wx-account").first().tap();
 }
 async function test(width,platform){
  const p=await browser.newPage({viewport:{width,height:width===320?668:844},hasTouch:true,isMobile:true,locale:"zh-CN",deviceScaleFactor:1,serviceWorkers:"block"});
@@ -74,11 +121,17 @@ async function test(width,platform){
  await p.evaluate(()=>document.fonts.ready);
  await p.waitForTimeout(300);
  assert.equal(await summary.locator(".wx-account").count(),2);
+ assert.equal(await summary.locator(".wx-account img").count(),2);
+ assert.ok(await summary.locator(".wx-account img").evaluateAll(imgs=>imgs.every(img=>img.complete&&img.naturalWidth)));
+ await summary.locator('[data-todo="settings"]').waitFor();
  assert.doesNotMatch(await summary.innerText(),/小河|主号|副号|primary|secondary|第一版/);
  await shot("work");
  await summary.locator(".wx-account").first().tap();
+ assert.equal(await d.locator(".wx-open img").count(),2);
  await shot("list");
+ await gestures(p,d,summary,tap,ctl,width);
  await tap("item");
+ assert.equal(await d.locator(".wx-title img").count(),1);
  await shot("detail");
  assert.match(await d.innerText(),/语音转写内容/);
  assert.doesNotMatch(await d.innerText(),/另一份/);
@@ -95,7 +148,21 @@ async function test(width,platform){
  await tap("custom");await tap("voice");await p.waitForFunction(()=>document.querySelector('[data-field=reply]')?.value==="本机听写");
  await d.locator("textarea").fill("私人草稿\n第二句");
  await tap("back");await ctl("account").last().tap();await tap("item");
- assert.doesNotMatch(await d.innerText(),/私人草稿|第一版/);
+ assert.equal(await d.locator(".wx-title img").count(),0);
+ assert.doesNotMatch(await d.innerText(),/私人草稿|第一版|上次的方案|暂无可用推荐/);
+ assert.match(await d.innerText(),/疑似活动推广/);
+ assert.equal(await ctl("choose").count(),0);
+ assert.match(await ctl("model").innerText(),/生成建议/);
+ if(width===320){
+   await p.evaluate(()=>{window.mode="slow";window.queries=[]});
+   await tap("model");
+   await d.getByText("新版A",{exact:true}).waitFor({timeout:7000});
+   assert.match(await ctl("settings").innerText(),/API/);
+   const check=await p.evaluate(()=>({calls:window.calls,queries:window.queries}));
+   assert.equal(check.calls.length,1);assert.equal(check.calls[0].action,"regenerate");
+   assert.deepEqual(check.queries,[check.calls[0].operationId]);
+   await p.evaluate(()=>{window.mode="online";window.calls=[]});
+ }
  await tap("custom");assert.equal(await d.locator("textarea").inputValue(),"");
  await tap("back");await ctl("account").first().tap();await tap("item");
  assert.equal(await d.locator("textarea").inputValue(),"私人草稿\n第二句");
@@ -104,6 +171,7 @@ async function test(width,platform){
  await tap("again");await tap("direction");await ctl("direction").nth(3).tap();await tap("voice");
  await p.waitForFunction(()=>document.querySelector('[data-field=instruction]')?.value==="本机听写");
  await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
+ assert.match(await ctl("settings").innerText(),/Dot/);
  assert.equal((await p.evaluate(()=>window.calls[0].directions)).length,2);
  await tap("previous");await tap("choose");assert.ok(await ctl("send").isDisabled());
  await tap("edit");assert.match(await d.locator("textarea").inputValue(),/下午先看方案/);

@@ -49,7 +49,17 @@ def compose_snapshot(v2: Mapping, *, accounts=None, anchors=None, conversation_f
                 and str(supplied["messages"][-1].get("local_id"))==str(anchor["mid"])
                 and supplied["messages"][-1].get("create_time")==anchor["stamp"]):
             item["item_version"]=scoped_version(anchor,item)
-            item.update(_bound=True,messages=supplied["messages"],previous_own=supplied.get("previous_own",[]))
+            item.update(_bound=True,messages=supplied["messages"],previous_own=supplied.get("previous_own",[]),
+                        manual_priority=anchor.get("manual_priority"),avatar=supplied.get("avatar"))
+            history=supplied.get("context",[])
+            # Prior messages are display context, never part of the pending turn.
+            if isinstance(history,list) and all(isinstance(m,Mapping) and
+                    m.get("account")==anchor["account"] and m.get("target")==anchor["target"]
+                    and type(m.get("is_self")) is bool and type(m.get("create_time")) is int
+                    and 0<m["create_time"]<supplied["messages"][0]["create_time"] for m in history):
+                item.update(context=history[-12:],contextComplete=supplied.get("contextComplete") is True)
+            else:
+                issues.append("context_binding_mismatch")
             profile = profile_for(key) if profile_for else None
             if profile and profile.get("scope")==version_of(anchor["account"],anchor["target"]):
                 item.update(profile=profile,directions=profile.get("directions",[]))
@@ -145,7 +155,7 @@ class CommandGate:
                 return reply("unknown","readback_required")
             result=reply(status,value.get("reason",""))
             if status=="verified":
-                for field in ("options","optionsVersion","profile","profileVersion"):
+                for field in ("options","optionsVersion","profile","profileVersion","suggestionSource","attemptedRoutes"):
                     if field in value:
                         result["receipt"][field]=value[field]
             return result

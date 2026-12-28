@@ -15,7 +15,7 @@ export function installHorizontalTabSwipe(root: HTMLElement, canStart: () => boo
     suppress = false;
     if (ev.touches.length !== 1 || !canStart() || !(ev.target instanceof Element) ||
         ev.target.closest(excluded) || window.getSelection()?.type === "Range") return;
-    const area = ev.target.closest<HTMLElement>(".mobile-im-scroll,.wx-chat-filter-bar.is-mobile");
+    const area = ev.target.closest<HTMLElement>(".mobile-im-scroll,.wx-chat-filter-bar.is-mobile,.work-tabs");
     const screen = area?.closest<HTMLElement>(".mobile-im-shell[data-screen]");
     if (!area || !screen || !["work","messages"].includes(screen.dataset.screen ?? "")) return;
     const rail = screen.querySelector<HTMLElement>(screen.dataset.screen === "work" ? ".work-tabs" : ".wx-chat-filter-bar.is-mobile");
@@ -36,7 +36,9 @@ export function installHorizontalTabSwipe(root: HTMLElement, canStart: () => boo
     const dx = Math.abs(t.clientX - p.x), dy = Math.abs(t.clientY - p.y);
     if (!p.swipe) {
       if (Math.max(dx, dy) < 9) return;
-      if (dx < dy * 1.35 || !ev.cancelable) return reset();
+      // Accept a deliberate diagonal rail swipe. Keep a clear vertical drag
+      // with more than about 55 degrees of vertical dominance to scrolling.
+      if (dx < dy * .65 || !ev.cancelable) return reset();
       p.swipe = true;
     }
     if (ev.cancelable) ev.preventDefault();
@@ -51,7 +53,7 @@ export function installHorizontalTabSwipe(root: HTMLElement, canStart: () => boo
     if (ev.cancelable) ev.preventDefault();
     suppress = true;
     const dx = t.clientX - p.x;
-    if (Math.abs(dx) < Math.max(42, Math.abs(t.clientY - p.y) * 1.2)) return;
+    if (Math.abs(dx) < Math.max(42, Math.abs(t.clientY - p.y) * .6)) return;
     const tabs = [...p.rail.querySelectorAll<HTMLButtonElement>(
       "button[data-chat-filter]:enabled,button[data-work-tab]:enabled"
     )].filter(tab => tab.getAttribute("aria-disabled") !== "true");

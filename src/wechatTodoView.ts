@@ -2,6 +2,8 @@ import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {escapeHtml} from "./i18n";
 import {haptic} from "./ui/motion";
+import {installWechatBackSwipe} from "./wechatBackSwipe";
+import {openReplySettings,closeReplySettings} from "./wechatReplySettings";
 import type {WechatRole as Role, WechatTodoSnapshot as Snapshot, WechatTodoItem as Item, WechatTodoOption as Option, TodoAction as Action} from "./types";
 import {accountName, actions, checkedSnapshot, expires, imageData, itemsFor, keyOf, matches, presets, quality, ready, roles, validOptions, type Operation, type Receipt} from "./wechatTodo";
 
@@ -10,7 +12,7 @@ type Follow={key:string;name:string;text:string;due:number};
 type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>};
 type Cache={source:"none"|"sync"|"desk";snapshot?:Snapshot;local?:Partial<Local>};
 type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom";
-type Choice={options:Option[];version:string};
+type Choice={options:Option[];version:string;source?:Item["suggestionSource"]};
 const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{}});
 let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=false, reading=false;
 let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
@@ -18,6 +20,8 @@ let stamp=0, refreshTimer=0, saveTimer=0, draftQueue=Promise.resolve(true), firs
 let pending: {action:Action;body:Record<string,unknown>; key:string;name:string;recipient:string;version?:string}|undefined;
 let history:Choice[]=[], round=0, directions:string[]=[], zoom="", pinned=false;
 let priorPane:Pane="list", listTop=0, recording:{abort:()=>void}|undefined;
+let logOrigin:Pane|undefined, threadTop:number|undefined;
+const polling=new Set<string>();
 const time=(v?:number|null)=>v?new Date(v).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}):"时间待核对";
 const esc=(v:unknown)=>escapeHtml(String(v??""));
 const label=(r:Role)=>snapshot&&accountName(snapshot,r)|| (r==="unknown"?"归属待核对":"微信名未读到");
@@ -33,6 +37,19 @@ const can=(r:Item,action:Action)=>!!snapshot&&live&&!reading&&!busy&&!blocked(r)
 const stage=()=>!snapshot?"":quality(snapshot);
 const rows=()=>snapshot?itemsFor(snapshot,role):[];
 const fallback="未连接电脑，请在「我」中查看连接";
+function face(name:string,src?:string){
+  const data=imageData(src);
+  return `<i class="wx-face" aria-hidden="true">${esc([...name][0]||"？")}${data?`<img src="${data}" alt="">`:""}</i>`;
+}
+function avatar(s:Snapshot,r:Role){
+  return face(label(r),s.accounts.find(a=>a.accountRole===r)?.avatar);
+}
+function contact(r:Item){
+  return face(r.displayName||"",r.bindingComplete?r.avatar:undefined);
+}
+function hideBrokenAvatar(e:Event){
+  if(e.target instanceof HTMLImageElement && e.target.closest("i"))e.target.remove();
+}
 function status(){
   if(!snapshot)return reading?"正在读取待办":issue||fallback;
   if(stage()==="read_failed")return "读取失败 · 数量未知";
@@ -47,16 +64,17 @@ function accounts(){
   const list=roles.concat(s.items.some(r=>r.accountRole==="unknown")?["unknown"]:[]);
   return list.map(r=>{
     const items=itemsFor(s,r), count=items.filter(x=>x.state==="open").length;
-    const urgent=items.filter(i=>i.state==="open"&&Number(i.priority?.code)===0).length;
+    const urgent=items.filter(i=>!i.promotion&&i.state==="open"&&Number(i.priority?.code)===0).length;
+    const promos=items.filter(i=>i.promotion&&i.state==="open").length;
     const delayed=items.length-count;
-    const detail=[urgent?urgent+" 紧急":"",delayed?delayed+" 延后":"",!accountName(s,r)?"信息不完整":""].filter(Boolean).join(" · ");
-    return button("account",`<i>${esc([...label(r)][0])}</i><span>${esc(label(r))}${detail?`<small>${detail}</small>`:""}</span><strong>${count||(stage()==="complete"&&live?"0":"—")}</strong><b>›</b>`,`class="wx-account" data-role="${r}"`);
+    const detail=[urgent?urgent+" 紧急":"",delayed?delayed+" 延后":"",promos?promos+" 推广":"",!accountName(s,r)?"信息不完整":""].filter(Boolean).join(" · ");
+    return button("account",`${avatar(s,r)}<span>${esc(label(r))}${detail?`<small>${detail}</small>`:""}</span><strong>${count||(stage()==="complete"&&live?"0":"—")}</strong><b>›</b>`,`class="wx-account" data-role="${r}"`);
   }).join("");
 }
 function summary(){
   const n=user.follow.filter(f=>f.due<=Date.now()).length, un=user.log.filter(unresolved).length;
   const missing=snapshot?.items.filter(i=>i.bindingComplete!==true).length??0;
-  return `<div class="wx-top"><h3>微信待办</h3>${button("refresh",reading?"读取中…":"刷新",reading?"disabled":"")}</div>
+  return `<div class="wx-top"><h3>微信待办</h3>${button("settings","回复设置")}${button("refresh",reading?"读取中…":"刷新",reading?"disabled":"")}</div>
     <div class="wx-sub" role="status">${esc(status())}</div>
     ${missing?`<small class="wx-warn">${missing} 条待核对归属，暂不可操作</small>`:""}
     ${issue&&snapshot?`<p class="wx-warn">${esc(issue)}</p>`:""}
@@ -100,7 +118,10 @@ async function refresh(force=false){
   try{
     if(!loaded||force){
       const data=await local<Cache>("read");
-      if(!loaded)user={...blank(),...data.local};
+      if(!loaded){
+        user={...blank(),...data.local};
+        for(const op of user.log)watchGeneration(op);
+      }
       loaded=true;
       if(data.snapshot && (!snapshot||snapshot.sourceAtMs<data.snapshot.sourceAtMs))snapshot=checkedSnapshot(data.snapshot);
       if(!live)repaint();
@@ -110,6 +131,9 @@ async function refresh(force=false){
     const current=checkedSnapshot(await local<Snapshot>("cache",incoming));
     if(current.sourceAtMs!==incoming.sourceAtMs)throw Error("快照版本落后");
     snapshot=current;live=true;issue="";
+    void local("activity",{action:"sync",total:current.items.filter(i=>i.state==="open").length,
+      urgent:current.items.filter(i=>!i.promotion&&i.state==="open"&&Number(i.priority?.code)===0).length,
+      newCount:current.items.filter(i=>i.state==="open").length,live:true}).catch(()=>{});
     if(key && !row()){pending=undefined;history=[];selected="";message="待办有变化，请返回列表查看最新消息"}
     else if(row() && (row()?.optionsVersion??"")!==(history.at(-1)?.version??"")){
       history=originalChoices(row()!);round=0;selected="";pending=undefined;
@@ -129,6 +153,7 @@ export function bindWechatTodo(){
   const root=document.querySelector<HTMLElement>(".wechat-todo-section");
   if(!root){if(screen?.open)screen.close();clearTimeout(refreshTimer);return;}
   root.onclick=handle;
+  root.addEventListener("error",hideBrokenAvatar,true);
   if(first){
     first=false;
     document.addEventListener("visibilitychange",()=>{
@@ -147,10 +172,10 @@ function listBody(){
   const items=visibleItems();
   if(!items.length)return `<div class="wx-empty">${text||filter?"没有匹配项":stage()==="complete"&&live?"当前已全部处理完毕":"没有可显示的记录，数量待核对"}</div>`;
   return items.map((i,n)=>{
-    const state=i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.priority?.label||"优先级待核对";
+    const state=i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.promotion?"疑似推广":i.priority?.label||"优先级待核对";
     const extra=blocked(i)?"待核实":user.drafts[keyOf(i)]?.text?"草稿":"";
-    return `<article class="wx-row">${button("item",`<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
-      <small>${esc(i.topic||"待复核")}</small>
+    return `<article class="wx-row">${button("item",`${contact(i)}<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
+      <small>${esc(i.promotion?"推广消息 · 低优先级":i.topic||"待复核")}</small>
       <span class="wx-meta">${esc(time(i.waitingSinceMs))} · ${i.messages?.length||"—"} 条消息${i.messagesComplete===false?" · 内容不全":""}</span>`,`data-index="${n}" class="wx-open"`)}
       ${button("quick","•••",`data-index="${n}" aria-label="处理选项"`)}</article>`;
   }).join("");
@@ -158,7 +183,7 @@ function listBody(){
 function list(){
   const s=snapshot!;
   const tabs=roles.concat(s.items.some(i=>i.accountRole==="unknown")?["unknown"]:[]);
-  return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",esc(label(r))+" · "+(itemsFor(s,r).filter(i=>i.state==="open").length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
+  return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",avatar(s,r)+"<span>"+esc(label(r))+"</span> · "+(itemsFor(s,r).filter(i=>i.state==="open").length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
     <input aria-label="搜索联系人或消息" data-field="search" type="search" value="${esc(text)}" placeholder="搜索联系人、话题或消息">
     <div class="wx-line">${["","open","deferred"].map((f,i)=>button("filter",["全部","待回复","已延后"][i],`data-value="${f}" aria-pressed="${filter===f}"`)).join("")}${button("log","跟进记录")}</div></div>
     <div class="wx-scroll wx-items">${listBody()}</div>`;
@@ -167,34 +192,49 @@ function media(src?:string){
   const data=imageData(src);
   return data?button("zoom",`<img src="${data}" alt="查看图片" loading="lazy">`,'class="wx-photo"'):"";
 }
-function body(r:Item){
-  return `<div class="wx-scroll wx-messages" tabindex="0">
-    ${!r.messagesComplete?'<p class="wx-warn">本轮消息不完整，请在电脑查看</p>':""}
-    ${(r.messages??[]).map(m=>{
+function bubbles(messages:Item["messages"]){
+  return (messages??[]).map(m=>{
       const kind=({voice:m.text&&!m.text.includes("未转写")?"语音 · 转写":"语音 · 未转写",image:m.preview?"图片":"图片 · 原图不可见",video:"视频",sticker:"表情",file:"附件",text:""})[m.kind];
       return `${m.gapBefore?'<div class="wx-gap">前后间隔超过一小时</div>':""}<div class="wx-msg ${m.direction==="out"?"wx-out":""}">
         <time>${m.direction==="out"?"我 · ":""}${esc(time(m.atMs))}</time>
         <div>${kind?`<small>${esc(kind)}</small>`:""}${media(m.preview)}${esc(m.text)}${m.truncated?"…（内容有截断）":""}</div></div>`;
-    }).join("")||"<p>当前没有可读的原文</p>"}
+    }).join("");
+}
+function body(r:Item){
+  const prior=r.bindingComplete?r.context:undefined;
+  const info=prior?.length?`前文 ${prior.length} 条${r.contextComplete===false?" · 部分缺失":""}`:r.contextComplete?"没有更早的记录":"暂无可核实的前文";
+  return `<div class="wx-scroll wx-messages" tabindex="0">
+    ${bubbles(prior)}
+    <div class="wx-round"><small>${info}</small><b>本轮待回复</b></div>
+    ${r.promotion?'<small class="wx-promo">疑似活动推广 · 低优先级</small>':""}
+    ${!r.messagesComplete?'<p class="wx-warn">本轮消息不完整，请在电脑查看</p>':""}
+    ${bubbles(r.messages)||"<p>当前没有可读的原文</p>"}
   </div>`;
 }
-function originalChoices(r:Item){return validOptions(r.options??[])?[{options:r.options!,version:r.optionsVersion??""}]:[]}
+function originalChoices(r:Item){return validOptions(r.options??[])?[{options:r.options!,version:r.optionsVersion??"",source:r.suggestionSource}]:[]}
 function draft(){return user.drafts[key]??{text:"",instruction:""}}
 function choice(){return history[round]?.options.find(o=>o.key===selected)}
 function compose(r:Item){
   const old=round!==history.length-1;
   const c=choice(), owner=can(r,"send");
+  const current=history[round],source=current?.source;
+  const model=source==="dot"?"Dot":source==="api"?"API":source==="local"?"本地模型":source==="rules"?"本地规则":"";
+  const generate=can(r,"regenerate");
+  const waiting=user.log.find(op=>op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
   const disabled=!owner||!selectedOk;
   return `<div class="wx-replies">
     <div class="wx-line">${button("fold",pinned?"展开建议":"回复建议 ⌄")}
+      ${button("settings",model?model+" ›":"回复设置 ›",'aria-label="回复设置'+(model?"，来源 "+model:"")+'"')}
+      ${button("again","换一组 ↻",generate?"":"disabled")}</div>
+    ${!pinned&&(history.length>1||source==="rules")?`<div class="wx-line wx-versions">
       ${history.length>1?button("previous","‹",`aria-label="上一组" ${!round?"disabled":""}`)+`<small>${round+1}/${history.length}</small>`+button("next","›",`aria-label="下一组" ${old?"":"disabled"}`):""}
-      ${button("again","换一组 ↻",can(r,"regenerate")?"":"disabled")}</div>
-    ${pinned?"":`<div class="wx-choices">${["A","B","C"].map((letter,i)=>{
-      const o=history[round]?.options[i];
-      return button("choose",`<b>${letter}</b><span>${o?o.bubbles.map(b=>`<span>${esc(b)}</span>`).join(""):"暂无可用推荐"}</span>
-        ${o?.sticker?`<img src="${imageData(o.sticker.preview)}" alt="附带表情包">`:""}`,`class="wx-choice" data-choice="${letter}" aria-pressed="${selected===letter}" ${o?"":"disabled"}`);
-    }).join("")}
+      ${source==="rules"?button("model","用模型生成",generate?"":"disabled"):""}
+    </div>`:""}
+    ${pinned?"":`<div class="wx-choices">${current?current.options.map(o=>{
+      return button("choose",`<b>${o.key}</b><span>${o.bubbles.map(b=>`<span>${esc(b)}</span>`).join("")}</span>
+        ${o.sticker?`<img src="${imageData(o.sticker.preview)}" alt="附带表情包">`:""}`,`class="wx-choice" data-choice="${o.key}" aria-pressed="${selected===o.key}"`);
+    }).join(""):`<div class="wx-generate"><small>${waiting?polling.has(waiting.operationId)?"正在等待电脑返回建议":"请在记录中核对生成结果":!live?"连接电脑后可生成":!r.messagesComplete?"本轮消息不完整":!generate?"暂不可生成，请刷新核对":r.promotion?"推广消息，可按需生成":"结合聊天记录起草回复"}</small>${button("model","生成建议",generate?"":"disabled")}</div>`}
     ${button("custom",`<b>D</b><span>${draft().text&&selected!=="D"?esc(draft().text):"自己回复"}</span>`,`class="wx-choice" aria-pressed="${selected==="D"}"`)}
     </div>` }
     ${selected==="D"?`<div class="wx-field">${input("reply",draft().text,"输入回复，换行分气泡")}${button("voice","语音",'aria-label="语音输入回复"')}</div>`:
@@ -257,19 +297,20 @@ function logBody(){
 }
 function paint(keep=false){
   if(!screen?.open)return;
-  const r=row(), oldScroll=keep?screen.querySelector(".wx-scroll")?.scrollTop:undefined;
+  const r=row(), oldScroll=keep&&screen.dataset.pane===pane?screen.querySelector(".wx-scroll")?.scrollTop:undefined;
+  screen.dataset.pane=pane;
   const choiceScroll=keep?screen.querySelector(".wx-choices")?.scrollTop:undefined;
   const stale=!r&&pane!=="log"&&pane!=="list";
   const title=pane==="log"?"跟进与记录":pane==="list"?"微信待办":r?.displayName||"待办已更新";
   const detail=r&&pane!=="log"&&pane!=="list";
-  screen.innerHTML=`<header>${button("back","‹",'aria-label="返回"')}<span><strong>${esc(title)}</strong>
-    <small>${esc(detail?label(role)+" · "+(rows().findIndex(i=>keyOf(i)===key)+1)+" / "+rows().length:status())}</small></span>${button("close","×",'aria-label="关闭"')}</header>
-    <div class="wx-hint" role="status" aria-live="polite">${esc(busy?"正在核对操作…":message||storageIssue||issue||(stage()!=="complete"||!live?status():""))}</div>
+  screen.innerHTML=`<header>${button("back","‹",'aria-label="返回"')}<div class="wx-title">${detail?contact(r):""}<span><strong>${esc(title)}</strong>
+    <small>${esc(detail?label(role)+" · "+(rows().findIndex(i=>keyOf(i)===key)+1)+" / "+rows().length:status())}</small></span></div>${button("close","×",'aria-label="关闭"')}</header>
+    <div class="wx-hint" role="status" aria-live="polite">${esc(busy?(user.log[0]?.action==="regenerate"?"正在生成回复建议…":"正在核对操作…"):message||storageIssue||issue||(stage()!=="complete"||!live?status():""))}</div>
     ${pane==="log"?logBody():pane==="zoom"&&zoom&&!stale?`<div class="wx-scroll wx-large">${button("cancel",`<img src="${zoom}" alt="放大预览">`)}</div>`:
       stale||stage()==="read_failed"||!snapshot?`<div class="wx-scroll wx-empty">当前记录无法核实，请刷新后重新选择。${button("refresh","刷新")}</div>`:
       pane==="list"?list():details(r!)}`;
   const scroll=screen.querySelector<HTMLElement>(".wx-scroll");
-  if(scroll)scroll.scrollTop=oldScroll??(pane==="list"?listTop:pane==="detail"?scroll.scrollHeight:0);
+  if(scroll)scroll.scrollTop=oldScroll??(pane==="list"?listTop:pane==="detail"?threadTop??scroll.scrollHeight:0);
   const choices=screen.querySelector<HTMLElement>(".wx-choices");
   if(choices&&choiceScroll!=null)choices.scrollTop=choiceScroll;
   if(busy)screen.querySelectorAll<HTMLButtonElement>("button:not([data-todo=close])").forEach(b=>b.disabled=true);
@@ -280,6 +321,10 @@ function show(next:Pane){
     screen.className="wx-todo";
     screen.setAttribute("aria-label","微信待办工作台");
     document.body.append(screen);
+    screen.addEventListener("error",hideBrokenAvatar,true);
+    installWechatBackSwipe(screen,()=>!busy&&!!screen?.open&&!recording,()=>{
+      if(wechatBack())haptic("selection");
+    });
     screen.oncancel=e=>{e.preventDefault();wechatBack()};
     screen.onclick=handle;
     screen.oninput=e=>{
@@ -298,23 +343,33 @@ function show(next:Pane){
         if(send)send.disabled=!row()||!can(row()!,"send")||!d.text.trim();
       }
     };
-    screen.onclose=()=>{recording?.abort();screen?.remove();screen=undefined;void flushDraft();pending=undefined;zoom=""};
+    screen.onclose=e=>{
+      const closed=e.currentTarget as HTMLDialogElement;
+      closed.remove();
+      if(screen!==closed)return;
+      recording?.abort();screen=undefined;void flushDraft();pending=undefined;zoom="";
+    };
     screen.showModal();
   }
   recording?.abort();recording=undefined;
+  if(pane==="detail"&&next!=="detail")threadTop=screen.querySelector(".wx-messages")?.scrollTop;
+  if(pane==="list"&&next!=="list")listTop=screen.querySelector(".wx-items")?.scrollTop??0;
   pane=next;paint();
 }
 async function flushDraft(){if(saveTimer){saveTimer=0;await save()}}
 function pick(r:Item){
+  threadTop=undefined;
   key=keyOf(r);role=r.accountRole;history=originalChoices(r);round=0;
   selected=draft().text?"D":"";directions=[];pending=undefined;pinned=false;
   show("detail");
 }
 export function wechatBack(){
+  if(closeReplySettings())return true;
   if(!screen?.open)return false;
   if(busy)return true;
   message="";
-  if(pane==="list"||pane==="log"&&!key)screen.close();
+  if(pane==="log"&&logOrigin==="list")show("list");
+  else if(pane==="list"||pane==="log"&&!key)screen.close();
   else if(pane==="zoom"){zoom="";show(priorPane)}
   else if(pane==="detail"||!row()){pending=undefined;key="";show("list")}
   else {pending=undefined;show("detail")}
@@ -352,21 +407,68 @@ function check(r:Item,action:Action,data:Record<string,unknown>={}){
   pending={action,body:structuredClone(data),key,name:label(role),recipient:r.displayName!,version:r.optionsVersion};
   show("confirm");
 }
+// Model calls can outlive the 12 s foreground request. Query the original id
+// for at most a minute; never resubmit or apply a result to another card.
+function watchGeneration(op:Operation){
+  if(op.action!=="regenerate"||!unresolved(op)||polling.has(op.operationId))return;
+  const expiresAt=op.createdAtMs+60000;
+  if(!(expiresAt>Date.now()))return;
+  polling.add(op.operationId);
+  async function checkReceipt(){
+    if(!unresolved(op)||!user.log.includes(op)||Date.now()>expiresAt){
+      polling.delete(op.operationId);
+      if(unresolved(op)&&sameCard(op)){
+        message="未收到生成结果，请在记录中查询原操作";
+        repaint();
+      }
+      return;
+    }
+    if(!busy&&!document.hidden){
+      let response:Receipt|undefined;
+      try{response=await remote<Receipt>("receipt",{operationId:op.operationId})}
+      catch{/* Keep the original operation pending until the readback deadline. */}
+      if(!busy&&unresolved(op)&&response&&matches(op,response)&&response.status!=="unknown"){
+        polling.delete(op.operationId);
+        if(sameCard(op)&&screen?.open&&pane==="detail"&&!screen.querySelector("textarea:focus")){
+          await finish(op,response);
+          repaint();
+        }else{
+          op.status=response.status;
+          await save();
+          await refresh();
+        }
+        return;
+      }
+    }
+    window.setTimeout(checkReceipt,3000);
+  }
+  window.setTimeout(checkReceipt,3000);
+}
+function sameCard(op:Operation){
+  const r=row();
+  return r&&r.itemVersion===op.itemVersion&&r.rowKey===op.rowKey&&r.accountRole===op.accountRole;
+}
 async function finish(op:Operation,res:Receipt|undefined){
   const result=matches(op,res!)?res:undefined;
   op.status=result?.status??"unknown";
-  const target=row(), same=target&&target.itemVersion===op.itemVersion&&target.rowKey===op.rowKey&&target.accountRole===op.accountRole;
+  const target=row();
   message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
-  if(op.status==="verified" && same && result){
+  if(op.status==="unknown"&&op.action==="regenerate"){
+    watchGeneration(op);
+    if(polling.has(op.operationId))message="正在等待生成结果，会自动查询原操作";
+  }
+  if(op.status==="verified" && target && sameCard(op) && result){
     if(op.action==="regenerate"){
       if(!result.optionsVersion||!validOptions(result.options??[])){
         message="未收到完整的新建议，保留原稿";
       }else{
         target.options=result.options;target.optionsVersion=result.optionsVersion;
-        history.push({options:result.options!,version:result.optionsVersion});
+        target.suggestionSource=result.suggestionSource;
+        if(history.at(-1)?.version!==result.optionsVersion)
+          history.push({options:result.options!,version:result.optionsVersion,source:result.suggestionSource});
         history=history.slice(-6);round=history.length-1;selected="";pinned=false;
         for(const d of directions)user.directions[d]=(user.directions[d]??0)+1;
-        message="已更新建议，可切回上一组";
+        message=history.length>1?"已更新建议，可切回上一组":"回复建议已生成";
       }
     }else if(op.action==="profile"){
       if(result.profile)target.profile=result.profile;
@@ -419,6 +521,7 @@ async function click(b:HTMLButtonElement){
   message="";
   switch(id){
     case "refresh":await refresh(true);return;
+    case "settings":void openReplySettings();return;
     case "connect":document.querySelector<HTMLButtonElement>('[data-mobile-tab="me"]')?.click();return;
     case "back":case "cancel":wechatBack();return;
     case "close":screen?.close();return;
@@ -429,10 +532,9 @@ async function click(b:HTMLButtonElement){
     case "filter":filter=value;listTop=0;show("list");return;
     case "item":case "quick":{
       const item=visibleItems()[i];if(!item)return;
-      listTop=screen?.querySelector(".wx-items")?.scrollTop??0;
       pick(item);if(id==="quick"){pinned=true;paint()}return;
     }
-    case "log":if(!screen?.open)key="";show("log");return;
+    case "log":logOrigin=screen?.open?pane:undefined;if(!logOrigin)key="";show("log");return;
     case "finish":user.follow.splice(i,1);await save();repaint();return;
     case "lookup":{
       const op=user.log[i];if(!op||!unresolved(op))return;
@@ -465,13 +567,13 @@ async function click(b:HTMLButtonElement){
     case "fold":pinned=!pinned;paint(true);return;
     case "previous":case "next":round+=id==="previous"?-1:1;selected="";paint(true);return;
     case "again":directions=[];show("again");return;
+    case "model":directions=[];await submit(r,"regenerate",{directions:[],instruction:""});return;
     case "direction":{
       if(directions.includes(value))directions=directions.filter(d=>d!==value);else directions.push(value);
       b.setAttribute("aria-pressed",String(directions.includes(value)));haptic("selection");return;
     }
     case "generate":{
       const instruction=field("instruction");
-      if(!directions.length&&!instruction)return notify("请选择方向或输入要求");
       await submit(r,"regenerate",{directions,instruction});return;
     }
     case "profile":case "follow":case "defer":show(id);return;

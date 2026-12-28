@@ -30,8 +30,9 @@ export function checkedSnapshot(raw:Snapshot):Snapshot {
        typeof row.itemVersion!=="string" || !["open","deferred"].includes(row.state) ||
        row.displayName!=null&&typeof row.displayName!=="string" ||
        row.topic!=null&&typeof row.topic!=="string" ||
-       row.messages!=null && (!Array.isArray(row.messages)||!row.messages.every(m=>m &&
-         typeof m.text==="string" && typeof m.kind==="string" && ["in","out"].includes(m.direction))) ||
+       [row.messages,row.context].some(list=>list!=null && (!Array.isArray(list)||!list.every(m=>m &&
+         typeof m.text==="string" && typeof m.kind==="string" && ["in","out"].includes(m.direction)))) ||
+       row.promotion!=null && typeof row.promotion!=="boolean" ||
        row.profile!=null&&(!Array.isArray(row.profile.memory)||!Number.isInteger(row.profile.version) ||
          typeof row.profile.style!=="string" || typeof row.profile.intimacy!=="string" ||
          row.profile.evidence!=null&&!Array.isArray(row.profile.evidence))) invalid();
@@ -60,6 +61,7 @@ export function keyOf(r:Item) {return JSON.stringify([r.accountRole,r.rowKey,r.i
 export function itemsFor(s:Snapshot,role:WechatRole) {
   return s.items.filter(r=>r.accountRole===role).sort((a,b)=>
     Number(a.state==="deferred")-Number(b.state==="deferred")||
+    Number(!!a.promotion)-Number(!!b.promotion)||
     Number(a.priority?.code??5)-Number(b.priority?.code??5)||(a.waitingSinceMs??0)-(b.waitingSinceMs??0));
 }
 export function ready(s:Snapshot,r:Item,action:TodoAction){
@@ -74,7 +76,7 @@ export interface Operation {
   operationId:string;action:TodoAction;accountRole:WechatRole;rowKey:string;itemVersion:string;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
 }
-export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"]};
+export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};
 export function matches(op:Operation,receipt:Receipt) {
   return receipt?.operationId===op.operationId && receipt.action===op.action &&
     receipt.rowKey===op.rowKey && receipt.itemVersion===op.itemVersion && receipt.accountRole===op.accountRole &&

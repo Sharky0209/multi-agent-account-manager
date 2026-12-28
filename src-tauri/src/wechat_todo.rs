@@ -7,11 +7,33 @@ use crate::sync_bundle::{decrypt_sync_event_json, encrypt_sync_event_json};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{path::Path, sync::Arc};
+use std::{io::Write, path::Path, process::{Command, Stdio}, sync::Arc};
+#[cfg(mobile)]
+use std::sync::atomic::AtomicU64;
+#[cfg(mobile)]
+use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, State};
 
 const MAX_BYTES: usize = 1_450_000; // encrypted event must fit the 2 MiB server limit
 pub(crate) const CACHE_ERROR: &str = "微信待办缓存不可用";
+#[cfg(mobile)]
+static LAST_TODO_NOTIFICATION: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(mobile)]
+fn notify_todo_change(app: &AppHandle, snapshot: &Value) {
+  use tauri_plugin_notification::NotificationExt;
+  if snapshot["completeness"] != "complete" { return; }
+  let Some(stamp)=snapshot["sourceAtMs"].as_u64() else { return; };
+  let previous=LAST_TODO_NOTIFICATION.swap(stamp, Ordering::Relaxed);
+  if previous==0 || stamp<=previous { return; }
+  let counts=&snapshot["counts"];
+  let total=counts["total"].as_u64().unwrap_or(0);
+  let primary=counts["by_role"]["primary"].as_u64().unwrap_or(0);
+  let secondary=counts["by_role"]["secondary"].as_u64().unwrap_or(0);
+  let _=app.notification().builder().title("Sharky 微信待办").body(format!("有新的待回复记录 · 共 {total} 条（主号 {primary} / 副号 {secondary}）")).show();
+}
+#[cfg(not(mobile))]
+fn notify_todo_change(_app: &AppHandle, _snapshot: &Value) {}
 
 fn configured(c: &WebDavConfig) -> bool {
   c.provider == CloudSyncProvider::SelfHosted
@@ -20,6 +42,21 @@ fn configured(c: &WebDavConfig) -> bool {
     && !c.sync_device_id.is_empty()
     && !c.url.is_empty()
     && c.sync_passphrase.trim().chars().count() >= 4
+}
+
+fn reply_settings(action: &str, payload: Option<&Value>) -> Result<Value, String> {
+  let python=std::env::var("SHARKY_PYTHON").unwrap_or_else(|_| r"C:\Users\shark\AppData\Local\Programs\Python\Python312\python.exe".into());
+  let script=std::env::var("SHARKY_REPLY_SETTINGS_SCRIPT").unwrap_or_else(|_| r"D:\SharkyPet-Recover-20261220\wechat-assistant\reply_settings.py".into());
+  let mut command=Command::new(python);command.args(["-B",script.as_str()]).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+  #[cfg(windows)] { use std::os::windows::process::CommandExt; command.creation_flags(0x08000000); }
+  let mut child=command.spawn().map_err(|_| "回复设置服务不可用")?;
+  let mut body=serde_json::Map::new();body.insert("action".into(),json!(action));
+  if let Some(p)=payload { if let Some(obj)=p.as_object(){for (k,v) in obj {body.insert(k.clone(),v.clone());}} }
+  if let Some(stdin)=child.stdin.as_mut(){stdin.write_all(serde_json::to_string(&body).unwrap().as_bytes()).map_err(|_| "回复设置请求失败")?;}
+  let output=child.wait_with_output().map_err(|_| "回复设置服务不可用")?;
+  let value:Value=serde_json::from_slice(&output.stdout).map_err(|_| "回复设置返回异常")?;
+  if !output.status.success() || value["ok"]!=true {return Err(value["error"].as_str().unwrap_or("回复设置保存失败").into())}
+  Ok(value)
 }
 
 fn checked_source(s: &Value, now: u64) -> Result<u64, String> {
@@ -182,6 +219,77 @@ async fn desk_cache(app: &AppHandle, dir: &Path) -> Result<Option<Cache>, String
   Cache::open(dir, format!("wechat-desk-v1:{id}"), token.to_owned()).map(Some)
 }
 
+fn private_brain_text(raw: &str) -> bool {
+  let text = raw.to_ascii_lowercase();
+  if ["身份证","证件号","银行卡","密码","登录码","动态码","验证码","核销码","授权码",
+      "病历号","家庭住址","详细地址","手机号","联系方式","微信号","收件地址","含私密信息",
+      "api key","api_key","api-key","apikey","token","bearer ","sk-","https://","http://",
+      "www.","wxid_","@","＠"].iter().any(|s| text.contains(*s)) {
+    return true;
+  }
+  let mut digits = 0;
+  for ch in text.chars() {
+    if ch.is_numeric() {
+      digits += 1;
+      if digits >= 7 { return true; }
+    } else if ch != '-' && !ch.is_whitespace() {
+      digits = 0;
+    }
+  }
+  false
+}
+
+fn brain_message(m: &Value) -> Option<Value> {
+  let text = m["text"].as_str()?.trim();
+  if m["masked"] == true || m["truncated"] == true || text.is_empty() || private_brain_text(text)
+    || !matches!(m["direction"].as_str(), Some("in" | "out"))
+    || !matches!(m["kind"].as_str(), Some("text" | "voice"))
+    || text.contains("未转写")
+  {
+    return None;
+  }
+  Some(json!({"direction":m["direction"], "text":text}))
+}
+
+fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
+  let snapshot = &data["snapshot"];
+  let stamp = checked_source(snapshot, now)?;
+  let fresh = data["host"] == "paired" && snapshot["contract"] == "wechat-todo/v3"
+    && snapshot["completeness"] == "complete" && snapshot["isCurrent"] == true
+    && snapshot["countsComplete"] == true && stamp <= now && now - stamp < 60_000
+    && snapshot["expiresAtMs"].as_u64().is_some_and(|v| v > now)
+    && snapshot["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate"));
+  if !fresh { return Err("待办已过期或未开放生成，请刷新".into()); }
+  let role = p["accountRole"].as_str().filter(|r| matches!(*r,"primary"|"secondary")).ok_or("账号归属异常")?;
+  let item = snapshot["items"].as_array().and_then(|items| items.iter().find(|r| {
+    r["rowKey"] == p["rowKey"] && r["itemVersion"] == p["itemVersion"] && r["accountRole"] == role
+  })).ok_or("待办已变化，请刷新后重试")?;
+  if item["state"] != "open" || item["bindingComplete"] != true || item["messagesComplete"] != true {
+    return Err("当前待办不可生成".into());
+  }
+  let messages = item["messages"].as_array().filter(|m| !m.is_empty()).ok_or("缺少待回复消息")?;
+  let current = messages.iter().map(brain_message).collect::<Option<Vec<_>>>()
+    .filter(|items| items.iter().all(|m| m["direction"] == "in"))
+    .ok_or("本轮包含私密或无法读取的消息")?;
+  let history = item["context"].as_array().map(Vec::as_slice).unwrap_or_default();
+  let recent: Vec<_> = history[history.len().saturating_sub(6)..].iter().filter_map(brain_message).collect();
+  let directions = p["directions"].as_array().ok_or("方向格式异常")?;
+  let instruction = p["instruction"].as_str().ok_or("生成要求格式异常")?.trim();
+  if directions.len() > 12 || directions.iter().any(|v| v.as_str().is_none_or(|d| {
+    !matches!(d,"更简短"|"更热情"|"更冷淡克制"|"更幽默"|"更正式"|"更亲昵"|"追问推进"|
+      "答应下来"|"委婉拒绝"|"拖延一下"|"换个话题"|"带表情包感")
+  })) || instruction.chars().count() > 240 || private_brain_text(instruction) {
+    return Err("请核对生成方向或移除私密信息".into());
+  }
+  let style = |key: &str| item["profile"][key].as_str().filter(|v| !private_brain_text(v)).unwrap_or("");
+  let prompt = json!({
+    "context":recent,"current":current,"style":style("style"),"relationship":style("intimacy"),
+    "directions":directions,"instruction":instruction
+  }).to_string();
+  if prompt.chars().count() > 10_500 { return Err("本轮消息过长，请手动回复".into()); }
+  Ok(prompt)
+}
+
 #[tauri::command]
 pub async fn wechat_todo_local(
   app: AppHandle,
@@ -193,6 +301,9 @@ pub async fn wechat_todo_local(
   if webview.label() != "manager" {
     return Err("仅限工作台".into());
   }
+  if action == "brain-status" {
+    return Ok(mgr.wechat_brain_status().await);
+  }
   let dir = mgr.app_data_dir().await;
   let cfg = mgr.inner.lock().await.store.settings.webdav.clone();
   #[cfg(mobile)]
@@ -203,6 +314,12 @@ pub async fn wechat_todo_local(
     None
   };
   match action.as_str() {
+    "activity" => {
+      #[cfg(mobile)] { return crate::platform::mobile::wechat_activity(&app,&payload.unwrap_or(json!({}))).await; }
+      #[cfg(not(mobile))] { let _=payload; return Ok(json!({"enabled":false,"authorized":false})); }
+    }
+    "reply-settings" => reply_settings("read",None),
+    "save-reply-settings" => reply_settings("update",payload.as_ref()),
     "read" => {
       let mut data = json!({"source":"none","local":{}});
       if let Some(cache) = &desk {
@@ -226,6 +343,7 @@ pub async fn wechat_todo_local(
       let snapshot = payload.ok_or("缺少快照")?;
       let cache = desk.ok_or("等待电脑绑定")?;
       cache.accept("desk", "paired", &snapshot)?;
+      notify_todo_change(&app, &snapshot);
       Ok(cache.read("desk")?.ok_or(CACHE_ERROR)?["snapshot"].clone())
     }
     "save" => {
@@ -237,6 +355,14 @@ pub async fn wechat_todo_local(
         .ok_or("尚未绑定，草稿仅在本次打开时保留")?
         .save("local", &local)?;
       Ok(json!(true))
+    }
+    "brain" => {
+      let cache = desk.ok_or("等待电脑绑定")?;
+      let payload = payload.ok_or("缺少内置大脑请求")?;
+      let data = cache.read("desk")?.ok_or(CACHE_ERROR)?;
+      let prompt = brain_prompt(&data, &payload, now_ms())?;
+      let options = mgr.generate_local_brain_options(&prompt).await?;
+      Ok(json!({"options":options}))
     }
     _ => Err("不支持的本机操作".into()),
   }
@@ -342,6 +468,38 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn brain_prompt_only_uses_same_bound_turn_and_six_prior_messages() {
+    let p=json!({"rowKey":"primary:P1","itemVersion":"v1","accountRole":"primary","directions":[],"instruction":""});
+    let history: Vec<_>=(0..9).map(|i|json!({"direction":"out","kind":"text","text":format!("前文{i}")})).collect();
+    let messages: Vec<_>=(0..13).map(|i|json!({"direction":"in","kind":"text","text":format!("本轮{i}")})).collect();
+    let mut data=json!({"host":"paired","snapshot":{
+      "contract":"wechat-todo/v3","completeness":"complete","countsComplete":true,"isCurrent":true,
+      "enabledActions":["regenerate"],"sourceAtMs":100,"expiresAtMs":100000,
+      "items":[{"rowKey":"primary:P1","itemVersion":"v1","accountRole":"primary","state":"open",
+        "displayName":"隐去昵称","bindingComplete":true,"messagesComplete":true,"context":history,"messages":messages,
+        "profile":{"style":"自然","memory":["不带入存档"]}}]
+    }});
+    let prompt=brain_prompt(&data,&p,101).unwrap();
+    let v:Value=serde_json::from_str(&prompt).unwrap();
+    assert_eq!(v["context"].as_array().unwrap().len(),6);
+    assert_eq!(v["context"][0]["text"],"前文3");
+    assert_eq!(v["current"].as_array().unwrap().len(),13);
+    assert_eq!(v["style"],"自然");
+    assert!(!prompt.contains("隐去昵称") && !prompt.contains("不带入存档"));
+    assert!(brain_prompt(&data,&p,60100).is_err());
+    for (field,wrong) in [("rowKey","primary:P2"),("accountRole","secondary"),("itemVersion","old"),("instruction","密码")] {
+      let mut bad=p.clone();
+      bad[field]=json!(wrong);
+      assert!(brain_prompt(&data,&bad,101).is_err());
+    }
+    data["snapshot"]["items"][0]["messages"][0]["masked"]=json!(true);
+    assert!(brain_prompt(&data,&p,101).is_err());
+    data["snapshot"]["items"][0]["messages"][0]["masked"]=json!(false);
+    data["snapshot"]["enabledActions"]=json!([]);
+    assert!(brain_prompt(&data,&p,101).is_err());
+  }
   #[test]
   fn ordered_private_snapshot_survives_reopen() {
     let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());

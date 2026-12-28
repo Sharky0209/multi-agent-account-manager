@@ -39,6 +39,7 @@ targets:
         NSMicrophoneUsageDescription: 用于在 AI 助手页面中进行实时语音对话
         UILaunchScreen: {}
         UIRequiredDeviceCapabilities: [arm64, metal]
+        NSSupportsLiveActivities: true
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft
@@ -72,6 +73,31 @@ targets:
       - sdk: WebKit.framework
       - sdk: Network.framework
       - sdk: AVFoundation.framework
+      - sdk: ActivityKit.framework
+        weak: true
       - sdk: CoreFoundation.framework
       - sdk: SystemConfiguration.framework
       - sdk: libresolv.tbd
+      - target: SharkyLiveActivity
+        embed: true
+  SharkyLiveActivity:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.1"
+    sources:
+      - path: Widget
+    info:
+      path: Widget/Info.plist
+      properties:
+        CFBundleDisplayName: Sharky Live
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).SharkyLiveActivityBundle
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.ldjx.accountmanager.widget
+        SWIFT_VERSION: "5.9"
+        IPHONEOS_DEPLOYMENT_TARGET: "16.1"
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework

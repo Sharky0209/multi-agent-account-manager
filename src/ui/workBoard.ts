@@ -79,11 +79,13 @@ export function workChooser(group:string,id:string,revision:number) {
 const date=(v:number)=>new Date(v).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"});
 function renderDesktop(task:DeskTask){
   const wait=pending(task);
+  const state=!task.operationId && typeof task.sourceState==="string" && /^[\u4e00-\u9fff]{2,12}$/.test(task.sourceState)
+    ? task.sourceState : handoffStatusLabel(task.status);
   const summary=task.operationId?'<details><summary>查看进度</summary>'+escapeHtml(task.resultSummary||"等待确认")+'<small>'+escapeHtml(task.operationId)+'</small></details>':
     wait?'<button type="button" class="desk-state" data-query-desktop="'+escapeHtml(task.id)+'">结果待核对 · 查询原任务</button>':
     task.canDelegate?workChooser("",task.id,task.updatedAtMs):"";
   return '<article><div class="work-computer"><strong>'+escapeHtml(task.title)+'</strong><small>'+
-    escapeHtml(["电脑",task.source,task.owner,handoffStatusLabel(task.status),date(task.updatedAtMs)].filter(Boolean).join(" · "))+
+    escapeHtml(["电脑",task.source,task.owner,state,date(task.updatedAtMs)].filter(Boolean).join(" · "))+
     '</small></div>'+summary+'</article>';
 }
 
@@ -106,9 +108,14 @@ export function bindWorkBoard(state:ManagerSnapshot,tab:number,save:Save){
   });
   const list=document.querySelector<HTMLElement>("[data-desk-list]");
   if(list){
-    const open=new Set([...list.querySelectorAll("details[open] small")].map(el=>el.textContent));
-    list.innerHTML=rows.map(renderDesktop).join("");
-    for(const details of list.querySelectorAll("details"))if(open.has(details.querySelector("small")?.textContent||""))details.open=true;
+    const expanded=list.querySelector<HTMLDetailsElement>("[data-more-work]")?.open;
+    const open=new Set([...list.querySelectorAll("article details[open] small")].map(el=>el.textContent));
+    // A desktop can contribute over 100 rows. Keep the WeChat accounts in reach.
+    const first=rows.slice(0,2).map(renderDesktop).join("");
+    const more=rows.length>2?'<details data-more-work'+(expanded?' open':'')+'><summary>其余 '+
+      (rows.length-2)+' 条电脑任务</summary>'+rows.slice(2).map(renderDesktop).join("")+'</details>':"";
+    list.innerHTML=first+more;
+    for(const details of list.querySelectorAll<HTMLDetailsElement>("article details"))if(open.has(details.querySelector("small")?.textContent||""))details.open=true;
     const empty=document.querySelector<HTMLElement>("[data-work-empty]");
     if(empty){
       empty.hidden=rows.length>0;

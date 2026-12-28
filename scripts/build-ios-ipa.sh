@@ -21,6 +21,8 @@ PROJECT_DIR="$OUT_DIR/Project"
 LIB_SRC="$ROOT_DIR/src-tauri/target/aarch64-apple-ios/release/libmulti_agent_account_manager_lib.a"
 LIB_DST_DIR="$PROJECT_DIR/Externals/arm64/release"
 mkdir -p "$LIB_DST_DIR" "$PROJECT_DIR/Sources" "$PROJECT_DIR/assets"
+mkdir -p "$PROJECT_DIR/Widget"
+cp -f "$ROOT_DIR/src-tauri/ios-widget/SharkyLiveActivity.swift" "$PROJECT_DIR/Widget/SharkyLiveActivity.swift"
 cp -f "$LIB_SRC" "$LIB_DST_DIR/libapp.a"
 cp -f "$ROOT_DIR/scripts/ios-unsigned.yml" "$PROJECT_DIR/project.yml"
 cat > "$PROJECT_DIR/Sources/main.mm" <<'MAIN'

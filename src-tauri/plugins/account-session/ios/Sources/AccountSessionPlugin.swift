@@ -1,5 +1,6 @@
 import CoreLocation
 import AuthenticationServices
+import ActivityKit
 import Foundation
 import Security
 import Tauri
@@ -31,6 +32,16 @@ enum AccountSessionLanguage {
       .replacingOccurrences(of: "小豆", with: "Xiaodou")
       .replacingOccurrences(of: "已登录账号", with: "Signed-in account")
   }
+}
+
+@available(iOS 16.1, *)
+struct SharkyTodoAttributes: ActivityAttributes {
+  struct ContentState: Codable, Hashable {
+    var total: Int
+    var urgent: Int
+    var updatedAtMs: Int64
+  }
+  var title: String
 }
 
 private struct UiLanguageArgs: Decodable {
@@ -220,6 +231,26 @@ public class AccountSessionPlugin: Plugin {
         else { invoke.reject("无法访问钥匙串"); return }
       invoke.resolve(LinkData(action:args.action,value:result))
     } catch { invoke.reject("无效请求") }
+  }
+
+  @available(iOS 16.1, *)
+  @objc public func wechatActivity(_ invoke: Invoke) {
+    struct Payload: Decodable { let action: String?; let total: Int?; let urgent: Int?; let updatedAtMs: Int64?; let live: Bool? }
+    do {
+      let p = try invoke.parseArgs(Payload.self)
+      let activities = Activity<SharkyTodoAttributes>.activities
+      if p.action == "end" || p.live == false {
+        Task { for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) } }
+        invoke.resolve(["enabled": true, "authorized": true]); return
+      }
+      let state = SharkyTodoAttributes.ContentState(total: max(0,p.total ?? 0), urgent: max(0,p.urgent ?? 0), updatedAtMs: p.updatedAtMs ?? Int64(Date().timeIntervalSince1970 * 1000))
+      let content = ActivityContent(state: state, staleDate: Date().addingTimeInterval(3600))
+      Task {
+        if let current = activities.first { await current.update(content) }
+        else { _ = try? Activity.request(attributes: SharkyTodoAttributes(title: "Sharky"), content: content, pushType: nil) }
+      }
+      invoke.resolve(["enabled": true, "authorized": true])
+    } catch { invoke.reject("无法更新灵动岛") }
   }
   private let coast = CoastLocator()
   @objc public func coastLocation(_ invoke: Invoke) { DispatchQueue.main.async { self.coast.start(invoke) } }

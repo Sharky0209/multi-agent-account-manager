@@ -1147,11 +1147,12 @@ async fn trigger_quota_sync(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
   account: Option<AccountKey>,
+  automatic: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if let Some(key) = account {
     return mgr.refresh_lightweight_account_status(&app, key, true).await;
   }
-  mgr.trigger_silent_sync(&app, true).await;
+  mgr.trigger_silent_sync(&app, !automatic.unwrap_or(false)).await;
   Ok(mgr.get_snapshot().await)
 }
 
@@ -3370,6 +3371,12 @@ pub fn run() {
         let mgr_for_mobile = Arc::clone(&session_mgr);
         mobile_wv.on_window_event(move |event| {
           if let tauri::WindowEvent::Focused(true) = event {
+            // Share a single refresh interval with WebView visibility and timer events.
+            let app_for_refresh = app_for_mobile.clone();
+            let mgr_for_refresh = Arc::clone(&mgr_for_mobile);
+            tauri::async_runtime::spawn(async move {
+              mgr_for_refresh.trigger_silent_sync(&app_for_refresh, false).await;
+            });
             mgr_for_mobile.trigger_cloud_pull_on_resume(&app_for_mobile, 60_000);
           }
         });

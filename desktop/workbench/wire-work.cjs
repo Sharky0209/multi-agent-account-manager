@@ -4,8 +4,7 @@
 const {Script}=require('node:vm');
 const SLOT='sharkydesk.work.v1';
 function insertOnce(source,anchor,fragment){
-  if(source.split(anchor).length!==2)throw Error('工作台入口已变化，请先核对当前版本');
-  return source.replace(anchor,()=>fragment+'\n'+anchor);
+  return replaceOnce(source,anchor,fragment+'\n'+anchor);
 }
 function replaceOnce(source,anchor,replacement){
   if(source.split(anchor).length!==2)throw Error('工作台入口已变化，请先核对当前版本');
@@ -22,38 +21,30 @@ function wireWorkbench(source){
     " })",
     " app[Symbol.for('"+SLOT+"')]=mobileWork.request",
   ].join('\n');
-  const next=insertOnce(source,' function destination50(key)',snippet);
-  const mobileTasks = [
-    "  function mobileTasks(){",
-    "    try{",
-    "      const raw=JSON.parse(require('node:fs').readFileSync(require('node:path').join(dir,'workbench.json'),'utf8'));",
-    "      if(raw.version!==1||!Array.isArray(raw.tasks))return [];",
-    "      return raw.tasks.slice(0,200).map(t=>({id:t.id,title:String(t.title||'').slice(0,200),done:t.done===true,completedAt:t.completedAt||null,createdAt:t.createdAt||null}));",
-    "    }catch{return []}",
-    "  }",
-  ].join('\n');
-  const nextWithMobileTasks=insertOnce(next,' async function runs41(key,act,linked){',mobileTasks);
-  const nextWithCacheOnlyHistory=replaceOnce(nextWithMobileTasks,' function history42(agent,scope){',
-    " function history42(agent,scope,cacheOnly=false){");
-  const cacheOnlyGuard=replaceOnce(nextWithCacheOnlyHistory,'  const stored=runCache42.get(scope),now=Date.now()',[
-    '  const stored=runCache42.get(scope),now=Date.now()',
-    "  if(cacheOnly)return stored||{rows:[]};",
-  ].join('\n'));
-  const historyRowsCacheOnly=replaceOnce(cacheOnlyGuard,' function historyRows42(muse,add,warnings){',
+  let next=insertOnce(source,' function destination50(key)',snippet);
+  next=replaceOnce(next,' function historyRows42(muse,add,warnings){',
     " function historyRows42(muse,add,warnings,cacheOnly=false){");
-  const historyCallCacheOnly=replaceOnce(historyRowsCacheOnly,'    historyRows42(muse,add,warnings)',
+  // A phone must not dispatch history queries. An empty/expired cache is
+  // partial coverage, not evidence that the account has no scheduled jobs.
+  next=replaceOnce(next,'   const x=history42(agent,member.scope)',[
+    '   const x=cacheOnly?runCache42.get(member.scope):history42(agent,member.scope)',
+    '   if(cacheOnly&&(!x||Date.now()-x.at>300000)){failed++;continue}',
+  ].join('\n'));
+  next=replaceOnce(next,'    historyRows42(muse,add,warnings)',
     "    historyRows42(muse,add,warnings,act==='mobileSnapshot')");
-  const readOnlyTasks=replaceOnce(historyCallCacheOnly,'for(const t of read().tasks',
-    "for(const t of act==='mobileSnapshot'?mobileTasks():read().tasks");
+  next=replaceOnce(next,'accounts=await online41();if(!accounts.size)',
+    "accounts=await (act==='mobileSnapshot'?mobileWork.mobileAccounts(online41):online41());if(!accounts.size)");
+  next=replaceOnce(next,'for(const t of read().tasks)',
+    "for(const t of act==='mobileSnapshot'?mobileWork.mobileTasks(warnings):read().tasks)");
   const before="  const groups=board43(rows,act==='board'?linked:null)";
-  const wired=insertOnce(readOnlyTasks,before,[
-    "  if(act==='mobileSnapshot')return {groups:[],warnings,activeMuse:rows.find(r=>r.current45)?.owner,rows:rows.sort((a,b)=>b.at-a.at).map(r=>({key:r.key,scheduled49:r.scheduled49,owner:r.owner,source:r.source,title:r.title,state:r.state,at:r.at,route:r.route}))};",
-    "  if(act!=='mobileSnapshot'){",
-    "   for(const op of mobileWork.desktopRows()){",
-    "    const item=op.source==='desktop'&&rows.find(t=>t.key===op.key&&t.at===op.revision)",
-    "    if(item) Object.assign(item,{state:op.state,detail:op.detail,owner:op.owner})",
-    "    else add('手机 WORK','work',op.id,op)",
-    "   }",
+  const wired=insertOnce(next,before,[
+    "  if(act==='mobileSnapshot')return {warnings,rows:rows.sort((a,b)=>b.at-a.at).map(r=>({",
+    "   key:r.key,scheduled49:r.scheduled49,owner:r.owner,source:r.source,title:r.title,state:r.state,at:r.at,route:r.history?'history':r.route",
+    "  }))}",
+    "  for(const op of mobileWork.desktopRows()){",
+    "   const item=op.source==='desktop'&&rows.find(t=>t.key===op.key&&t.at===op.revision)",
+    "   if(item) Object.assign(item,{state:op.state,detail:op.detail,owner:op.owner})",
+    "   else add('手机 WORK','work',op.id,op)",
     "  }",
   ].join('\n'));
   new Script(wired);

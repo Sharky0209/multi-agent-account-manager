@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import http.client
 import io
 import json
 import os
@@ -10,15 +11,19 @@ import re
 import sqlite3
 import sys
 import tempfile
+import threading
 import time
+import urllib.error
+import urllib.request
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
+from queue import Empty, SimpleQueue
 
 import dialogue_profiles as profiles
 from dialogue_model import offline_drafts
 from wechat_todo_readonly import _ledger_rows, build_snapshot, failure_snapshot
-from wechat_todo_v3 import (PRIVATE, ROLES, build_options, to_phone_snapshot, version_of)
+from wechat_todo_v3 import (PRIVATE, ROLES, _preview, build_options, to_phone_snapshot, version_of)
 from wechat_todo_v3_producer import compose_snapshot
 
 RT=Path("C:/Users/shark/.devspace/runtime/wechat-unanswered-assistant")
@@ -79,31 +84,132 @@ def directory_for(account):
     return roots[0]
 
 
-def contacts(account, *, roster=False):
-    from contact_historical_timeline import eligible
+def contacts(account, *, roster=False, peers=()):
     key=directory_for(account).name
     paths=[p for p in (BASE/"reader-cache").glob("*/"+key+"/contact__contact.db") if p.is_file()]
     newest=max(paths,key=lambda p:p.stat().st_mtime_ns,default=None)
     if not newest:
-        return None,set()
+        return None,set(),{}
     with closing(readonly(newest)) as db:
-        own=db.execute("SELECT nick_name FROM contact WHERE username=?",(account,)).fetchall()
+        has_url=any(row[1]=="small_head_url" for row in db.execute("PRAGMA table_info(contact)"))
+        columns="nick_name,small_head_url" if has_url else "nick_name,NULL"
+        own=db.execute(f"SELECT {columns} FROM contact WHERE username=?",(account,)).fetchall()
         name=own[0][0] if len(own)==1 and own[0][0]!=account else None
+        urls={account:own[0][1]} if len(own)==1 else {}
+        if has_url and peers:
+            params=",".join("?" for _ in peers)
+            # Never use remarks or display names to resolve an avatar. A duplicated
+            # username in this account's published contact data is ambiguous.
+            urls.update(db.execute(f"""SELECT username,small_head_url FROM contact
+                WHERE username IN ({params}) AND username<>?
+                GROUP BY username HAVING COUNT(*)=1""",(*peers,account)))
         targets=set()
         if roster:
+            from contact_historical_timeline import eligible
             rows=db.execute("""SELECT username FROM contact WHERE (flag&1)=1 AND delete_flag=0
                                AND verify_flag=0 AND username<>?""",(account,))
             targets={row[0] for row in rows if eligible(row[0])}
-    return name,targets
+    return name,targets,urls
 
 
-def _image(path):
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def account_avatar(account,url, *, target=None,cache_only=False):
+    """Use only a scoped, current thumbnail. Never publish the CDN URL to the phone."""
+    if not isinstance(url,str) or len(url)>2048 or not re.fullmatch(
+            r"https://wx\.qlogo\.cn/mmhead/(?:[A-Za-z0-9_-]+/){1,4}[A-Za-z0-9_-]+",url):
+        return None
+    scope=(account,target) if target else (account,)
+    cache=HOME/"avatars"/(version_of(*scope)+".json")
+    revision=version_of(*scope,url)
+    if cache.is_file():
+        try:
+            entry=read_json(cache)
+            if isinstance(entry,dict) and entry.get("revision")==revision:
+                cached=_preview(entry.get("avatar"))
+                if cached:
+                    return cached
+        except (OSError,ValueError):
+            # A damaged local copy can be rebuilt from this account's exact URL.
+            pass
+    if cache_only:
+        return None
+    request=urllib.request.Request(url,headers={"Accept":"image/jpeg, image/png, image/webp"})
+    try:
+        with urllib.request.build_opener(_NoRedirect()).open(request,timeout=2) as response:
+            if response.status!=200 or response.headers.get_content_type() not in {
+                    "image/jpeg","image/png","image/webp"}:
+                return None
+            data=response.read(256*1024+1)
+    except urllib.error.HTTPError as error:
+        error.close()
+        return None
+    except (OSError,ValueError,http.client.HTTPException):
+        return None
+    if not data or len(data)>256*1024:
+        return None
+    avatar=_image(io.BytesIO(data),edge=72 if target else 112)
+    if avatar:
+        atomic_json(cache,{"revision":revision,"avatar":avatar})
+    return avatar
+
+
+def fill_avatars(accounts,conversations,urls,*,budget=.5):
+    """Keep cached portraits and the conversation available even when the CDN stalls."""
+    pending=SimpleQueue()
+    received=SimpleQueue()
+    count=0
+    for entry in [*accounts,*conversations.values()]:
+        if not entry:
+            continue
+        account=entry["account"]
+        target=entry.get("target")
+        url=urls[account].get(target or account)
+        if not url:
+            continue
+        avatar=account_avatar(account,url,target=target,cache_only=True)
+        if avatar:
+            entry["avatar"]=avatar
+        else:
+            pending.put((entry,account,target,url))
+            count+=1
+    deadline=time.monotonic()+budget
+
+    def fetch():
+        while time.monotonic()<deadline:
+            try:
+                entry,account,target,url=pending.get_nowait()
+            except Empty:
+                return
+            try:
+                avatar=account_avatar(account,url,target=target)
+            except OSError:
+                avatar=None  # Failure to cache an optional thumbnail cannot block the turn.
+            received.put((entry,avatar))
+
+    # This producer is invoked once per refresh. A timed-out request must not
+    # keep the process alive, or mutate a snapshot after it has been returned.
+    for _ in range(min(4,count)):
+        threading.Thread(target=fetch,daemon=True).start()
+    for _ in range(count):
+        try:
+            entry,avatar=received.get(timeout=max(0,deadline-time.monotonic()))
+        except Empty:
+            break
+        if avatar:
+            entry["avatar"]=avatar
+
+
+def _image(path, *, edge=512):
     from PIL import Image, ImageOps
     try:
         with Image.open(path) as image:
             if image.width*image.height>24_000_000:
                 return None
-            image.thumbnail((512,512))
+            image.thumbnail((edge,edge))
             output=io.BytesIO()
             ImageOps.exif_transpose(image).convert("RGB").save(output,format="JPEG",quality=74)
             if output.tell()<=85000:
@@ -113,7 +219,7 @@ def _image(path):
     return None
 
 
-def cached_preview(account,target,message):
+def cached_preview(account,target,message, *, edge=512):
     from wechat_vision import _image_attrs
     root=directory_for(account)
     digest=_image_attrs(message["content"]).get("md5","")
@@ -121,14 +227,14 @@ def cached_preview(account,target,message):
         return None
     if message["type"]=="47":
         path=BASE/"vision-cache"/"inbound-stickers"/root.name/(digest.lower()+".jpg")
-        return _image(path) if path.is_file() else None
+        return _image(path,edge=edge) if path.is_file() else None
     safe=lambda value:re.sub(r"[^A-Za-z0-9_.-]","_",value)[:64]
     if safe(root.name)!=root.name or safe(target)!=target:
         return None
     for variant in ("hd","normal","thumb"):
         path=BASE/"vision-cache"/root.name/target/f"{message['local_id']}_{variant}.jpg"
         if path.is_file():
-            return _image(path)
+            return _image(path,edge=edge)
     return None
 
 
@@ -156,6 +262,33 @@ def published_turn(state,anchor):
         return [dict(m,sender_wxid=t,local_type=int(m["type_code"]),message_text=m.get("content"))
                 for m in sorted(msgs,key=lambda x:(x["create_time"],x["sort_seq"],x["local_id"]))]
     return []
+
+
+def history_context(db,account,target,before):
+    """Read just the preceding conversation window from the same Canonical transaction."""
+    rows=db.execute("""SELECT sender_wxid,local_id,local_type,sort_seq,create_time,message_text
+        FROM messages INDEXED BY ix_messages_account_chat_head
+        WHERE account_wxid=? AND chat_wxid=? AND create_time<?
+          AND (local_type & 4294967295) NOT IN (10000,10002)
+        ORDER BY create_time DESC,sort_seq DESC,local_id DESC LIMIT 12""",
+        (account,target,before)).fetchall()
+    context=[]
+    complete=True
+    for m in reversed(rows):
+        if (m["sender_wxid"] not in (account,target) or not m["local_id"] or
+                not m["create_time"] or m["create_time"]<=0):
+            complete=False
+            continue
+        kind=str(m["local_type"] & 0xffffffff)
+        msg={"account":account,"target":target,"type":kind,"create_time":m["create_time"],
+             "sort_seq":m["sort_seq"],"is_self":m["sender_wxid"]==account,
+             "local_id":m["local_id"],"content":m["message_text"] or ""}
+        if kind in ("3","47") and not msg["is_self"]:
+            msg["preview"]=cached_preview(account,target,msg,edge=144)
+        if kind=="50":
+            msg["content"]="[通话记录]"
+        context.append(msg)
+    return context,complete
 
 
 def conversation(db,row,anchor,state):
@@ -191,12 +324,14 @@ def conversation(db,row,anchor,state):
     if (not current or str(current[-1]["local_id"])!=str(anchor["mid"]) or
             current[-1]["create_time"]!=anchor["stamp"] or current[0]["create_time"]!=anchor["first_at"]):
         return None
+    context,context_complete=history_context(db,a,t,anchor["first_at"])
     previous=db.execute("""SELECT message_text FROM messages INDEXED BY ix_messages_account_chat_head WHERE account_wxid=? AND chat_wxid=?
         AND create_time<? AND sender_wxid=? AND local_type=1 ORDER BY create_time DESC, sort_seq DESC LIMIT 2""",
         (a,t,anchor["first_at"],a))
     return {**anchor,"rowKey":row["row_key"],"accountRole":row["account_role"],"fallback":fallback,
             "itemVersion":row["item_version"],"messages":current,
-            "previous_own":[r[0] for r in previous if r[0]]}
+            "previous_own":[r[0] for r in previous if r[0]],
+            "context":context,"contextComplete":context_complete}
 
 
 def canonical():
@@ -235,7 +370,7 @@ def learn(db,*,replay=False):
             results["identical_to_human"]+=any(" ".join(o["bubbles"])==actual for o in options)
     with closing(canonical()) as index:
         for role,account in bound.items():
-            _,targets=contacts(account,roster=True)
+            _,targets,_=contacts(account,roster=True)
             with closing(readonly(account_memory_path(account))) as memory:
                 stats[role]=profiles.train(db,index,memory,account,targets,int(time.time()),
                                           curated.get(account,{}),evaluate,replay=replay)
@@ -248,18 +383,21 @@ def learn(db,*,replay=False):
 
 def collect(db):
     state,bound=bindings()
-    now=int(time.time())
+    source_ms=time.time_ns()//1_000_000
+    now=source_ms//1000
     coverage=read_json(BASE/"hourly-account-coverage.json")
     scans=[]
     accounts=[]
+    rows,details=_ledger_rows(BASE/"followup.sqlite",bound=True)
+    urls={}
     for role,a in bound.items():
         report=state.get("lane_reports",{}).get(a,{}).get("hourly",{})
         stamp=report.get("last_successful_scan_epoch")
         if type(stamp) is int and 0<stamp<=now and report.get("last_report_account_wxid")==a:
             scans.append(stamp)
-        name,_=contacts(a)
+        peers={row["target"] for row in rows if row["account"]==a}
+        name,_,urls[a]=contacts(a,peers=peers)
         accounts.append({"accountRole":role,"account":a,"displayName":name})
-    rows,details=_ledger_rows(BASE/"followup.sqlite",bound=True)
     complete=(details and len(scans)==2 and coverage.get("all_accounts_available") is True
         and not coverage.get("offline_accounts") and all(sorted(coverage.get(k,[]))==sorted(bound.values())
             for k in ("active_accounts","expected_accounts")))
@@ -278,9 +416,13 @@ def collect(db):
             key=item["row_key"]
             anchors[key]=anchor
             raw_messages[key]=conversation(index,item,anchor,state)
+    fill_avatars(accounts,raw_messages,urls)
     scopes={k:version_of(x["account"],x["target"]) for k,x in anchors.items()}
     result=compose_snapshot(data,accounts=accounts,anchors=anchors,conversation_for=raw_messages.get,
         profile_for=lambda k:profiles.load_profile(db,scopes[k]),generator=offline_drafts,now=now)
+    result["sourceAtMs"]=source_ms
+    if result.get("lastSuccessfulReadAtMs")==now*1000:
+        result["lastSuccessfulReadAtMs"]=source_ms
     if any(m and m["fallback"] for m in raw_messages.values()):
         result["issues"].append("assistant_published_turn")
     if result["completeness"]=="complete":
@@ -292,22 +434,51 @@ def collect(db):
                 WHERE scope=? AND item_version=? AND profile_version=? ORDER BY created DESC,rowid DESC LIMIT 1""",
                 (scopes[row["rowKey"]],row["itemVersion"],row["profile"]["version"])).fetchone()
             if saved:
-                row["options"]=json.loads(saved["body"])
+                body=json.loads(saved["body"])
+                row["options"]=body["options"] if isinstance(body,dict) else body
+                row["suggestionSource"]=body.get("suggestionSource","unknown") if isinstance(body,dict) else "unknown"
                 row["optionsVersion"]=saved["options_version"]
     return result,scopes,raw_messages
 
 
-def refresh(db):
-    result,scopes,raw=collect(db)
-    size=lambda:len(json.dumps(result,ensure_ascii=False,separators=(",",":")).encode())
-    if size()>BUDGET:
+def _fit_snapshot(result):
+    """Shed historical thumbnails and oldest context first, never truncate the pending turn."""
+    size=lambda obj:len(json.dumps(obj,ensure_ascii=False,separators=(",",":")).encode())
+    remaining=size(result)
+    if remaining<=BUDGET:
+        return
+    history=sorted(((row,m) for row in result["items"] for m in row.get("context",[])),
+                   key=lambda pair:pair[1]["atMs"])
+    for _,msg in history:
+        if remaining<=BUDGET:
+            break
+        if "preview" in msg:
+            remaining-=size(msg)
+            msg.pop("preview")
+            msg["previewOmitted"]=True
+            remaining+=size(msg)
+    if remaining>BUDGET and history:
+        result["issues"].append("context_budget")
+        remaining=size(result)
+        for row,msg in history:
+            if remaining<=BUDGET:
+                break
+            row["context"].pop(0)
+            row["contextComplete"]=False
+            remaining-=size(msg)-1
+    if size(result)>BUDGET:
         for row in result["items"]:
             for msg in row["messages"]:
                 if msg.pop("preview",None):
                     msg["previewOmitted"]=True
         result["issues"].append("preview_budget")
-    if size()>BUDGET:
+    if size(result)>BUDGET:
         raise ValueError("payload_too_large")
+
+
+def refresh(db):
+    result,scopes,raw=collect(db)
+    _fit_snapshot(result)
     atomic_json(SNAPSHOT,result)
     return result,scopes,raw
 

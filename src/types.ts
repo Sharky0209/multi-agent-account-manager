@@ -855,6 +855,7 @@ export interface WechatTodoAccount {
   accountRole: WechatRole;
   displayName: string | null;
   nameComplete: boolean;
+  avatar?: string;
 }
 
 export type WechatRole = "primary" | "secondary" | "unknown";
@@ -889,6 +890,7 @@ export interface WechatTodoOption {
 
 export interface WechatTodoItem {
   rowKey: string;
+  avatar?: string;
   p?: number | null;
   accountRole: WechatRole;
   displayName: string | null;
@@ -897,6 +899,10 @@ export interface WechatTodoItem {
   state: "open" | "deferred";
   itemVersion: string;
   optionsVersion?: string;
+  suggestionSource?: "dot" | "api" | "local" | "rules" | "none";
+  promotion?: boolean;
+  context?: WechatTodoMessage[];
+  contextComplete?: boolean;
   messagesComplete?: boolean;
   bindingComplete?: boolean;
   directions?: string[];

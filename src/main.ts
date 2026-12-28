@@ -28510,6 +28510,12 @@ async function bootstrap(): Promise<void> {
   });
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
+      if (snapshot && isMobilePlatform(snapshot.platform) && snapshot.settings.silentSyncIntervalMins !== 0) {
+        // Some WebViews resume without a native focus event. Rust shares the
+        // timer's cooldown and publishes changes via manager-state-changed.
+        void invoke("trigger_quota_sync", { automatic: true })
+          .catch(() => console.warn("后台额度刷新未能启动"));
+      }
       if (clearUnreadForActiveSelection(snapshot)) {
         rerenderPreservingScroll();
       }

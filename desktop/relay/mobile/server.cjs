@@ -249,6 +249,11 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
         if(!paired)throw new ApiError(403,'DEVICE_REQUIRED');
         if(!wechatTodo)throw new ApiError(503,'WECHAT_DISABLED');
         try{
+          if(route==='/v1/wechat-todo/model' && ['GET','POST'].includes(method)){
+            const body=method==='GET'?undefined:await jsonBody(req);
+            if(method==='POST')object(body,['version','dot','provider','model','apiKey','clearKey']);
+            return respond(200,await wechatTodo.settings(body));
+          }
           if(method==='GET'&&route==='/v1/wechat-todo/snapshot')
             return respond(200,await wechatTodo.snapshot(deviceId));
           const receiptRoute=/^\/v1\/wechat-todo\/receipts\/([A-Za-z0-9_-]{1,100})$/.exec(route);
@@ -300,7 +305,16 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
       if(method==='GET' && route==='/v1/snapshot'){
         let workBoard=null,workError=null;
         if(work&&paired){
-          try{workBoard=await relay('/work/mobile/snapshot',{device_id:deviceId});}
+          try{
+            workBoard=await relay('/work/mobile/snapshot',{device_id:deviceId});
+            // Older Workbench builds expose SQLite seconds * 1000 as a float.
+            // Never round a task revision used in an operation or delegation.
+            for(const task of workBoard?.tasks??[]){
+              if(task?.source==='微信' && task.canDelegate===false && task.operationId==null &&
+                 Number.isFinite(task.updatedAtMs) && task.updatedAtMs>0)
+                task.updatedAtMs=Math.trunc(task.updatedAtMs);
+            }
+          }
           catch(e){workError=e.code==='WORK_LOCKED'?'WORK_LOCKED':'WORK_UNAVAILABLE';}
         }
         return respond(200,{ok:true,

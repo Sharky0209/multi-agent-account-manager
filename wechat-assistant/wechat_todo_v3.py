@@ -6,6 +6,7 @@ import hashlib
 import json
 import re
 import time
+import subprocess
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from difflib import SequenceMatcher
@@ -123,9 +124,28 @@ def account_cards(accounts: Sequence[Mapping[str, Any]] | None) -> list[dict[str
         role = str(account.get("accountRole") or account.get("account_role") or "unknown")
         display, masked = _private_text(account.get("displayName"), 32)
         valid = bool(display and not masked and account.get("nameComplete", True))
-        result.append({"accountRole": role, "displayName": display if valid else None,
-                       "nameComplete": valid})
+        card = {"accountRole": role, "displayName": display if valid else None, "nameComplete": valid}
+        avatar = _preview(account.get("avatar"))
+        if valid and avatar:
+            card["avatar"] = avatar
+        result.append(card)
     return result
+
+
+def is_promotion(messages):
+    """Demote outbound pitches from a seller, never a customer's own request."""
+    if not messages or any(m["kind"]!="text" or m.get("masked") for m in messages):
+        return False
+    body=" ".join(m["text"] for m in messages)
+    if re.search(r"救命|急救|出血|不舒服|疼痛|红肿|过敏|发烧|术后|投诉|退款|退费|取消预约|"
+                 r"我(?:想|要|能|可以|已经|之前|刚)|帮我|给我|怎么(?:约|买|办)|多少钱|还有吗|还有名额|"
+                 r"你们|请问|能不能|我的订单|改期|改时间|已付款|确认一下|有人吗",body):
+        return False
+    offer=re.search(r"活动(?:价|力度|福利|套餐)|低至|限时|特惠|年终盛典|双十[一二]|大促|"
+                    r"折扣|优惠券|清仓|开业酬宾|福利不等人|免费体验|满\d+减\d+",body)
+    invitation=re.search(r"私信|抢购|抢[券购]|领[券取]|联系我|找我|发福利|到店|到院|来看看|"
+                         r"面诊了解|免费接[送车]|欢迎咨询|扫码|先到先得|名额有限|速来|下单立减",body)
+    return bool(offer and invitation)
 
 
 def _command_bubbles(value: Any) -> list[str]:
@@ -191,6 +211,7 @@ def _quality(options: Any, *, previous: Sequence[str] = ()) -> tuple[list[dict[s
 
 def build_options(*, generator: Callable[..., Any] | None, account_role: str, target_key: str,
                   messages: Sequence[Mapping[str, Any]], profile: Mapping[str, Any] | None = None,
+                  context: Sequence[Mapping[str, Any]] = (),
                   directions: Sequence[str] = (), instruction: str = "",
                   previous_text: str = "", previous_own: Sequence[str] = ()) -> tuple[list[dict[str, Any]], str | None]:
     if generator is None:
@@ -200,6 +221,7 @@ def build_options(*, generator: Callable[..., Any] | None, account_role: str, ta
                 directions=[d for d in directions if d in VALID_DIRECTIONS], instruction=instruction)
     previous = [previous_text, *previous_own]
     if isinstance(generator, ReplyGenerator):
+        args["context"]=list(context)
         return generator.generate(args, previous)
     try:
         raw = generator(**args)
@@ -210,26 +232,20 @@ def build_options(*, generator: Callable[..., Any] | None, account_role: str, ta
 
 class ReplyGenerator:
     """Fallback happens after each provider's full output quality checks."""
-    def __init__(self, *, dot=None, api=None, local=None):
-        self.dot, self.api, self.local = dot, api, local
+    def __init__(self, *, dot=None, api=None, local=None, rules=None):
+        self.dot, self.api, self.local, self.rules = dot, api, local, rules
         self.attempts = []
         self.selected = None
 
     def generate(self, args, previous):
         self.attempts = []
         self.selected = None
-        complex_turn = any(m.get("kind") != "text" or re.search(
-            r"为什么|怎么办|计划|明天|几点|多少钱|转账|难过|生病|医院|上次|工作|帮我|地址|记得",m["text"])
-            for m in args.get("messages",[]))
-        routes = [("api",self.api),("dot",self.dot)]
-        if complex_turn:
-            routes.reverse()
-        for name,route in [*routes,("local",self.local)]:
+        for name,route in [("dot",self.dot),("api",self.api),("local",self.local),("rules",self.rules)]:
             if route is None:
                 continue
             try:
                 options, error = _quality(route(**args), previous=previous)
-            except (OSError, RuntimeError, TimeoutError, ValueError, KeyError, IndexError):
+            except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
                 error = "failed"
             self.attempts.append((name,error))
             if not error:
@@ -303,13 +319,17 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
         key = row.get("row_key")
         role = row.get("account_role")
         messages = normalize_messages(row.get("messages")) if row.get("_bound") else []
+        context = normalize_messages(row.get("context")) if row.get("_bound") else []
+        if messages and context:
+            messages[0]["gapBefore"]=messages[0]["atMs"]-context[-1]["atMs"]>=3600000
+        promotion = row.get("manual_priority") is None and is_promotion(messages)
         complete = bool(messages and len(messages)==len(row.get("messages") or [])
                         and not any(m.get("masked") or m["text"]=="[内容暂不可读]" for m in messages))
         profile = profile_summary(row.get("profile")) if row.get("_bound") else None
         opts = []
         if complete and status == "complete" and row.get("state") == "open":
             opts, error = build_options(generator=generator, account_role=role,target_key=key,
-                messages=messages,profile=profile,directions=row.get("directions") or [],
+                messages=messages,context=context,profile=profile,
                 previous_text=messages[-1]["text"],previous_own=row.get("previous_own",[]))
             if error:
                 issues.append(error)
@@ -321,9 +341,18 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
                 "waitingSeconds":row.get("waiting_seconds"),"wakeAtMs":(_epoch(row.get("wake_at")) or 0)*1000 or None,
                 "itemVersion":row.get("item_version"),"messages":messages,"messagesComplete":complete,
                 "bindingComplete":bool(row.get("_bound")),
+                "context":context,"contextComplete":row.get("contextComplete") is True,
+                "promotion":promotion,
+                "suggestionSource":(generator.selected if isinstance(generator,ReplyGenerator) else "rules") if opts else "none",
                 "options":opts,"optionsVersion":version_of(row.get("item_version"),opts) if opts else None,
                 "profile":profile,"directions":[d for d in row.get("directions",[]) if d in VALID_DIRECTIONS]}
+        avatar=_preview(row.get("avatar")) if row.get("_bound") else None
+        if avatar:
+            item["avatar"]=avatar
+        if promotion:
+            item.update(priority={"code":3,"label":"推广"},topic="活动推广")
         out.append(item)
+    out.sort(key=lambda item:item["promotion"])
     counts = None if status == "read_failed" else {"total":len(out),
         "by_role":dict(Counter(i["accountRole"] for i in out)),
         "by_state":dict(Counter(i["state"] for i in out))}
@@ -337,7 +366,7 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
 
 def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
                      now: int | None = None) -> dict[str, Any]:
-    now_ms = (_epoch(now) or int(time.time()))*1000
+    now_ms = _epoch(now)*1000 if _epoch(now) else time.time_ns()//1_000_000
     op = command.get("operationId")
     def fail(reason,status="rejected"):
         return {"ok":False,"status":status,"reason":reason}
@@ -397,9 +426,13 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
         dirs = command.get("directions",[])
         note = command.get("instruction","")
         if (not isinstance(dirs,list) or not all(d in VALID_DIRECTIONS for d in dirs)
-                or not isinstance(note,str) or len(note)>240 or not (dirs or note.strip())):
-            return fail("direction_or_instruction_required")
+                or not isinstance(note,str) or len(note)>240):
+            return fail("invalid_direction_or_instruction")
         result.update(directions=list(dict.fromkeys(dirs)),instruction=note)
+        if "brainOptions" in command:
+            if not isinstance(command["brainOptions"],list) or len(command["brainOptions"])!=3:
+                return fail("invalid_brain_options")
+            result["brainOptions"]=command["brainOptions"]
     elif action=="profile":
         version=command.get("profileVersion")
         if type(version) is not int or version!=(item.get("profile") or {}).get("version",0):

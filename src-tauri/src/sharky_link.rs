@@ -79,10 +79,13 @@ pub async fn desk_request(
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
-        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot") {
+        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-model" | "wechat-save-model") {
             let p = payload.unwrap_or(Value::Null);
             let request = match action {
                 "wechat-snapshot" => get("wechat-todo/snapshot"),
+                "wechat-model" => get("wechat-todo/model"),
+                "wechat-save-model" => client.post(format!("{ROOT}/wechat-todo/model"))
+                    .bearer_auth(&d.token).header("X-Device-Id",&d.id).json(&p),
                 "wechat-receipt" => get(&format!("wechat-todo/receipts/{}", operation(&p["operationId"])?)),
                 _ => {
                     operation(&p["operationId"])?;

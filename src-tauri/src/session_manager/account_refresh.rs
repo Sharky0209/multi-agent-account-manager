@@ -89,6 +89,21 @@ fn should_refresh(provider: &ProviderId, auth: AuthState, lightweight: bool, mob
   auth != AuthState::LoggedOut && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue() || provider.is_gemini())
 }
 
+/// Focus and visibility often arrive on the same tick. Claim the interval
+/// once before queueing any accounts, even when the clock has not advanced.
+pub(super) fn claim_quota_refresh(
+  last: &AtomicU64, now: u64, interval_mins: u16, force: bool,
+) -> bool {
+  if force {
+    last.store(now, Ordering::SeqCst);
+    return true;
+  }
+  let interval_ms = u64::from(interval_mins) * 60_000;
+  interval_ms > 0 && last.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |previous| {
+    (previous == 0 || now < previous || now - previous >= interval_ms).then_some(now)
+  }).is_ok()
+}
+
 impl SessionManager {
   pub(super) async fn schedule_account_refresh(self: &Arc<Self>, app: &AppHandle, force: bool) {
     let keys = {
@@ -393,6 +408,19 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[test]
+  fn quota_timer_and_app_resume_share_the_manual_only_setting_and_cooldown() {
+    let last = AtomicU64::new(0);
+    let now = 1_000_000;
+    assert!(!claim_quota_refresh(&last, now, 0, false));
+    assert!(claim_quota_refresh(&last, now, 15, false));
+    assert!(!claim_quota_refresh(&last, now, 15, false));
+    assert!(!claim_quota_refresh(&last, now + 899_999, 15, false));
+    assert!(claim_quota_refresh(&last, now + 900_000, 15, false));
+    assert!(claim_quota_refresh(&last, now + 900_001, 0, true));
+    assert!(!claim_quota_refresh(&last, now + 900_002, 15, false));
+  }
+
   #[tokio::test]
   async fn old_refresh_cannot_clear_a_newer_import_or_route_check() {
     let dir = std::env::temp_dir().join(format!("sharky-refresh-{}", Uuid::new_v4()));

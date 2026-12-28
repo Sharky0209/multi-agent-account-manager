@@ -135,13 +135,13 @@ class IntegrityTests(unittest.TestCase):
         self.assertFalse(sticker_allowed({},self.now-330,now=self.now,minimum_seconds=2100))
 
     def test_route_falls_back_after_repeat_check(self):
-        api=Mock(return_value=good())
-        dot=Mock(return_value=[{"action":"1","bubbles":["看到啦"]},*good()[1:]])
+        dot=Mock(return_value=good())
+        api=Mock(return_value=[{"action":"1","bubbles":["看到啦"]},*good()[1:]])
         gen=ReplyGenerator(api=api,dot=dot)
         opts,err=build_options(generator=gen,account_role="primary",target_key="primary:P1",messages=[],
                                previous_text=good()[0]["bubbles"][0])
         self.assertIsNone(err)
-        self.assertEqual((gen.selected,len(opts)),("dot",3))
+        self.assertEqual((gen.selected,len(opts)),("api",3))
         self.assertEqual(gen.attempts[0][1],"previous_message_repeat")
         self.assertFalse(build_options(generator=lambda **k:[{"action":str(i),"text":"ok"+"!"*i}
             for i in range(3)],account_role="primary",target_key="test",messages=[])[0])

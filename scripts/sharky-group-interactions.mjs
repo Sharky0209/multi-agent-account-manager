@@ -113,6 +113,14 @@ async function gestures(platform) {
     await drag(278,barY,-22);
     await drag(275,bodyY,-24,-85);
     assert.equal(await active(),0,platform+" edge / cancel");
+    await drag(285,barY,-96,-84);
+    assert.equal(await active(),1,platform+" diagonal rail swipe "+work);
+    await drag(100,barY,96,84);
+    assert.equal(await active(),0,platform+" reverse diagonal rail "+work);
+    await drag(285,bodyY,-96,-84);
+    assert.equal(await active(),1,platform+" diagonal list swipe "+work);
+    await drag(100,bodyY,96,84);
+    assert.equal(await active(),0,platform+" reverse diagonal list "+work);
     await drag(285,barY,-145);
     assert.equal(await active(),1,platform+" tab swipe "+work);
     await drag(285,bodyY,-139,-24);

@@ -1,0 +1,135 @@
+"""Local fixtures only, with an in-memory Canonical and a simulated avatar origin."""
+import io
+import json
+import sqlite3
+import tempfile
+import threading
+import unittest
+from contextlib import closing
+from email.message import Message
+from pathlib import Path
+from unittest.mock import patch
+
+from PIL import Image
+
+import desktop_snapshot as ds
+
+
+class DesktopSnapshotTests(unittest.TestCase):
+    def test_history_is_ordered_bound_and_separate_from_current_round(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        db.executescript("""
+            CREATE TABLE messages(account_wxid,chat_wxid,sender_wxid,local_id,local_type,
+                                  sort_seq,create_time,message_text,server_id);
+            CREATE INDEX ix_messages_account_chat_head ON messages(account_wxid,chat_wxid,create_time,sort_seq);
+        """)
+        def add(n,account="me",target="peer",sender="peer",kind=1):
+            db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?,?,?,?)",
+                       (account,target,sender,n,kind,n,100+n,str(n),n))
+        for n in range(1,17):
+            add(n,sender="peer" if n%2 else "me")
+        add(17,account="other")
+        add(18,target="other")
+        add(19,sender="system",kind=10000)
+        add(20)
+        add(21)
+        row=dict(row_key="primary:P1",account_role="primary",item_version="v1")
+        anchor=dict(account="me",target="peer",first_at=120,mid=21,stamp=121)
+        result=ds.conversation(db,row,anchor,{})
+        self.assertTrue(result["contextComplete"])
+        self.assertEqual([m["local_id"] for m in result["context"]],list(range(5,17)))
+        self.assertEqual([m["is_self"] for m in result["context"]],[False,True]*6)
+        self.assertEqual([m["local_id"] for m in result["messages"]],[20,21])
+        self.assertEqual(result["previous_own"],["16","14"])
+        add(17,sender="stranger")
+        partial=ds.conversation(db,row,anchor,{})
+        self.assertFalse(partial["contextComplete"])
+        self.assertNotIn(17,[m["local_id"] for m in partial["context"]])
+        add(22,sender="me")
+        self.assertIsNone(ds.conversation(db,row,anchor,{}))
+
+    def test_avatar_scope_rotation_and_only_known_cdn(self):
+        url="https://wx.qlogo.cn/mmhead/demo/photo/132"
+        def opened(request,timeout):
+            self.assertFalse(request.has_header("Cookie"))
+            data=io.BytesIO()
+            Image.new("RGB",(256,256)).save(data,format="PNG")
+            data.seek(0)
+            data.status=200
+            data.headers=Message()
+            data.headers["Content-Type"]="image/png"
+            return data
+        with tempfile.TemporaryDirectory() as home,patch.object(ds,"HOME",Path(home)), \
+                patch.object(ds.urllib.request,"build_opener") as opener:
+            opener.return_value.open.side_effect=opened
+            for bad in (None,"http://wx.qlogo.cn/mmhead/demo/photo/132",
+                        url.replace("cn/","cn.example/"),url+"?id=1",url+"/../another"):
+                self.assertIsNone(ds.account_avatar("a",bad))
+            opener.assert_not_called()
+            self.assertIsNone(ds._NoRedirect().redirect_request(None,None,302,None,None,url))
+            image=ds.account_avatar("a",url)
+            self.assertTrue(image.startswith("data:image/jpeg;base64,"))
+            self.assertEqual(image,ds.account_avatar("a",url))
+            self.assertEqual(opener.call_count,1)
+            ds.account_avatar("b",url)
+            ds.account_avatar("a",url.replace("photo","new"))
+            self.assertEqual(opener.call_count,3)
+            self.assertIsNone(ds.account_avatar("b",url,target="peer",cache_only=True))
+            ds.account_avatar("b",url,target="peer")
+            self.assertTrue(ds.account_avatar("b",url,target="peer",cache_only=True))
+            self.assertIsNone(ds.account_avatar("a",url,target="peer",cache_only=True))
+            self.assertIsNone(ds.account_avatar("b",url,target="different",cache_only=True))
+            for f in (Path(home)/"avatars").glob("*.json"):
+                self.assertNotIn(url,f.read_text())
+
+    def test_exact_contact_avatar_lookup_excludes_duplicate_and_other_account(self):
+        with tempfile.TemporaryDirectory() as home,patch.object(ds,"BASE",Path(home)), \
+                patch.object(ds,"directory_for",side_effect=lambda a:Path(home)/a):
+            for a in ("first","second"):
+                root=Path(home)/"reader-cache"/"published"/a
+                root.mkdir(parents=True)
+                with closing(sqlite3.connect(root/"contact__contact.db")) as db,db:
+                    db.execute("CREATE TABLE contact(username,nick_name,small_head_url)")
+                    db.executemany("INSERT INTO contact VALUES (?,'same nickname',?)",
+                                   [(a,a),("peer",a+"-friend"),("ambiguous","x"),
+                                    ("ambiguous","y"),("unrequested","z")])
+            urls={}
+            for a in ("first","second"):
+                _,_,urls[a]=ds.contacts(a,peers={"peer","ambiguous","absent"})
+                self.assertEqual(urls[a],{a:a,"peer":a+"-friend"})
+            rows={i:{"account":a,"target":"peer"} for i,a in enumerate(urls)}
+            with patch.object(ds,"account_avatar",side_effect=lambda a,url,**kw:url):
+                ds.fill_avatars([],rows,urls)
+            self.assertEqual([r["avatar"] for r in rows.values()],["first-friend","second-friend"])
+
+    def test_unavailable_network_does_not_hold_up_snapshot(self):
+        release,finished=threading.Event(),threading.Event()
+        def blocked(a,url,cache_only=False,**kwargs):
+            if cache_only:
+                return None
+            release.wait(timeout=1)
+            finished.set()
+            return "late"
+        rows={"key":{"account":"first","target":"peer"}}
+        with patch.object(ds,"account_avatar",side_effect=blocked):
+            try:
+                ds.fill_avatars([],rows,{"first":{"peer":"url"}},budget=.05)
+                self.assertFalse(finished.is_set())
+            finally:
+                release.set()
+            self.assertTrue(finished.wait(timeout=1))
+            self.assertNotIn("avatar",rows["key"])
+
+    def test_budget_sheds_oldest_history_before_current_round(self):
+        current=[{"atMs":999,"text":"keep"}]
+        row={"context":[{"atMs":1,"text":"a"*300},{"atMs":2,"text":"b"}],
+             "contextComplete":True,"messages":current}
+        data={"items":[row],"issues":[]}
+        with patch.object(ds,"BUDGET",240):
+            ds._fit_snapshot(data)
+        self.assertLess(len(json.dumps(data)),240)
+        self.assertFalse(row["contextComplete"])
+        self.assertEqual(row["context"],[{"atMs":2,"text":"b"}])
+        self.assertEqual(row["messages"],[{"atMs":999,"text":"keep"}])

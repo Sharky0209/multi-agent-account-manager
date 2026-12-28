@@ -20,13 +20,15 @@ async function test(width,missing=false){
     const reqs=window.__desk=[];
     const targets=ids.map((id,i)=>({id,name:i?'海盐':'Sharky',provider:'Muse',sharky:!i,ready:true}));
     const task={id:'computer-card',source:'工作台',title:'电脑待办示例',owner:'测试',status:'needs_attention',updatedAtMs:1,canDelegate:true};
+    const external=Array.from({length:4},(_,i)=>({...task,id:'timeline-'+i,source:'微信',status:'awaiting_result',
+      sourceState:'部分已核对',updatedAtMs:Date.now()+i+.125,canDelegate:false}));
     ipc.invoke=async(cmd,args)=>{
       if(cmd==='desk_request'){
         if(args.action==='identity')return {device:"fake-001",registered:true};
         if(args.action==='sync')return {device:"fake-001",online:true,protocol:1,ms:5,
           capabilities:missing?['tasks']:['work_handoff','work_status','work_snapshot'],
           summary:{at:Date.now(),count:2,jobs:[],targets,board:missing?null:{
-            observedAt:Date.now(),partial:false,protocol:1,targets,tasks:[{...task}],operations:Object.values(jobs)}}};
+            observedAt:Date.now(),partial:false,protocol:1,targets,tasks:[{...task},...external],operations:Object.values(jobs)}}};
         if(args.action==='handoff'){
           const p=args.payload;reqs.push(p);
           if(p.source_kind==='desktop')throw '模拟交接响应丢失';
@@ -84,6 +86,12 @@ async function test(width,missing=false){
     assert.equal(dispatch[1].target_account_id,ids[1]);
     assert.notEqual(dispatch[0].operation_id,dispatch[1].operation_id);
     await page.waitForFunction(()=>window.__sharkyCalls.some(c=>c.cmd==='update_group_task_card_handoff'&&c.args.handoff.status==='done'));
+    await page.locator('[data-work-tab="3"]').tap();
+    const list=page.locator('[data-desk-list]');
+    assert.equal(await list.locator('article:visible').count(),2);
+    assert.match(await list.locator('article').first().innerText(),/部分已核对/);
+    await list.locator('[data-more-work] summary').tap();
+    assert.equal(await list.locator('article:visible').count(),4);
     await page.locator('[data-work-tab="4"]').tap();
     await page.locator('.work-stack summary').first().tap();
     assert.match(await page.locator('.work-stack').innerText(),/已核实交付/);

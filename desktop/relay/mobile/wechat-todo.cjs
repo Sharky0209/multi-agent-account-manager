@@ -62,6 +62,12 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
   }
   return {
     snapshot,
+    async settings(update){
+      const result=await execute('reply_settings.py',update===undefined?{read:true}:{update});
+      if(result?.ok!==true)throw failure(result?.error==='conflict'?409:400);
+      const {version,dot,provider,model,hasKey,dotAvailable}=result;
+      return {ok:true,version,dot,provider,model,hasKey,dotAvailable};
+    },
     receipt:operationId=>request({action:'receipt',operationId}),
     async command(cmd) {
       if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume'].includes(cmd.action))throw failure(400);

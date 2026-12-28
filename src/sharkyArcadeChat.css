@@ -1,0 +1,225 @@
+/* Sharky arcade ocean treatment for the WeChat todo workbench.
+   The dialog remains a reading surface first. The pixel face is reserved for
+   labels, rails and state signals so Chinese body text stays calm and legible. */
+:root[data-sharky-style="tidal-album"] {
+  --arcade-abyss:#04111d;
+  --arcade-panel:#082236;
+  --arcade-panel-hi:#0e3045;
+  --arcade-cyan:#51e9f5;
+  --arcade-orange:#ff8b32;
+  --arcade-gold:#ffc56b;
+  --arcade-foam:#e9fcff;
+  --arcade-muted:#9dc5d3;
+  --arcade-rule:#4ddce744;
+}
+
+:root[data-sharky-style="tidal-album"] #app .tide-work .wechat-todo-section,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo {
+  --ui-face:var(--prose, -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif);
+  --ui-bg:linear-gradient(160deg,#061a2a 0%,var(--arcade-abyss) 72%);
+  --ui-glass:linear-gradient(145deg,#123b50e8,#092337f0);
+  --ui-ink:var(--arcade-foam);
+  --ui-muted:var(--arcade-muted);
+  --ui-link:var(--arcade-cyan);
+  --ui-focus:var(--arcade-gold);
+  --ui-rim:#51e9f54d;
+  --ui-rule:var(--arcade-rule);
+  --ui-selected:#ff8b3224;
+  --ui-signal:linear-gradient(135deg,#ffb04d,#f46c24);
+  background:
+    linear-gradient(90deg,#51e9f508 1px,transparent 1px) 0 0/18px 18px,
+    linear-gradient(#51e9f508 1px,transparent 1px) 0 0/18px 18px,
+    var(--ui-bg);
+  color:var(--arcade-foam);
+}
+
+:root[data-sharky-style="tidal-album"] #app .tide-work .wechat-todo-section {
+  position:relative;
+  overflow:hidden;
+  border:1px solid #51e9f566;
+  border-radius:10px;
+  box-shadow:inset 0 1px #d8fdff19, inset 0 -3px #020b1426, 0 10px 26px #02091470;
+}
+
+:root[data-sharky-style="tidal-album"] #app .tide-work .wechat-todo-section::before,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo::before {
+  content:"";
+  position:absolute;
+  inset:0 0 auto;
+  height:3px;
+  pointer-events:none;
+  background:repeating-linear-gradient(90deg,var(--arcade-orange) 0 12px,var(--arcade-cyan) 12px 20px,transparent 20px 26px);
+  opacity:.9;
+}
+
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-top h3,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header strong,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo h3 {
+  font-family:var(--ui-display,var(--pixel,monospace));
+  letter-spacing:.02em;
+  color:var(--arcade-foam);
+  text-shadow:2px 2px 0 #02101b;
+}
+
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-top h3::before {
+  content:"// ";
+  color:var(--arcade-orange);
+}
+
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-sub,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-hint {
+  color:#a5d8e5;
+  letter-spacing:.01em;
+}
+
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section button.wx-account {
+  border-top-color:#51e9f52b;
+  transition:background-color 140ms ease,transform 140ms ease;
+}
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section button.wx-account:hover,
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section button.wx-account:focus-visible {
+  background:#ff8b3214;
+  transform:translateX(2px);
+}
+:root[data-sharky-style="tidal-album"] #app .wechat-todo-section button.wx-account strong {
+  color:var(--arcade-orange);
+  font-family:var(--ui-display,var(--pixel,monospace));
+}
+
+:root[data-sharky-style="tidal-album"] dialog.wx-todo[open] {
+  border:1px solid #51e9f575;
+  border-top:3px solid var(--arcade-orange);
+  border-radius:12px 12px 0 0;
+  box-shadow:inset 0 1px #d8fdff1f,inset 0 -4px #020b1450,0 -12px 38px #010b1680;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header {
+  border-bottom:1px solid #51e9f53a;
+  padding-block:10px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header button,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-line button {
+  color:var(--arcade-cyan);
+  font-family:var(--ui-display,var(--pixel,monospace));
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header button:hover,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header button:focus-visible {
+  color:var(--arcade-orange);
+  background:#ff8b321b;
+}
+
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-scroll {
+  scrollbar-color:#3ccdd6 #061827;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages {
+  padding-inline:2px;
+  background:linear-gradient(180deg,#05182733,#0a2b3e25);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg {
+  margin-bottom:13px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg>div,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-preview {
+  border-color:#51e9f53d;
+  border-radius:4px 12px 12px 12px;
+  background:linear-gradient(145deg,#12394ce8,#0a2436e8);
+  box-shadow:inset 0 1px #d8fdff12,0 3px 8px #010a1424;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-out>div {
+  border-color:#ff9b485c;
+  border-radius:12px 4px 12px 12px;
+  background:linear-gradient(145deg,#5d351fe8,#3d241ce8);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg time {
+  color:#83b7c7;
+  font-size:11px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-round {
+  color:var(--arcade-orange);
+  font-family:var(--ui-display,var(--pixel,monospace));
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-round::before,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-round::after {
+  background:repeating-linear-gradient(90deg,var(--arcade-cyan) 0 8px,transparent 8px 12px);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-promo {
+  color:var(--arcade-gold);
+  border:1px solid #ffc56b45;
+  background:#ffc56b12;
+  padding:5px 8px;
+  border-radius:4px;
+  text-align:left;
+}
+
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choices {
+  padding:7px 2px 6px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice {
+  min-height:52px;
+  border-color:#51e9f53d;
+  border-radius:7px;
+  background:linear-gradient(110deg,#103248e8,#0b263ae8);
+  box-shadow:inset 0 1px #d8fdff12,0 2px 7px #01091224;
+  transition:transform 130ms ease,border-color 130ms ease,background-color 130ms ease;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice b {
+  color:var(--arcade-orange);
+  font-family:var(--ui-display,var(--pixel,monospace));
+  font-size:17px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice:hover,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice:focus-visible {
+  transform:translateX(2px);
+  border-color:#ff9b48aa;
+  background:#ff8b3221;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice[aria-pressed="true"] {
+  border-color:var(--arcade-orange);
+  background:linear-gradient(110deg,#ff8b3235,#0b2b3de8);
+  box-shadow:inset 3px 0 var(--arcade-orange),inset 0 1px #fff2d61a;
+}
+
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies {
+  border-top-color:#51e9f54a;
+  background:linear-gradient(180deg,#061b2b55,#06152399);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies .wx-line:first-child {
+  min-height:46px;
+  border-bottom:1px dashed #51e9f536;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer button {
+  border-color:#51e9f548;
+  background:#0d2a3be0;
+  color:#a9d8e4;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer .wx-primary:not(:disabled) {
+  color:#21170d;
+  border-color:#ffcb77;
+  box-shadow:inset 0 1px #fff3c777,0 3px 0 #a7471d;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer .wx-primary:not(:disabled):active {
+  transform:translateY(2px);
+  box-shadow:inset 0 1px #fff3c733,0 1px 0 #a7471d;
+}
+
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form input,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form select,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form textarea {
+  border-color:#51e9f54a;
+  border-radius:7px;
+  background:#071b2be8;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form input:focus-visible,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form select:focus-visible,
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-form textarea:focus-visible {
+  border-color:var(--arcade-orange);
+  outline:2px solid #ff8b3245;
+}
+
+@media(max-width:365px){
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo[open]{padding-inline:10px}
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice{min-height:50px;padding-inline:9px}
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg>div{max-width:96%}
+}
+@media(prefers-reduced-motion:reduce){
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo *{transition:none!important;animation:none!important}
+}

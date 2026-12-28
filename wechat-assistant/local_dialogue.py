@@ -199,6 +199,11 @@ def _intent(messages):
 
 def offline_drafts(**args):
     """Use only the current account+target's pre-scoped style and verified signals."""
+    from wechat_todo_v3 import is_promotion
+    if not args.get("instruction") and not args.get("directions") and is_promotion(args["messages"]):
+        return [{"action":"婉拒","bubbles":["谢谢，我暂时没这方面的打算"]},
+                {"action":"留个参考","bubbles":["活动明细可以发我一份，我先看看"]},
+                {"action":"减少打扰","bubbles":["以后活动通知就不用发啦，有需要我会联系你"]}]
     key=_intent(args["messages"])
     if not key:
         return []

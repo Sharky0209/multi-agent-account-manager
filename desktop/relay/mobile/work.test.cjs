@@ -5,7 +5,7 @@ const {randomUUID}=require('node:crypto');
 const assert=require('node:assert/strict');
 const {createGateway,ApiError}=require('./server.cjs');
 const {store}=require('./device-claims.cjs');
-const {createWork}=require('../../workbench/mobile-work.cjs');
+const {createWork,project,bindWorkbench}=require('../../workbench/mobile-work.cjs');
 const {wireWorkbench,wireRelay}=require('../../workbench/wire-work.cjs');
 function workspace(t){
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'sharky-work-fixture-'));
@@ -123,4 +123,78 @@ test('WeChat adapter is opt-in and device-only; never accepts a shared Bearer or
 });
 test('unsupported workbench and relay revisions fail closed',()=>{
   for(const wire of [wireWorkbench,wireRelay])assert.throws(()=>wire('unexpected'));
+});
+
+test('external timestamps are integral; unverified delivery never implies completion',()=>{
+  const warnings=[];
+  const rows=['待接收端核对','部分已核对','有失败','待发送','已完成','结果未知'].map((state,i)=>
+    ({...row,source:'微信',state,key:'wx-'+i,at:1700000000123.25}));
+  const tasks=project([...rows,{...row,at:1.5},{...row,key:'dup'},{...row,key:'dup'}],warnings);
+  assert.deepEqual(tasks.map(t=>t.status),['awaiting_result','awaiting_result','failed','queued','done','unknown']);
+  assert.ok(tasks.every(t=>!t.canDelegate&&t.updatedAtMs===1700000000123));
+  assert.equal(warnings.length,2);
+});
+
+test('snapshot reads latest evidence without advancing stored operations',async t=>{
+  const dir=workspace(t),file=path.join(dir,'work-operations.json');
+  let result=null;
+  const work=createWork({dir,locked:()=>false,targets:()=>[actor],readBoard:async()=>({rows:[row]}),
+    start:()=>{},inspect:()=>result});
+  const body={...makeBody(),device_id:device};
+  await work.request('handoff',body);
+  await new Promise(resolve=>setImmediate(resolve));
+  const before=fs.readFileSync(file,'utf8');
+  result=proof;
+  const snapshot=await work.request('snapshot',{device_id:device});
+  assert.equal(snapshot.tasks[0].status,'done');
+  assert.equal(fs.readFileSync(file,'utf8'),before);
+  assert.equal((await work.request('receipt',body)).status,'done');
+  assert.equal(JSON.parse(fs.readFileSync(file,'utf8')).records[0].status,'done');
+});
+
+test('mobile wire uses fresh cached history and saved tasks, never desktop refresh or notifications',async t=>{
+  const dir=workspace(t),app={},runCache42=new Map(),calls=[];
+  const state=path.join(dir,'workbench.json');
+  fs.writeFileSync(state,JSON.stringify({version:1,tasks:[{id:'home',title:'待办',done:false,createdAt:1}]}));
+  const source=`
+ const base50=dir,account50=()=>null,cli50=()=>null,blocked41=()=>false;
+ const desk=()=>({execution41:()=>({})}),public43=()=>({handoffTargetOptions:[]});
+ const online41=async()=>new Set(['ok']);
+ function destination50(key){}
+ function history42(){calls.push('refresh');return {rows:[]}}
+ function historyRows42(muse,add,warnings){
+  let failed=0;
+  for(const member of muse.rows){
+   const agent='fixture';
+   const x=history42(agent,member.scope)
+   for(const item of x.rows)add(item);
+  }
+  if(failed)warnings.push('missing');
+ }
+ async function runs41(key,act,linked){
+  const warnings=[],rows=[],add=item=>rows.push(item),muse={rows:[{scope:'demo'}]};
+  let accounts;
+  accounts=await online41();if(!accounts.size)warnings.push('empty');
+    historyRows42(muse,add,warnings)
+  for(const t of read().tasks)add({key:t.id,source:'工作台',title:t.title,state:'待办',at:t.createdAt})
+  const groups=board43(rows,act==='board'?linked:null)
+  event();
+ }`;
+  require('node:vm').runInNewContext(wireWorkbench(source),{
+    app,dir,runCache42,calls,require:name=>{assert.equal(name,'./mobile-work.cjs');return {bindWorkbench}},
+    read:()=>{calls.push('read');return {tasks:[]}},board43:()=>calls.push('board'),event:()=>calls.push('event'),
+  });
+  const snapshot=()=>app[Symbol.for('sharkydesk.work.v1')]('snapshot',{device_id:device});
+  const empty=await snapshot();
+  assert.equal(empty.partial,true);
+  assert.equal(empty.tasks[0].canDelegate,true);
+  const history={...row,key:'history',source:'Muse',history:true,route:'account',state:'执行成功',detail:'internal'};
+  runCache42.set('demo',{at:Date.now(),rows:[history]});
+  const fresh=await snapshot();
+  assert.equal(fresh.partial,false);
+  assert.equal(fresh.tasks.length,2);
+  assert.ok(!JSON.stringify(fresh).includes('internal'));
+  runCache42.get('demo').at=Date.now()-300001;
+  assert.equal((await snapshot()).tasks.length,1);
+  assert.deepEqual(calls,[]);
 });

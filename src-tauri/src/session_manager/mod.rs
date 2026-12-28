@@ -2944,6 +2944,9 @@ impl SessionManager {
       }
     });
 
+    #[cfg(mobile)]
+    self.trigger_silent_sync(app, false).await;
+    #[cfg(not(mobile))]
     self.schedule_account_refresh(app, false).await;
     let mgr_periodic = Arc::clone(self);
     let app_periodic = app.clone();
