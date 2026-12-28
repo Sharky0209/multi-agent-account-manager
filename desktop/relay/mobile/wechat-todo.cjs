@@ -63,10 +63,13 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
   return {
     snapshot,
     async settings(update){
-      const result=await execute('reply_settings.py',update===undefined?{read:true}:{update});
-      if(result?.ok!==true)throw failure(result?.error==='conflict'?409:400);
-      const {version,dot,provider,model,hasKey,dotAvailable}=result;
-      return {ok:true,version,dot,provider,model,hasKey,dotAvailable};
+      const result=await execute('reply_settings.py',update===undefined?{action:'read'}:{...update,action:'set'});
+      if(result?.ok!==true)throw failure(result?.error==='conflict'?409:result?.error==='invalid'?400:503);
+      const {enabled,listener,overrideCount,epoch,operationId}=result;
+      if(typeof enabled!=='boolean'||typeof listener!=='boolean'||!Number.isSafeInteger(epoch)||
+         !Number.isSafeInteger(overrideCount)||update && (operationId!==update.operationId||enabled!==update.enabled))
+        throw failure();
+      return {ok:true,enabled,listener,overrideCount,epoch,operationId};
     },
     receipt:operationId=>request({action:'receipt',operationId}),
     async command(cmd) {

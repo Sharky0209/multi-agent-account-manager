@@ -50,6 +50,22 @@ class DesktopSnapshotTests(unittest.TestCase):
         add(22,sender="me")
         self.assertIsNone(ds.conversation(db,row,anchor,{}))
 
+    def test_missing_index_head_requires_matching_account_contact_and_direction(self):
+        from unittest.mock import Mock
+        anchor=dict(account="me",target="peer",mid=42,first_at=120,stamp=121)
+        reader=Mock()
+        msgs=[dict(local_id=i+41,create_time=120+i,sender_username="peer",type_code=1,
+                   sort_seq=i,is_self=False,direction_known=True,content="fixture") for i in range(2)]
+        result=dict(ok=True,account_wxid="me",user="peer",messages=msgs)
+        source=reader.return_value
+        source.weixin_read_messages_cached.return_value=dict(ok=False)
+        source.weixin_read_messages_head.return_value=result
+        self.assertEqual(len(ds.fresh_turn(anchor,reader)),2)
+        for change in (dict(account_wxid="other"),dict(user="other"),dict(messages=msgs[1:]),
+                       dict(messages=msgs[:1]),dict(messages=[msgs[0],dict(msgs[1],is_self=True)])):
+            source.weixin_read_messages_head.return_value=dict(result,**change)
+            self.assertEqual(ds.fresh_turn(anchor,reader),[])
+
     def test_avatar_scope_rotation_and_only_known_cdn(self):
         url="https://wx.qlogo.cn/mmhead/demo/photo/132"
         def opened(request,timeout):

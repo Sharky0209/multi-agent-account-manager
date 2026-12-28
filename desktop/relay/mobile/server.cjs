@@ -249,9 +249,9 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
         if(!paired)throw new ApiError(403,'DEVICE_REQUIRED');
         if(!wechatTodo)throw new ApiError(503,'WECHAT_DISABLED');
         try{
-          if(route==='/v1/wechat-todo/model' && ['GET','POST'].includes(method)){
+          if(route==='/v1/wechat-todo/auto-reply' && ['GET','POST'].includes(method)){
             const body=method==='GET'?undefined:await jsonBody(req);
-            if(method==='POST')object(body,['version','dot','provider','model','apiKey','clearKey']);
+            if(method==='POST')object(body,['operationId','expectedEpoch','enabled','confirmed','createdAtMs']);
             return respond(200,await wechatTodo.settings(body));
           }
           if(method==='GET'&&route==='/v1/wechat-todo/snapshot')

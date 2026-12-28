@@ -134,6 +134,63 @@ class IntegrityTests(unittest.TestCase):
         self.assertTrue(sticker_allowed({},self.now-300,now=self.now))
         self.assertFalse(sticker_allowed({},self.now-330,now=self.now,minimum_seconds=2100))
 
+    def test_preview_promotion_prompts_and_protected_requests(self):
+        from wechat_todo_v3 import is_promotion
+        from dialogue_model import model_input
+        def msg(body):
+            return {"kind":"text","text":body,"direction":"in"}
+        for body in ("年终盛典活动价格低至299，私信发福利", "活动力度很大，周末来看看，可面诊了解、安排免费接车"):
+            self.assertTrue(is_promotion([msg(body)]))
+            self.assertFalse(is_promotion([msg(body),msg("我想退款，帮我看看")]))
+            self.assertFalse(is_promotion([msg(body),msg("有点疼痛，术后怎么处理")]))
+        self.assertFalse(is_promotion([msg("活动价多少钱？可以帮我预约吗")]))
+        prompt=json.loads(model_input({"messages":[msg("现在方便吗")],
+             "context":[dict(msg("隐藏"),masked=True),dict(msg("前文"),direction="out")]}))
+        self.assertEqual(prompt["context"],[dict(speaker="out",text="前文")])
+
+    def test_app_brain_has_exact_receipt_and_never_calls_desktop_model(self):
+        db=profiles.connect(self.home/"profiles.sqlite")
+        self.addCleanup(db.close)
+        scope=version_of("demo","contact")
+        def refresh(db):
+            saved=db.execute("SELECT body,options_version FROM suggestions").fetchone()
+            if saved:
+                self.card.update(json.loads(saved["body"]),optionsVersion=saved["options_version"])
+            return self.snap,{"primary:P1":scope},{"primary:P1":{"previous_own":[]}}
+        cmd={k:self.command[k] for k in ("createdAtMs","rowKey","accountRole","itemVersion","operationId")}
+        cmd.update(action="regenerate",route="brain",directions=[],instruction="",brainOptions=good())
+        model=Mock(side_effect=AssertionError())
+        r=process(cmd,db,home=self.home,refresh=refresh,model=model)
+        self.assertEqual(r["status"],"verified")
+        self.assertEqual(r["suggestionSource"],"brain")
+        self.assertEqual(len(r["options"]),3)
+        self.assertEqual(process({"action":"receipt","operationId":"first"},db,home=self.home),r)
+        self.assertEqual(process(cmd,db,home=self.home,refresh=refresh,model=model),r)
+        self.assertEqual(db.execute("SELECT count(*) FROM suggestions").fetchone()[0],1)
+        model.assert_not_called()
+        self.assertFalse(validate_command(dict(cmd,route="dot"),self.snap)["ok"])
+
+    def test_auto_reply_switch_is_independent_confirmed_and_versioned(self):
+        from reply_settings import control
+        state=dict(enabled=False,listener_enabled=True,contact_override_count=2,mode_epoch=8)
+        def set_mode(target):
+            state.update(enabled=target,mode_epoch=state["mode_epoch"]+1)
+        setter=Mock(side_effect=set_mode)
+        def run(cmd):
+            return control(cmd,lambda:state.copy(),setter,path=self.home/"demo.sqlite")
+        self.assertFalse(run({"action":"read"})["enabled"])
+        cmd=dict(action="set",enabled=True,expectedEpoch=8,confirmed=True,
+                 operationId="demo-test",createdAtMs=int(time.time()*1000))
+        for change in ({"expectedEpoch":7},{"confirmed":False},{"enabled":"false"},{"apiKey":"fake"}):
+            self.assertFalse(run(dict(cmd,**change))["ok"])
+        setter.assert_not_called()
+        r=run(cmd)
+        self.assertEqual(r,run(cmd))
+        self.assertTrue(r["enabled"])
+        self.assertEqual(r["overrideCount"],2)
+        self.assertFalse(run(dict(cmd,enabled=False))["ok"])
+        setter.assert_called_once_with(True)
+
     def test_route_falls_back_after_repeat_check(self):
         dot=Mock(return_value=good())
         api=Mock(return_value=[{"action":"1","bubbles":["看到啦"]},*good()[1:]])

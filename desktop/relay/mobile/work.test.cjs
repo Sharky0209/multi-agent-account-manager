@@ -121,6 +121,21 @@ test('WeChat adapter is opt-in and device-only; never accepts a shared Bearer or
   const failed=await api.call('wechat-todo/command',{operationId:op,fail:true});
   assert.equal(failed.status,503);assert.ok(!JSON.stringify(failed.body).includes('sensitive'));assert.equal(calls,2);
 });
+test('only the paired phone can reach auto control, model keys never belong to it',async t=>{
+  let calls=0;
+  const {call}=await gateway(t,{wechatTodo:{settings:body=>{calls++;return {enabled:body?.enabled??false}}}});
+  const route='wechat-todo/auto-reply';
+  const change={enabled:true,confirmed:true,expectedEpoch:5,createdAtMs:Date.now(),operationId:randomUUID()};
+  assert.equal((await call(route,change,'fixture')).status,403);
+  assert.equal((await call(route,change,'review')).status,403);
+  assert.equal((await call(route,change,undefined,'other-id')).status,401);
+  assert.equal((await call(route,{...change,apiKey:'invalid'})).status,400);
+  assert.equal(calls,0);
+  assert.equal((await call(route)).body.enabled,false);
+  assert.equal((await call(route,change)).body.enabled,true);
+  assert.equal(calls,2);
+});
+
 test('unsupported workbench and relay revisions fail closed',()=>{
   for(const wire of [wireWorkbench,wireRelay])assert.throws(()=>wire('unexpected'));
 });

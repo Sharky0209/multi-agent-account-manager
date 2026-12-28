@@ -219,7 +219,7 @@ def build_options(*, generator: Callable[..., Any] | None, account_role: str, ta
     args = dict(account_role=account_role, target_key=target_key,
                 messages=list(messages), profile=dict(profile or {}),
                 directions=[d for d in directions if d in VALID_DIRECTIONS], instruction=instruction)
-    previous = [previous_text, *previous_own]
+    previous = [previous_text, *previous_own, *(m.get("text","") for m in messages)]
     if isinstance(generator, ReplyGenerator):
         args["context"]=list(context)
         return generator.generate(args, previous)
@@ -429,6 +429,10 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
                 or not isinstance(note,str) or len(note)>240):
             return fail("invalid_direction_or_instruction")
         result.update(directions=list(dict.fromkeys(dirs)),instruction=note)
+        route=command.get("route","dot")
+        if route not in ("brain","local","dot","rules") or (route=="brain") != ("brainOptions" in command):
+            return fail("invalid_route")
+        result["route"]=route
         if "brainOptions" in command:
             if not isinstance(command["brainOptions"],list) or len(command["brainOptions"])!=3:
                 return fail("invalid_brain_options")

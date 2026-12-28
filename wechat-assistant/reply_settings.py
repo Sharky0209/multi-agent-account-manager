@@ -1,65 +1,74 @@
-"""Local protected reply-model settings and explicit auto-reply toggle."""
-from __future__ import annotations
-import base64, json, os, subprocess, sys
+"""Versioned, explicitly confirmed control of the existing computer auto-reply mode.
+
+This endpoint never stores model keys, edits contact overrides, or sends a draft.
+The phone's API key belongs exclusively to its existing built-in brain.
+"""
+import json
+import re
+import sqlite3
+import sys
+import time
+from contextlib import closing
 from pathlib import Path
 
-ROOT=Path(os.environ.get("SHARKY_TODO_DATA", "D:/SharkyLocalData-20261228"))
-FILE=ROOT/"reply-settings.json"
-ASSISTANT=Path(os.environ.get("SHARKY_ASSISTANT_RUNTIME", "C:/Users/shark/.devspace/runtime/wechat-unanswered-assistant"))
+RUNTIME = Path("C:/Users/shark/.devspace/runtime/wechat-unanswered-assistant")
+OPERATIONS = Path("D:/SharkyLocalData-20261228/auto-controls.sqlite")
 
-def _protect(value:str)->str:
-    if not value:return ""
-    try:
-        import win32crypt
-        return base64.b64encode(win32crypt.CryptProtectData(value.encode(), "Sharky reply API key", None, None, None, 0)[1]).decode()
-    except Exception as exc:
-        raise RuntimeError("local_protection_unavailable") from exc
 
-def _unprotect(value:str)->str:
-    if not value:return ""
-    try:
-        import win32crypt
-        return win32crypt.CryptUnprotectData(base64.b64decode(value), None, None, None, 0)[1].decode()
-    except Exception:
-        return ""
+def status(read):
+    state = read()
+    if (type(state.get("enabled")) is not bool or type(state.get("listener_enabled")) is not bool
+            or type(state.get("contact_override_count")) is not int or type(state.get("mode_epoch")) is not int):
+        raise ValueError("auto_status_unavailable")
+    return {"ok": True, "enabled": state["enabled"], "listener": state["listener_enabled"],
+            "overrideCount": state["contact_override_count"], "epoch": state["mode_epoch"]}
 
-def _read()->dict:
-    try:return json.loads(FILE.read_text("utf8"))
-    except Exception:return {"version":1,"provider":"dot","apiUrl":"https://api.openai.com/v1/chat/completions","model":"","keyProtected":"","dot":True}
 
-def _auto_status()->bool:
-    script=ASSISTANT/"muse_fast_control.py"
-    if not script.is_file():return False
-    try:
-        out=subprocess.run([sys.executable,"-B",str(script),"status"],capture_output=True,text=True,encoding="utf8",timeout=8,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-        obj=json.loads(out.stdout)
-        state=obj.get("auto_reply_state") if isinstance(obj.get("auto_reply_state"),dict) else obj
-        return bool(state.get("enabled") or state.get("global_enabled") or state.get("auto_reply_enabled"))
-    except Exception:return False
+def control(request, read, apply, *, path=OPERATIONS):
+    if request == {"action": "read"}:
+        return status(read)
+    if (set(request) != {"action", "operationId", "enabled", "expectedEpoch", "confirmed", "createdAtMs"}
+            or request["action"] != "set" or request["confirmed"] is not True
+            or type(request["enabled"]) is not bool or type(request["expectedEpoch"]) is not int
+            or type(request["createdAtMs"]) is not int or abs(request["createdAtMs"]-time.time()*1000)>60000
+            or not isinstance(request["operationId"],str)
+            or not re.fullmatch("[A-Za-z0-9_-]{1,100}",request["operationId"])):
+        return {"ok": False, "error": "invalid"}
+    op, desired, epoch = request["operationId"], request["enabled"], request["expectedEpoch"]
+    with closing(sqlite3.connect(path, timeout=2)) as db, db:
+        db.execute("""CREATE TABLE IF NOT EXISTS auto_controls(
+            operation TEXT PRIMARY KEY, epoch INTEGER UNIQUE, desired INTEGER, result TEXT)""")
+        db.execute("BEGIN IMMEDIATE")
+        prior = db.execute("SELECT epoch,desired,result FROM auto_controls WHERE operation=?", (op,)).fetchone()
+        if prior:
+            if prior[:2] != (epoch,int(desired)):
+                return {"ok":False,"error":"conflict"}
+            return json.loads(prior[2]) if prior[2] else {"ok":False,"error":"unknown"}
+        before = status(read)
+        if before["epoch"] != epoch or before["enabled"] == desired:
+            return {"ok":False,"error":"conflict"}
+        try:
+            db.execute("INSERT INTO auto_controls VALUES (?,?,?,NULL)", (op,epoch,int(desired)))
+        except sqlite3.IntegrityError:
+            return {"ok":False,"error":"conflict"}
+        db.commit()
+        # Persist the reservation before calling the only approved action.
+        if status(read) != before:
+            return {"ok":False,"error":"conflict"}
+        apply(desired)
+        after = status(read)
+        if (after["enabled"] != desired or after["epoch"] != epoch + 1
+                or after["overrideCount"] != before["overrideCount"]):
+            return {"ok":False,"error":"unknown"}
+        result = dict(after, operationId=op)
+        db.execute("UPDATE auto_controls SET result=? WHERE operation=?", (json.dumps(result),op))
+        return result
 
-def _auto_set(enabled:bool)->None:
-    script=ASSISTANT/"muse_fast_control.py"
-    if not script.is_file():raise RuntimeError("auto_reply_control_unavailable")
-    out=subprocess.run([sys.executable,"-B",str(script),"global-on" if enabled else "global-off"],capture_output=True,text=True,encoding="utf8",timeout=20,creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
-    if out.returncode:raise RuntimeError("auto_reply_control_failed")
 
-def main():
-    req=json.loads(sys.stdin.read() or "{}")
-    s=_read(); action=req.get("action","read")
-    if action=="read":
-        print(json.dumps({"ok":True,"version":int(s.get("version",1)),"provider":s.get("provider","dot"),"apiUrl":s.get("apiUrl",""),"model":s.get("model",""),"hasKey":bool(s.get("keyProtected")),"dotAvailable":(ASSISTANT/"dot_bridge_runner.py").is_file(),"autoReply":_auto_status()},ensure_ascii=False));return
-    if action!="update":raise ValueError("unsupported_settings_action")
-    provider=req.get("provider","dot");
-    if provider not in {"dot","api","local"}:raise ValueError("invalid_provider")
-    url=str(req.get("apiUrl",s.get("apiUrl",""))).strip(); model=str(req.get("model",s.get("model",""))).strip()
-    if len(url)>500 or len(model)>200:raise ValueError("settings_too_long")
-    if req.get("apiKey"):s["keyProtected"]=_protect(str(req["apiKey"]))
-    if req.get("clearKey") is True:s["keyProtected"]=""
-    s.update(version=1,provider=provider,apiUrl=url,model=model)
-    FILE.parent.mkdir(parents=True,exist_ok=True); FILE.write_text(json.dumps(s,ensure_ascii=False),"utf8")
-    if "autoReply" in req:_auto_set(bool(req["autoReply"]))
-    print(json.dumps({"ok":True,"version":1,"provider":provider,"apiUrl":url,"model":model,"hasKey":bool(s.get("keyProtected")),"dotAvailable":(ASSISTANT/"dot_bridge_runner.py").is_file(),"autoReply":_auto_status()},ensure_ascii=False))
-
-if __name__=="__main__":
-    try:main()
-    except Exception as exc: print(json.dumps({"ok":False,"error":str(exc)}));sys.exit(1)
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--stdio"]:
+        raise SystemExit(2)
+    sys.path.insert(0,str(RUNTIME))
+    from assistant_mode_control import auto_global_status, set_auto_global
+    req = json.loads(sys.stdin.buffer.read(2049).decode("utf-8"))
+    print(json.dumps(control(req,auto_global_status,set_auto_global)))

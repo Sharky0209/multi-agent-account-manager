@@ -50,14 +50,20 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                     "profileVersion":profile["version"]}
         if cmd["action"]!="regenerate":
             return {"status":"unavailable","reason":"action_not_enabled"}
-        generator=model or routes(ds.RT)
+        route=cmd["route"]
+        if route=="brain":
+            generator=lambda **_:cmd["brainOptions"]
+        else:
+            generator=model or routes(ds.RT,route)
         profile=item["profile"] or {}
         options,err=build_options(generator=generator,account_role=cmd["accountRole"],target_key=key,
-                    messages=item["messages"],profile=profile,directions=cmd["directions"],
+                    messages=item["messages"],context=item.get("context",[]),profile=profile,directions=cmd["directions"],
                     instruction=cmd["instruction"],previous_text=item["messages"][-1]["text"],
                     previous_own=raw[key]["previous_own"])
         if err:
             return {"status":"unavailable","reason":err}
+        source=getattr(generator,"selected",None) or route
+        attempted=[name for name,_ in getattr(generator,"attempts",[])] or [source]
         if options==item["options"]:
             return {"status":"unavailable","reason":"no_new_safe_options"}
         latest=refresh(db)[0]
@@ -68,21 +74,24 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if row["profile"]["version"]!=profile["version"] or row["optionsVersion"]!=item["optionsVersion"]:
             return {"status":"stale","reason":"suggestions_changed"}
         opt_version=version_of(cmd["itemVersion"],options,operation)
+        body={"options":options,"suggestionSource":source}
         with db:
             db.execute("BEGIN IMMEDIATE")
             if profiles.load_profile(db,scope)["version"]!=profile["version"]:
                 return {"status":"stale","reason":"profile_changed"}
             db.execute("INSERT INTO suggestions VALUES(?,?,?,?,?,?)",
-                (scope,cmd["itemVersion"],opt_version,profile["version"],json.dumps(options,ensure_ascii=False),
+                (scope,cmd["itemVersion"],opt_version,profile["version"],json.dumps(body,ensure_ascii=False),
                  time.time_ns()//1_000_000))
             for direction in cmd["directions"]:
                 db.execute("""INSERT INTO preferences VALUES(?,?,1)
                   ON CONFLICT(scope,direction) DO UPDATE SET uses=uses+1""",(scope,direction))
         actual=refresh(db)[0]
         row=next((i for i in actual["items"] if i["rowKey"]==key),None)
-        if not row or row["optionsVersion"]!=opt_version or row["options"]!=options:
+        if (not row or row["optionsVersion"]!=opt_version or row["options"]!=options
+                or row.get("suggestionSource")!=source):
             return {"status":"unknown","reason":"suggestions_readback_required"}
-        return {"status":"verified","reason":"new_suggestions","optionsVersion":opt_version,"options":options}
+        return {"status":"verified","reason":"new_suggestions","optionsVersion":opt_version,"options":options,
+                "suggestionSource":source,"attemptedRoutes":attempted}
 
     gate=CommandGate(path=path,executor=execute,reload_snapshot=lambda:refresh(db)[0])
     return gate.apply(command)["receipt"]

@@ -291,7 +291,33 @@ def history_context(db,account,target,before):
     return context,complete
 
 
-def conversation(db,row,anchor,state):
+def fresh_turn(anchor,reader):
+    """When the index lags, require the current account-specific reader to prove the full turn."""
+    a,t=anchor["account"],anchor["target"]
+    request=dict(user=t,limit=48,expected_latest_local_id=str(anchor["mid"]),
+                 expected_latest_time=anchor["stamp"])
+    try:
+        source=reader(a,lock_timeout_seconds=.5)
+        result=source.weixin_read_messages_cached(**request,lookup_budget_seconds=.4)
+        if not result.get("ok"):
+            result=source.weixin_read_messages_head(**request)
+    except (ImportError,OSError,RuntimeError,TimeoutError,sqlite3.Error,ValueError):
+        return []
+    if (result.get("ok") is not True or result.get("account_wxid")!=a or result.get("user")!=t):
+        return []
+    rows=result.get("messages") or []
+    turn=[m for m in rows if m["create_time"]>=anchor["first_at"]]
+    if (not turn or len(turn)>=request["limit"] or any(m.get("sender_username")!=t
+            or m.get("is_self") is not False or m.get("direction_known") is not True for m in turn)):
+        return []
+    turn.sort(key=lambda m:(m["create_time"],m["sort_seq"],m["local_id"]))
+    if (turn[0]["create_time"]!=anchor["first_at"] or turn[-1]["create_time"]!=anchor["stamp"]
+            or str(turn[-1]["local_id"])!=str(anchor["mid"])):
+        return []
+    return [dict(m,sender_wxid=t,local_type=int(m["type_code"]),message_text=m.get("content")) for m in turn]
+
+
+def conversation(db,row,anchor,state,reader=None):
     """Require a unique inbound ledger head and no intervening authored turn."""
     a,t=anchor["account"],anchor["target"]
     if a==t or t.endswith("@chatroom") or t.startswith("gh_") or not anchor["first_at"]:
@@ -302,10 +328,15 @@ def conversation(db,row,anchor,state):
     fallback=False
     if not raw or raw[-1]["create_time"]<anchor["stamp"]:
         newer=published_turn(state,anchor)
+        origin="published"
+        if reader and (not newer or str(newer[-1]["local_id"])!=str(anchor["mid"])
+                       or newer[-1]["create_time"]!=anchor["stamp"]):
+            newer=fresh_turn(anchor,reader)
+            origin="account_reader"
         if newer and all(any(m["local_id"]==r["local_id"] and m["create_time"]==r["create_time"]
                       and m["sender_wxid"]==r["sender_wxid"] for m in newer) for r in raw):
             raw=newer
-            fallback=True
+            fallback=origin
     current=[]
     seen=set()
     for m in raw:
@@ -405,8 +436,11 @@ def collect(db):
                         source_at=now,coverage_complete=complete,stale_after_seconds=TTL,read_at=now)
     data["scan_at_min"]=min(scans,default=None)
     row_map={r["id"]:r for r in rows}
+    from reader_contract import realtime_account_reader
     anchors={}
     raw_messages={}
+    # Keep a delayed reader from stalling the whole board.
+    reader_deadline=time.monotonic()+3
     with closing(canonical()) as index:
         index.execute("BEGIN")
         for item in data["items"]:
@@ -415,7 +449,7 @@ def collect(db):
                 continue
             key=item["row_key"]
             anchors[key]=anchor
-            raw_messages[key]=conversation(index,item,anchor,state)
+            raw_messages[key]=conversation(index,item,anchor,state,realtime_account_reader if time.monotonic()<reader_deadline else None)
     fill_avatars(accounts,raw_messages,urls)
     scopes={k:version_of(x["account"],x["target"]) for k,x in anchors.items()}
     result=compose_snapshot(data,accounts=accounts,anchors=anchors,conversation_for=raw_messages.get,
@@ -423,8 +457,9 @@ def collect(db):
     result["sourceAtMs"]=source_ms
     if result.get("lastSuccessfulReadAtMs")==now*1000:
         result["lastSuccessfulReadAtMs"]=source_ms
-    if any(m and m["fallback"] for m in raw_messages.values()):
-        result["issues"].append("assistant_published_turn")
+    for source in ("account_reader","published"):
+        if any(m and m["fallback"]==source for m in raw_messages.values()):
+            result["issues"].append("assistant_"+source+"_turn")
     if result["completeness"]=="complete":
         result["enabledActions"]=["profile","regenerate"]
         for row in result["items"]:
