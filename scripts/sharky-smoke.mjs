@@ -473,7 +473,7 @@ try {
   await retry.click();
   await mobile.waitForFunction(() => document.querySelector('[data-refresh-status="sample-1"]')?.innerText === "刷新");
   assert.deepEqual(await mobile.evaluate(() => window.__sharkyCalls.find(c => c.cmd === "trigger_quota_sync" && c.args?.account?.uuid === "sample-1").args),
-    { account: { providerId: "muse", uuid: "sample-1" } });
+    { account: { providerId: "muse", uuid: "sample-1" }, automatic: true });
   const f = mobile.locator('[data-switch-uuid="sample-5"]');
   await f.scrollIntoViewIfNeeded();
   assert.equal(await f.locator(".tz-pill").innerText(), "Denver");
