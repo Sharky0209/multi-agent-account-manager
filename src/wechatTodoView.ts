@@ -53,6 +53,10 @@ const local=<T>(action:string,payload?:unknown)=>invoke<T>("wechat_todo_local",{
 const remote=<T>(action:string,payload?:unknown)=>invoke<T>("desk_request",{action:"wechat-"+action,payload});
 const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
 const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
+function pendingText(r:Item){
+  const op=user.log.find(o=>o.accountRole===r.accountRole&&o.rowKey===r.rowKey&&o.itemVersion===r.itemVersion&&unresolved(o));
+  return op?.action==="send"||op?.action==="proactive"?"发送核对中":op?.action==="ignore"?"忽略同步中":op?.action==="regenerate"?"建议生成中":op?.action==="profile"?"档案保存中":op?"操作核对中":"待核实";
+}
 const blocked=(r:Item,action?:Action)=>user.log.some(op=>op.accountRole===r.accountRole&&
   (op.rowKey===r.rowKey||!!r.contactKey&&op.contactKey===r.contactKey&&sending(op.action))&&
   (!sending(op.action)||op.itemVersion===r.itemVersion&&(!action||sending(action)))&&
@@ -327,7 +331,7 @@ function listBody(){
   return items.map((i,n)=>{
     const state=i.state==="continuous"?"已回复":i.state==="live"?"新消息":i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.promotion?"疑似推广":i.priority?.label||"优先级待核对";
     const attrs=`data-index="${n}" data-card="${esc(keyOf(i))}"`;
-    const extra=user.log.some(op=>op.action==="ignore"&&unresolved(op)&&op.rowKey===i.rowKey&&op.itemVersion===i.itemVersion)?"同步中":blocked(i)?"待核实":user.drafts[draftKey(i)]?.text?"草稿":i.state==="continuous"?"已回复":isContinuous(i)?"持续聊":"";
+    const extra=blocked(i)?pendingText(i):user.drafts[draftKey(i)]?.text?"草稿":i.state==="continuous"?"已回复":isContinuous(i)?"持续聊":"";
     return `<article class="wx-row${isPinned(i)&&awaitingReply(i)?" wx-priority":""}">${button("item",`${contact(i)}<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
       <small>${esc(i.promotion?"推广消息 · 低优先级":i.topic||"待复核")}</small>
       <span class="wx-meta">${isPinned(i)&&awaitingReply(i)?"置顶 · ":""}${esc(time(i.messages?.at(-1)?.atMs??i.waitingSinceMs))} · ${i.messages?.length||"—"} 条消息${i.messagesComplete===false?" · 内容不全":""}</span>`,`${attrs} class="wx-open"`)}
