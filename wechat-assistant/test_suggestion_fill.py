@@ -22,17 +22,16 @@ class FillTests(unittest.TestCase):
         self.addCleanup(self.db.close)
         self.enterContext(patch.object(fill.ds,"HOME",self.home))
         self.permission=self.home/"automatic-drafts.json"
-        self.permission.write_text('{"route":"magpie","policy":"private-text-v1","enabled":true}')
+        self.permission.write_text('{"route":"assistant","policy":"private-text-v1","enabled":true}')
         self.launch = self.enterContext(patch.object(fill,"_launch"))
         self.latest = self.enterContext(patch.object(fill,"_latest",return_value=True))
-        self.enterContext(patch.object(fill,"_assistant_style",return_value={"voice":"自然"}))
         self.model = Mock(return_value=[
             {"action":"接住","bubbles":["好，我看到了"]},
             {"action":"推进","bubbles":["我先整理一下","再确认顺序"]},
             {"action":"建议","bubbles":["可以优先试试第二种办法"]}])
         self.forbidden = Mock(side_effect=AssertionError("unrequested provider"))
         self.routes = self.enterContext(patch.object(fill,"routes",return_value=ReplyGenerator(
-            local=self.model, dot=self.forbidden, api=self.forbidden, rules=self.forbidden)))
+            local=self.model)))
         now = int(time.time()*1000)
         self.snapshot = dict(contract="wechat-todo/v3",actionScope="row-v1",completeness="complete",
             sourceAtMs=now,expiresAtMs=now+300000,enabledActions=["regenerate"],
@@ -70,7 +69,7 @@ class FillTests(unittest.TestCase):
             ops.execute("INSERT INTO operations VALUES (?,?,0,?)",(self.item["rowKey"],self.item["itemVersion"],
                         json.dumps(dict(action="regenerate",status=status))))
 
-    def test_exact_local_only_once_and_scope_separation(self):
+    def test_computer_assistant_route_once_and_scope_separation(self):
         self.previous("unavailable")
         self.add(2,"secondary")
         self.assertEqual(self.run_once()["stored"],2)
@@ -78,10 +77,9 @@ class FillTests(unittest.TestCase):
         self.assertEqual(fill.run(self.db,self.launch.call_args.args[0])["status"],"not_owner")
         self.assertEqual(self.schedule()["status"],"current")
         for call in self.routes.call_args_list:
-            self.assertEqual(call.args[1],"local")
+            self.assertEqual(call.args[1],"assistant")
         self.forbidden.assert_not_called()
         self.assertEqual(self.model.call_count,2)
-        self.assertEqual(self.model.call_args.kwargs["contact_style"],{"voice":"自然"})
         rows=self.db.execute("SELECT scope,body FROM suggestions").fetchall()
         self.assertEqual({r[0] for r in rows},set(self.scopes.values()))
         for _,body in rows:
@@ -112,7 +110,7 @@ class FillTests(unittest.TestCase):
         self.assertEqual(self.schedule()["status"],"queued")
         self.permission.unlink()
         self.assertEqual(fill.run(self.db,self.launch.call_args.args[0])["stored"],0)
-        for content in [None,'{}','bad json','{"route":"magpie","policy":"private-text-v1","enabled":false}']:
+        for content in [None,'{}','bad json','{"route":"assistant","policy":"private-text-v1","enabled":false}']:
             if content:
                 self.permission.write_text(content)
             self.assertEqual(self.schedule()["status"],"disabled")

@@ -6,7 +6,6 @@ operation. The next normal projection reads results from the suggestions store.
 from __future__ import annotations
 
 from contextlib import closing
-from functools import partial
 from pathlib import Path
 import json
 import re
@@ -18,9 +17,9 @@ import uuid
 
 import desktop_snapshot as ds
 import dialogue_profiles as profiles
-from dialogue_model import _assistant_style, routes
+from dialogue_model import routes
 from phone_actions import _latest
-from wechat_todo_v3 import PRIVATE, ROLES, ReplyGenerator, build_options, is_promotion, version_of
+from wechat_todo_v3 import PRIVATE, ROLES, build_options, is_promotion, version_of
 
 BATCH_SIZE = 3
 LEASE_SECONDS = 180
@@ -29,13 +28,14 @@ SENSITIVE = re.compile(r"转账|收款|支付|借钱|隐私|病情|诊断|病历
 
 
 def _enabled():
-    # A loopback gateway may forward requests to a cloud provider.
+    # Reuse the computer unanswered-assistant route. This keeps the same
+    # Dot/API/local ordering as a manual computer generation.
     try:
         config=ds.read_json(ds.HOME/"automatic-drafts.json")
     except (OSError,ValueError):
         return False
     return (isinstance(config,dict) and config.get("enabled") is True
-            and config.get("route")=="magpie" and config.get("policy")=="private-text-v1")
+            and config.get("route")=="assistant" and config.get("policy")=="private-text-v1")
 
 
 def _eligible(snapshot, now_ms):
@@ -157,10 +157,9 @@ def _fill(db, key, version, token):
         return "skipped","sensitive_style"
     context = [m for m in card.get("context",[])[-6:] if m.get("kind")=="text"
                and not m.get("masked") and not m.get("truncated") and permitted(m.get("text"))]
-    hints = {k:v for k,v in _assistant_style(turn).items() if permitted(v)}
-    # No fallback to another provider when the chosen gateway fails.
-    local = routes(ds.RT, "local").local
-    generator = ReplyGenerator(local=partial(local, contact_style=hints))
+    # This is the same route used by the computer unanswered assistant. It
+    # applies its normal Dot/API/local selection and contact-scoped style.
+    generator = routes(ds.RT, "assistant", contact=turn)
     options, error = build_options(generator=generator, account_role=card["accountRole"], target_key=key,
         messages=card["messages"], context=context, profile=profile,
         previous_text=card["messages"][-1]["text"], previous_own=turn.get("previous_own",[]))
@@ -178,7 +177,8 @@ def _fill(db, key, version, token):
                 or db.execute("""SELECT 1 FROM suggestions WHERE scope=? AND item_version=? AND profile_version=?""",
                               (scope,version,profile["version"])).fetchone()):
             return "skipped","profile_or_options_changed"
-        body = {"options":options,"suggestionSource":"local","autoFilled":True}
+        source = getattr(generator,"selected",None) or "assistant"
+        body = {"options":options,"suggestionSource":source,"autoFilled":True}
         db.execute("INSERT INTO suggestions VALUES(?,?,?,?,?,?)",
             (scope,version,version_of(version,options,token),profile["version"],
              json.dumps(body,ensure_ascii=False),time.time_ns()//1_000_000))
