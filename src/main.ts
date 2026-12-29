@@ -12190,7 +12190,7 @@ function tideWork(state:ManagerSnapshot) {
     <div class="mobile-im-scroll tide-work">
     <section data-fleet-board></section>
     ${renderWechatTodoWorkSection()}
-    <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
+    <section class="tide-section hud-glass work-stack"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
 
 const tideTimeKey=(a:AccountRecord)=>"sharky:portrait:"+a.providerId+":"+a.uuid;
