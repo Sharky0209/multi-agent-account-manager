@@ -6,6 +6,7 @@ import os
 import re
 import sqlite3
 import time
+import phone_stickers as stickers
 from contextlib import closing
 from pathlib import Path
 
@@ -84,7 +85,7 @@ def _admit(cmd,raw,device,number,text,pid):
           "row_key":cmd["rowKey"],"version":cmd["itemVersion"],"confirmed":True,
           "issued_at":now,"expires_at":now+45000}
     with path.open("x",encoding="utf-8") as f:
-        json.dump(data,f,ensure_ascii=False)
+        json.dump(data,f,ensure_ascii=True)
         f.flush()
         os.fsync(f.fileno())
     try:
@@ -110,11 +111,15 @@ def _finish(cmd,raw,proof,db,item):
         if row["status"] in ("open","new"):
             close(ledger,raw["id"],"replied",epoch=int(proof["parts"][0]["at"]))
     displayed=[*(item.get("options") or []),*(item.get("assistantOptions") or [])]
-    profiles.record_delivery(db,raw,{**cmd,"displayedOptions":displayed},proof)
+    if not cmd.get("stickerId"):
+        profiles.record_delivery(db,raw,{**cmd,"displayedOptions":displayed},proof)
     return True
 
 
-def deliver(cmd,raw,db,item,device_id):
+
+
+
+def deliver(cmd,raw,db,item,device_id,log_path):
     def result(status,reason):
         return {"status":status,"reason":reason}
     def stopped(reason):
@@ -122,7 +127,7 @@ def deliver(cmd,raw,db,item,device_id):
 
     parts=[]
     if (cmd.get("action")!="send" or cmd.get("confirmed") is not True or not raw or not device_id
-            or not UUID.fullmatch(str(cmd.get("operationId") or "")) or cmd.get("stickerId")
+            or not UUID.fullmatch(str(cmd.get("operationId") or ""))
             or not _command_bubbles(cmd.get("bubbles")) or not cmd.get("confirmedRecipient")
             or not cmd.get("confirmedAccount") or "send" not in item.get("enabledActions",[])
             or item.get("displayName")!=cmd["confirmedRecipient"]
@@ -146,6 +151,16 @@ def deliver(cmd,raw,db,item,device_id):
             _,accounts=ds.bindings()
             if accounts.get(cmd["accountRole"])!=account or not _original(cmd,raw,accounts):
                 return result("stale","ledger_identity_changed")
+            prepared=None
+            if cmd.get("stickerId"):
+                if cmd.get("stickerConfirmed") is not True or not _unchanged(raw,[]):
+                    return result("stale","current_head_mismatch")
+                try:
+                    prepared,reason=stickers.prepare(cmd,raw,item)
+                except stickers.ERRORS:
+                    return result("unavailable","sticker_unavailable")
+                if not prepared:
+                    return result("unavailable",reason)
             for number,text in enumerate(cmd["bubbles"],1):
                 route=resolve_account(account)
                 if (route.get("ok") is not True or route.get("account_wxid")!=account
@@ -165,6 +180,20 @@ def deliver(cmd,raw,db,item,device_id):
                     return result("unknown","partial_delivery" if parts else "readback_required")
                 parts.append(proof)
             receipt={"verified":True,"operationId":cmd["operationId"],"account":account,"target":target,"parts":parts}
+            if prepared:
+                # All text parts have already been independently verified. Register
+                # their authorship even when media reconciliation will finish later.
+                profiles.record_delivery(db,raw,{**cmd,"displayedOptions":[*(item.get("options") or []),*(item.get("assistantOptions") or [])]},receipt)
+                if _device()!=device or not _unchanged(raw,parts) or time.time()*1000-cmd["createdAtMs"]>120000:
+                    return result("unknown","sticker_failed")
+                try:
+                    sticker=stickers.submit(prepared,log_path)
+                except stickers.ERRORS:
+                    return result("unknown","sticker_pending")
+                if not sticker:
+                    return result("unknown","sticker_failed" if sticker is False else "sticker_pending")
+                receipt["sticker"]=sticker
+                receipt["mediaRecord"]=prepared[2]
             if not _finish(cmd,raw,receipt,db,item):
                 return result("unknown","readback_required")
             return {"status":"verified","reason":"delivery_verified","evidence":receipt,"ledgerId":raw["id"]}
@@ -183,4 +212,11 @@ def verify(cmd,value):
             or row["target"]!=proof["target"]):
         return False
     readback=[_proof(cmd,proof,n,text) for n,text in enumerate(cmd["bubbles"],1)]
-    return readback==proof["parts"]
+    if readback!=proof["parts"]:
+        return False
+    if not cmd.get("stickerId"):
+        return True
+    media=proof.get("mediaRecord") or {}
+    return (media.get("operationId")==cmd["operationId"] and media.get("account")==proof["account"]
+            and media.get("target")==proof["target"] and media.get("asset_id")==cmd["stickerId"]
+            and bool(proof.get("sticker")) and stickers.readback(media)==proof["sticker"])

@@ -580,6 +580,9 @@ def collect(db, *, resolve_missing=False):
         with closing(readonly(BASE/"followup.sqlite")) as ledger:
             ledger.execute("BEGIN")
             assistant_options.project(ledger,db,state,bound,result["items"],raw_messages,scopes,now)
+        if "send" in result["enabledActions"]:
+            from phone_stickers import populate
+            populate(result,bound)
     return result,scopes,raw_messages
 
 
@@ -589,6 +592,10 @@ def _fit_snapshot(result):
     remaining=size(result)
     if remaining<=BUDGET:
         return
+    for card in result.get("accounts",[]):
+        if remaining>BUDGET and card.get("stickerChoices"):
+            remaining-=size(card.pop("stickerChoices"))
+            card["stickerStatus"]="unavailable"
     # Optional pairings must not crowd out the original conversation.
     for row in result["items"]:
         for option in row.get("options",[])+row.get("assistantOptions",[]):

@@ -168,7 +168,7 @@ def suggest_pairing(options, raw, profile, *, requested=False, now=None):
                     continue
                 found=_registered_preview(account,entry.get("asset_id",""))
                 if found and found["previewVerified"]:
-                    option["stickerSuggestion"]={"preview":found["preview"],"label":scene}
+                    option["stickerSuggestion"]={"id":entry.get("asset_id"),"preview":found["preview"],"label":scene}
                     return options
     except (ImportError, OSError, ValueError, TypeError, KeyError):
         # An unavailable optional preview does not invalidate the text.

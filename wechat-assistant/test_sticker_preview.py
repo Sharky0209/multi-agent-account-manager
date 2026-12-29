@@ -83,7 +83,7 @@ class StickerPreviewTests(unittest.TestCase):
             suggest_pairing(opts,raw,{"stickerFrequency":"less"})
             self.assertTrue(opts[2]["stickerSuggestion"]["preview"].startswith("data:image/"))
             self.assertNotIn("sticker",opts[2])
-            self.assertNotIn("id",opts[2]["stickerSuggestion"])
+        self.assertEqual(opts[2]["stickerSuggestion"]["id"],self.asset)
 
     def test_account_path_cannot_escape_asset_root(self):
         with self.assertRaises(ValueError):

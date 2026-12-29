@@ -28,8 +28,9 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             return {"operationId":operation,"status":"unknown","reason":"not_found"}
         with closing(ds.readonly(path)) as log:
             row=log.execute("SELECT receipt FROM operations WHERE id=?",(operation,)).fetchone()
-            if row:
-                return json.loads(row[0])
+        if row:
+            import phone_stickers
+            return phone_stickers.reconcile(path,json.loads(row[0]))
         return {"operationId":operation,"status":"unknown","reason":"not_found"}
 
     def execute(cmd,snapshot):
@@ -43,7 +44,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if cmd["action"]=="send":
             if not latest.get("actionScope")=="row-v1":
                 return {"status":"unavailable","reason":"dispatch_unavailable"}
-            return phone_delivery.deliver(cmd,raw.get(key),db,item,command.get("_confirmedDevice"))
+            return phone_delivery.deliver(cmd,raw.get(key),db,item,command.get("_confirmedDevice"),path)
         if cmd["action"] in phone_actions.capabilities():
             result=phone_actions.execute(cmd, raw.get(key), db)
             if result["status"]=="verified":

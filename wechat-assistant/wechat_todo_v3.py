@@ -420,6 +420,14 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
         if choice not in ("A","B","C","D") or not bubbles:
             return fail("missing_confirmed_body")
         sticker = command.get("stickerId") or None
+        if scoped and sticker is not None:
+            if (not isinstance(sticker,str) or not re.fullmatch("[a-f0-9]{32}",sticker)
+                    or command.get("stickerConfirmed") is not True
+                    or account.get("stickerStatus")!="ready"
+                    or (item.get("profile") or {}).get("stickerFrequency")=="off"
+                    or not any(x.get("id")==sticker and x.get("preview") for x in account.get("stickerChoices",[]))):
+                return fail("sticker_unavailable","unavailable")
+            result["stickerConfirmed"]=True
         if choice!="D":
             version=command.get("optionsVersion")
             if not version:
@@ -427,10 +435,11 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
             options=(item.get("options") if version==item.get("optionsVersion") else
                      item.get("assistantOptions") if version==item.get("assistantOptionsVersion") else None)
             option=next((o for o in options or [] if o["key"]==choice),None)
-            if (not option or option["bubbles"]!=bubbles or (option.get("sticker") or {}).get("id")!=sticker):
+            if (not option or option["bubbles"]!=bubbles or
+                    not scoped and (option.get("sticker") or {}).get("id")!=sticker):
                 return fail("options_changed","stale")
             result["optionsVersion"]=version
-        elif sticker:
+        elif sticker and not scoped:
             return fail("unverified_sticker")
         result.update(choice=choice,bubbles=bubbles,stickerId=sticker)
     elif action=="defer":

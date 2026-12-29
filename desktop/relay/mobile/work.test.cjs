@@ -158,9 +158,16 @@ test('private confirmation requires paired identity, exact account, recipient an
   assert.equal(calls.length,0);
   assert.equal((await call(route,request)).body.status,'verified');
   assert.equal(calls[0]._confirmedDevice,device);
+  const stickerId='a'.repeat(32);
+  assert.equal((await call(route,{...request,stickerId,stickerConfirmed:true})).status,409);
+  Object.assign(data.accounts[0],{stickerStatus:'ready',stickerChoices:[{id:stickerId,preview:'fixture'}]});write();
+  assert.equal((await call(route,{...request,stickerId})).status,409);
+  assert.equal((await call(route,{...request,stickerId:'b'.repeat(32),stickerConfirmed:true})).status,409);
+  assert.equal((await call(route,{...request,operationId:randomUUID(),stickerId,stickerConfirmed:true})).body.status,'verified');
+  assert.equal(calls[1].stickerId,stickerId);
   row.enabledActions=[];write();
   assert.equal((await call(route,request)).status,403);
-  assert.equal(calls.length,1);
+  assert.equal(calls.length,2);
 });
 
 test('unsupported workbench and relay revisions fail closed',()=>{

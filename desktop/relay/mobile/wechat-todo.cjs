@@ -84,10 +84,14 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
       if(s.actionScope==='row-v1' && !rows[0].enabledActions?.includes(cmd.action))throw failure(403);
       if(cmd.action==='send'){
         if(typeof deviceId!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId)||
-          cmd.confirmed!==true||cmd.stickerId||s.actionScope!=='row-v1')throw failure(403);
+          cmd.confirmed!==true||s.actionScope!=='row-v1')throw failure(403);
         const account=s.accounts.find(a=>a.accountRole===cmd.accountRole);
         if(!account?.online||!account.nameComplete||!rows[0].displayName||
           account.displayName!==cmd.confirmedAccount||rows[0].displayName!==cmd.confirmedRecipient)throw failure(409);
+        if(cmd.stickerId!=null && (cmd.stickerConfirmed!==true||typeof cmd.stickerId!=="string"||
+          !/^[a-f0-9]{32}$/.test(cmd.stickerId)||account.stickerStatus!=="ready"||
+          !account.stickerChoices?.some(x=>x.id===cmd.stickerId&&x.preview)||
+          rows[0].profile?.stickerFrequency==="off"))throw failure(409);
         // The identity is supplied by the authenticated gateway, never the JSON form.
         return request({...cmd,_confirmedDevice:deviceId});
       }
