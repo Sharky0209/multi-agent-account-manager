@@ -3,7 +3,7 @@ import json
 import sys
 import unittest
 import uuid
-from contextlib import nullcontext
+from contextlib import closing, nullcontext
 from types import SimpleNamespace
 from unittest.mock import patch, Mock
 from pathlib import Path
@@ -34,7 +34,9 @@ class PrivateDelivery(unittest.TestCase):
             "contact_send_lock":SimpleNamespace(contact_send_lock=lambda *a,**k:nullcontext()),
             "auto_reply_delivery":SimpleNamespace(_safe_private_target=lambda t,a:t=="same-peer"),
             "wechat_account_router":SimpleNamespace(resolve_account=lambda a:dict(ok=True,pid=2,account_wxid=a)),
-            "direct_delivery_local":SimpleNamespace(_call_direct=self.dispatch,lookup_delivery=lambda op:self.receipts.get(op,{}),
+            "delivery_readback":SimpleNamespace(terminal_not_executed=lambda r:r.get("outcome")=="not_executed"
+                and r.get("delivery_confirmed") is False and r.get("readback_confirmed") is not True),
+            "direct_delivery_local":SimpleNamespace(IPC_DIR=self.home,_call_direct=self.dispatch,lookup_delivery=lambda op:self.receipts.get(op,{}),
                 receipt_matches=lambda r,**k:r.get("verified") is True and all(r.get(a)==b for a,b in k.items()))}
         self.enterContext(patch.dict(sys.modules,self.modules))
         self.cmd=self.f.command("send",str(uuid.uuid4()),choice="A",optionsVersion="orig",
@@ -93,6 +95,120 @@ class PrivateDelivery(unittest.TestCase):
             self.assertEqual(self.process(self.cmd)["status"],"unknown")
             self.assertEqual(self.process(dict(self.cmd,operationId=str(uuid.uuid4())))["status"],"unknown")
             self.assertEqual(called.call_count,1)
+        self.learn.assert_not_called()
+        self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def poll(self):
+        return self.process({"action":"receipt","operationId":self.cmd["operationId"]})
+
+    def durable(self,cmd,part=1,*,source=None,**fields):
+        folder=self.home/"durable-ledger"
+        folder.mkdir(exist_ok=True)
+        op=sender._part_id(cmd,part)
+        text=cmd["bubbles"][part-1]
+        request=dict(action="send",account_wxid="account-one",target="same-peer",message=text)
+        r=dict(**request,operation_id=op,operation_key=op,verified=True,payload_sha256=sender._payload(text),
+               delivery_proof=dict(message_id=f"12:{part}",create_time=self.f.now))
+        r.update(fields)
+        (folder/(op+".receipt.json")).write_text(json.dumps(r))
+        (folder/(op+".retry-source.json")).write_text(json.dumps(request if source is None else source))
+
+    def test_late_text_receipt_closes_and_records_only_once(self):
+        cmd=dict(self.cmd,choice="D",bubbles=["原始建议"])
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()) as send:
+            pending=self.process(cmd)
+            self.assertEqual(pending["reason"],"text_pending")
+            self.assertEqual(self.poll(),pending)
+            with closing(sender.ds.readonly(self.home/"phone-operations.sqlite")) as log:
+                binding=json.loads(log.execute("SELECT binding FROM text_checks").fetchone()[0])
+                self.assertNotIn(cmd["bubbles"][0],json.dumps(binding,ensure_ascii=False))
+            self.durable(cmd)
+            resolved=self.poll()
+            self.assertEqual(resolved["status"],"verified")
+            self.assertEqual(self.poll(),resolved)
+            self.assertEqual(self.process(cmd),resolved)
+            send.assert_called_once()
+        self.assertEqual(self.f.query("SELECT id,status FROM items ORDER BY id"),[(1,"replied"),(2,"open"),(3,"open")])
+        self.learn.assert_called_once()
+        evidence=self.learn.call_args.args[2]
+        self.assertEqual(evidence["choice"],"D")
+        self.assertIn("原始建议",sender.profiles._option_texts(evidence["displayedOptions"]))
+
+    def test_late_text_requires_original_account_contact_operation_payload_and_proof(self):
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()):
+            pending=self.process(self.cmd)
+        for change in [dict(operation_id="shadow"),dict(account_wxid="account-two"),dict(target="other"),
+                       dict(payload_sha256="wrong"),dict(verified=False),dict(source={}),dict(source=[]),
+                       dict(source=dict(action="send",account_wxid="account-one",target="same-peer",message="changed")),
+                       dict(delivery_proof=dict(message_id="12:2",create_time=1)),dict(delivery_proof=[])]:
+            with self.subTest(change=change):
+                self.durable(self.cmd,**change)
+                self.assertEqual(self.poll(),pending)
+        self.durable(self.cmd)
+        with patch.object(sender.ds,"bindings",return_value=({},{"primary":"account-two"})):
+            self.assertEqual(self.poll(),pending)
+        self.assertEqual(sender.reconcile(self.home/"phone-operations.sqlite",dict(pending,itemVersion="different"),None)["status"],"unknown")
+        self.learn.assert_not_called()
+        self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def test_bound_ipc_dequeue_never_replays_an_expired_request(self):
+        response=dict(operation_id=sender._part_id(self.cmd,1),account_wxid="account-one",target="same-peer",
+                      ok=False,outcome="not_executed",retryable=True,delivery_confirmed=False,timed_out=True,
+                      error="DIRECT_TEXT_TIMEOUT_EXPIRED_WITHOUT_DISPATCH_INTENT",payload_sha256=sender._payload("原始建议"))
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",return_value=response) as send:
+            result=self.process(self.cmd)
+            self.assertEqual(result["status"],"unavailable")
+            self.assertEqual(self.process(self.cmd),result)
+            send.assert_called_once()
+            # The exact same native response cannot unlock a new operation.
+            self.assertEqual(self.process(dict(self.cmd,operationId=str(uuid.uuid4())))["reason"],"text_pending")
+        self.learn.assert_not_called()
+
+    def test_late_non_execution_only_unlocks_on_exact_terminal_receipt(self):
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()) as send:
+            pending=self.process(self.cmd)
+            negative=dict(outcome="not_executed",ok=False,verified=False,retryable=False,
+                          delivery_confirmed=False,delivery_proof=None)
+            for wrong in [dict(native_submitted=True),dict(verification_pending=True),dict(retryable=True),
+                          dict(account_wxid="account-two"),dict(payload_sha256="different")]:
+                self.durable(self.cmd,**{**negative,**wrong})
+                self.assertEqual(self.poll(),pending)
+            self.durable(self.cmd,**negative)
+            final=self.poll()
+            self.assertEqual(final["status"],"unavailable")
+            self.assertEqual(self.process(self.cmd),final)
+            send.assert_called_once()
+        self.learn.assert_not_called()
+        self.assertEqual(self.process(dict(self.cmd,operationId=str(uuid.uuid4())))["status"],"verified")
+
+    def test_late_last_part_requires_separate_proof_for_each_bubble(self):
+        cmd=dict(self.cmd,choice="D",bubbles=["请稍等","马上回来"])
+        def dispatch(*args,**kwargs):
+            if self.calls:
+                raise TimeoutError()
+            return self.dispatch(*args,**kwargs)
+        with patch.object(sender,"_unchanged",return_value=True),patch.object(
+                self.modules["direct_delivery_local"],"_call_direct",side_effect=dispatch) as send:
+            pending=self.process(cmd)
+            self.assertEqual(pending["reason"],"text_pending")
+            self.durable(cmd,2,delivery_proof=dict(message_id="12:1",create_time=self.f.now))
+            self.assertEqual(self.poll(),pending)
+            self.durable(cmd,1)
+            self.assertEqual(self.poll(),pending)
+            self.durable(cmd,2)
+            self.assertEqual(self.poll()["status"],"verified")
+            self.assertEqual(send.call_count,2)
+        self.learn.assert_called_once()
+        self.assertEqual(self.learn.call_args.args[2]["bubbles"],cmd["bubbles"])
+
+    def test_late_first_part_never_sends_missing_bubble(self):
+        cmd=dict(self.cmd,choice="D",bubbles=["请稍等","马上回来"])
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()) as send:
+            self.assertEqual(self.process(cmd)["reason"],"text_pending")
+            self.durable(cmd)
+            self.assertEqual(self.poll()["reason"],"partial_delivery")
+            self.assertEqual(self.process(cmd)["status"],"unknown")
+            send.assert_called_once()
         self.learn.assert_not_called()
         self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
 
@@ -212,6 +328,9 @@ class PrivateDelivery(unittest.TestCase):
         cmd=dict(self.combo(),choice="D",bubbles=["手写"])
         with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()):
             self.assertEqual(self.process(cmd)["status"],"unknown")
+            self.durable(cmd)
+            self.assertEqual(self.poll()["reason"],"partial_delivery")
+        self.learn.assert_not_called()
         self.assertNotIn("/api/media/send",self.events)
 
     def test_changed_head_or_unbound_pid(self):

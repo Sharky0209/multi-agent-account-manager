@@ -1,6 +1,7 @@
 """One confirmed private text reply, admitted by the paired phone and the local broker."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,7 @@ import desktop_snapshot as ds
 import dialogue_profiles as profiles
 import phone_actions as actions
 from ledger_actions import _open_item
-from wechat_todo_v3 import _command_bubbles
+from wechat_todo_v3 import MAX_BUBBLES, _command_bubbles
 
 MOBILE = Path.home()/".devspace"/"var"/"sharkydesk-mobile"
 UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
@@ -116,7 +117,118 @@ def _finish(cmd,raw,proof,db,item):
     return True
 
 
+def _payload(text):
+    # Same per-message binding as direct_delivery_local.receipt_matches.
+    return hashlib.sha256(text.encode("utf8")).hexdigest()
 
+
+def _remember_pending(log_path,cmd,raw,item,attempted):
+    # The native broker already owns the exact request text. Do not duplicate it
+    # in the mobile journal. Preserve only which D parts were copied suggestions.
+    displayed=[*(item.get("options") or []),*(item.get("assistantOptions") or [])]
+    proposed={"".join(s.split()) for s in profiles._option_texts(displayed)}
+    texts=cmd["bubbles"]
+    binding={k:raw[k] for k in ("account","target","id","mid","stamp")}
+    binding.update({k:cmd[k] for k in ("operationId","accountRole","rowKey","itemVersion","choice")})
+    binding.update(attempted=attempted,withSticker=bool(cmd.get("stickerId")),
+                   payloads=[_payload(s) for s in texts],
+                   copied=[i for i,s in enumerate(texts) if "".join(s.split()) in proposed],
+                   copiedAll="".join("".join(texts).split()) in proposed)
+    with closing(sqlite3.connect(log_path)) as log,log:
+        log.execute("CREATE TABLE IF NOT EXISTS text_checks(operation TEXT PRIMARY KEY,binding TEXT NOT NULL)")
+        log.execute("INSERT INTO text_checks VALUES(?,?)",(cmd["operationId"],json.dumps(binding)))
+
+
+def _bound(record,op,account,target,payload):
+    return (isinstance(record,dict) and record.get("operation_id")==op and record.get("account_wxid")==account
+            and record.get("target")==target and record.get("payload_sha256")==payload)
+
+
+def _not_sent(record):
+    from delivery_readback import terminal_not_executed
+    return (terminal_not_executed(record) and record.get("ok") is False and not record.get("verification_pending")
+            and not record.get("native_submitted") and not record.get("delivery_proof"))
+
+
+def _late_result(binding,db):
+    from direct_delivery_local import IPC_DIR, receipt_matches
+    parts=[]
+    account,target=binding["account"],binding["target"]
+    _,accounts=ds.bindings()
+    if accounts.get(binding["accountRole"])!=account:
+        return None
+    total=len(binding["payloads"])
+    if not 1<=binding["attempted"]<=total<=MAX_BUBBLES:
+        return None
+    for i in range(binding["attempted"]):
+        op=_part_id(binding,i+1)
+        root=IPC_DIR/"durable-ledger"
+        receipt=ds.read_json(root/(op+".receipt.json"))
+        if not _bound(receipt,op,account,target,binding["payloads"][i]):
+            return None
+        if _not_sent(receipt):
+            if receipt.get("retryable") is not False or i+1!=binding["attempted"]:
+                return None
+            return ("unknown","partial_delivery") if parts else ("unavailable","dispatch_unavailable")
+        source=ds.read_json(root/(op+".retry-source.json"))
+        evidence=receipt.get("delivery_proof")
+        if not isinstance(source,dict) or not isinstance(evidence,dict):
+            return None
+        text=source.get("message")
+        if (source.get("action")!="send" or source.get("target")!=target or source.get("account_wxid")!=account
+                or not isinstance(text,str) or _payload(text)!=binding["payloads"][i]
+                or not receipt_matches(receipt,operation_key=op,account_wxid=account,target=target,message=text)):
+            return None
+        if (not re.fullmatch(r"[0-9]+:[1-9][0-9]*",str(evidence.get("message_id")))
+                or any(p["messageId"]==evidence["message_id"] for p in parts)
+                or not binding["stamp"]-2<=int(evidence["create_time"])<=int(time.time())+30):
+            return None
+        parts.append({"text":text,"messageId":evidence["message_id"],"at":evidence["create_time"]})
+    if len(parts)!=total or binding["withSticker"]:
+        # Dispatch stopped on the uncertain part. Never continue it from a GET.
+        return "unknown","partial_delivery"
+    proof={"verified":True,"operationId":binding["operationId"],"account":account,"target":target,"parts":parts}
+    texts=[p["text"] for p in parts]
+    displayed=[{"bubbles":[texts[i]]} for i in binding["copied"]]
+    if binding["copiedAll"]:
+        displayed.append({"bubbles":texts})
+    cmd=dict(binding,action="send",confirmed=True,bubbles=texts)
+    if not _finish(cmd,binding,proof,db,{"options":displayed}):
+        return None
+    with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
+        row=ledger.execute("SELECT status FROM items WHERE id=? AND account=? AND target=? AND mid=? AND stamp=?",
+                           tuple(binding[k] for k in ("id","account","target","mid","stamp"))).fetchone()
+    if not row or row[0] in ("open","new"):
+        return None
+    return "verified","delivery_verified"
+
+
+def reconcile(path,receipt,db):
+    """Reconcile only the original operation. No authorization, model call or send."""
+    if (receipt.get("action")!="send" or receipt.get("status")!="unknown"
+            or receipt.get("reason")!="text_pending" or not UUID.fullmatch(str(receipt.get("operationId") or ""))):
+        return receipt
+    op=receipt["operationId"]
+    try:
+        with closing(sqlite3.connect(path,timeout=2)) as log,log:
+            log.execute("BEGIN IMMEDIATE")
+            current=log.execute("""SELECT o.receipt,c.binding FROM operations o JOIN text_checks c ON c.operation=o.id
+                WHERE o.id=? AND o.guarded=1 AND o.row_key=? AND o.version=?""",
+                (op,receipt["rowKey"],receipt["itemVersion"])).fetchone()
+            if not current or json.loads(current[0])!=receipt:
+                return receipt
+            binding=json.loads(current[1])
+            if any(receipt[k]!=binding[k] for k in ("operationId","rowKey","itemVersion","accountRole")):
+                return receipt
+            state=_late_result(binding,db)
+            if not state:
+                return receipt
+            updated=dict(receipt,status=state[0],reason=state[1])
+            log.execute("UPDATE operations SET receipt=?,guarded=? WHERE id=?",
+                        (json.dumps(updated),int(state[0]!="unavailable"),op))
+            return updated
+    except (ImportError,OSError,RuntimeError,TypeError,ValueError,KeyError,IndexError,sqlite3.Error):
+        return receipt
 
 
 def deliver(cmd,raw,db,item,device_id,log_path):
@@ -170,14 +282,19 @@ def deliver(cmd,raw,db,item,device_id,log_path):
                         not -30000<=time.time()*1000-cmd["createdAtMs"]<=120000):
                     return stopped("current_head_mismatch") if parts else result("stale","current_head_mismatch")
                 try:
-                    r=_admit(cmd,raw,device,number,text,int(route["pid"]))
-                except (OSError,ValueError,RuntimeError,TimeoutError):
-                    r={}
-                proof=_proof(cmd,raw,number,text)
-                if not proof:
-                    if r.get("outcome")=="not_executed" and r.get("delivery_confirmed") is False:
+                    response=_admit(cmd,raw,device,number,text,int(route["pid"]))
+                    # IPC may dequeue an expired request before the broker sees it.
+                    # Only this explicit timeout proves no durable receipt will come.
+                    if (_bound(response,_part_id(cmd,number),account,target,_payload(text))
+                            and response.get("error")=="DIRECT_TEXT_TIMEOUT_EXPIRED_WITHOUT_DISPATCH_INTENT"
+                            and response.get("timed_out") is True and _not_sent(response)):
                         return stopped("dispatch_unavailable")
-                    return result("unknown","partial_delivery" if parts else "readback_required")
+                    proof=_proof(cmd,raw,number,text)
+                except (OSError,ValueError,RuntimeError,TimeoutError):
+                    proof=None
+                if not proof:
+                    _remember_pending(log_path,cmd,raw,item,number)
+                    return result("unknown","text_pending")
                 parts.append(proof)
             receipt={"verified":True,"operationId":cmd["operationId"],"account":account,"target":target,"parts":parts}
             if prepared:

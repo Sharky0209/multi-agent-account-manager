@@ -80,6 +80,10 @@ function setup(brainTest){
    if(action==="wechat-auto")return {ok:true,enabled:false,listener:false,epoch:1,overrideCount:0};
    if(action==="wechat-snapshot")return structuredClone(window.s);
    if(action==="wechat-receipt"){
+    if(window.mode==="late-sticker"){
+      window.queries.push(payload.operationId);
+      return {...window.calls.at(-1),status:"verified",reason:"delivery_verified"};
+    }
     if(window.mode==="slow") {
       window.queries.push(payload.operationId);
       return structuredClone(window.result);
@@ -88,6 +92,7 @@ function setup(brainTest){
    }
    if(action!=="wechat-command")throw Error("unexpected");
    window.calls.push(structuredClone(payload));
+   if(window.mode==="late-sticker")return {...payload,status:"unknown",reason:"sticker_pending"};
    if(window.mode==="timeout")throw Error("timeout");
    const r=items.find(i=>i.rowKey===payload.rowKey);
    if(window.mode==="mismatch")return {...payload,status:"verified",itemVersion:"wrong"};
@@ -192,6 +197,39 @@ async function partialCoverage(){
  await p.close();
  console.log("Partial coverage: scoped draft, photo, first choice, no cross-account action passed");
 }
+async function lateReceipts(){
+ const {p,d,summary,ctl,tap}=await openWork(390,"ios");
+ await p.evaluate(()=>{
+    window.queries=[];window.mode="late-sticker";
+    const s=window.s,a=s.accounts[0];
+    a.stickerStatus="ready";a.stickerChoices=[{id:"a".repeat(32),label:"好奇",preview:a.avatar}];
+    s.items[0].options[0].stickerSuggestion=a.stickerChoices[0];s.sourceAtMs=Date.now();
+ });
+ await summary.locator('[data-todo="refresh"]').tap();
+ await summary.locator(".wx-account").first().tap();
+ await tap("quick");await tap("confirm");
+ await d.getByText(/文字已发/).first().waitFor();
+ await p.waitForFunction(()=>window.queries.length===1,null,{timeout:7500});
+ await tap("log");
+ await d.getByText(/发送 · 电脑已核验/).waitFor();
+ assert.equal(await p.evaluate(()=>window.calls.length),1);
+ assert.ok(await p.evaluate(()=>window.queries[0]===window.calls[0].operationId));
+ await p.close();
+
+ const more=await openWork(390,"ios");
+ await more.p.evaluate(()=>{
+   window.queries=[];window.mode="slow";
+   window.s.items[0].options=[];window.s.items[0].optionsVersion=null;
+   window.s.items[0].suggestionSource="none";window.s.sourceAtMs=Date.now();
+ });
+ await more.summary.locator('[data-todo="refresh"]').tap();
+ await more.summary.locator(".wx-account").first().tap();
+ await more.tap("quick");await more.d.getByText("新版A",{exact:true}).waitFor({timeout:7500});
+ assert.equal(await more.ctl("choose").first().getAttribute("aria-pressed"),"true");
+ assert.equal(await more.p.evaluate(()=>window.calls.length),1);
+ await more.p.close();
+ console.log("Late sticker, late quick draft A and one POST per operation passed");
+}
 async function stickerConfirmation(){
  const {p,d,summary,ctl,tap,shot}=await openWork(390,"ios");
  await p.evaluate(()=>{
@@ -243,6 +281,8 @@ async function assistantReplies(){
  assert.equal(req.route,"assistant");assert.equal(req.instruction,"约定下一步");
  assert.equal(req.directions.length,1);
  assert.equal(await p.evaluate(()=>localStorage.getItem("sharky.wechat.route")),"brain");
+ await tap("previous");assert.ok(await ctl("next").isEnabled());await tap("next");
+ assert.match(await ctl("settings").innerText(),/Dot/);
  await tap("previous");await tap("choose");await tap("send");
  assert.equal(await d.getAttribute("data-pane"),"confirm");
  await tap("cancel");await tap("again");await ctl("source").last().tap();
@@ -448,5 +488,5 @@ async function test(width,platform){
  await p.close();
  console.log(JSON.stringify({platform,width,metrics,commands:calls.map(c=>c.action),realSends:0}));
 }
-try{await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+try{await lateReceipts();await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

@@ -81,6 +81,7 @@ export function ready(s:Snapshot,r:Item,action:TodoAction){
 export interface Operation {
   operationId:string;action:TodoAction;accountRole:WechatRole;rowKey:string;itemVersion:string;
   partialDelivery?:boolean;
+  stickerPending?:boolean;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
 }
 export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};

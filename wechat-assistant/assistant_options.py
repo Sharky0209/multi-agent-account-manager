@@ -106,6 +106,10 @@ def project(ledger, db, state, accounts, items, raw_messages, scopes, now):
                 (scopes[key], item["itemVersion"], item["profile"]["version"])).fetchone()
         if saved:
             body = json.loads(saved["body"])
+            if isinstance(body,dict) and body.get("autoFilled") is True:
+                if original:
+                    continue
+                item["autoFilled"]=True
             if original:
                 item.update(assistantOptions=original, assistantOptionsVersion=version)
             item["options"] = body["options"] if isinstance(body, dict) else body

@@ -30,7 +30,8 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             row=log.execute("SELECT receipt FROM operations WHERE id=?",(operation,)).fetchone()
         if row:
             import phone_stickers
-            return phone_stickers.reconcile(path,json.loads(row[0]))
+            result=phone_delivery.reconcile(path,json.loads(row[0]),db)
+            return phone_stickers.reconcile(path,result)
         return {"operationId":operation,"status":"unknown","reason":"not_found"}
 
     def execute(cmd,snapshot):
@@ -74,7 +75,9 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                     instruction=cmd["instruction"],previous_text=item["messages"][-1]["text"],
                     previous_own=raw[key]["previous_own"])
         if err:
-            return {"status":"unavailable","reason":err}
+            return {"status":"unavailable","reason":err,
+                    "attemptedRoutes":[name for name,_ in getattr(generator,"attempts",[])],
+                    "routeErrors":[code for _,code in getattr(generator,"attempts",[]) if code]}
         source=getattr(generator,"selected",None) or route
         attempted=[name for name,_ in getattr(generator,"attempts",[])] or [source]
         if not item.get("promotion"):
@@ -86,7 +89,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if not check["ok"]:
             return check
         row=next(i for i in latest["items"] if i["rowKey"]==key)
-        if row["profile"]["version"]!=profile["version"] or row["optionsVersion"]!=item["optionsVersion"]:
+        if row["profile"]["version"]!=profile["version"] or (row["optionsVersion"]!=item["optionsVersion"] and not row.get("autoFilled")):
             return {"status":"stale","reason":"suggestions_changed"}
         opt_version=version_of(cmd["itemVersion"],options,operation)
         body={"options":options,"suggestionSource":source}

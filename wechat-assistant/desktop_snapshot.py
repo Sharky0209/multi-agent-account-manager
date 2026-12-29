@@ -634,6 +634,9 @@ def refresh(db, *, resolve_missing=False):
     result,scopes,raw=collect(db,resolve_missing=resolve_missing)
     _fit_snapshot(result)
     atomic_json(SNAPSHOT,result)
+    if resolve_missing:
+        import suggestion_fill
+        suggestion_fill.schedule(db,result)
     return result,scopes,raw
 
 

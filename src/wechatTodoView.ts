@@ -23,6 +23,12 @@ let regenerationSource:"brain"|"assistant"="assistant";
 let priorPane:Pane="list", listTop=0, recording:{abort:()=>void}|undefined;
 let logOrigin:Pane|undefined, threadTop:number|undefined;
 const polling=new Set<string>();
+let quickOperation="";
+function setReceiptState(op:Operation,result:Receipt){
+  op.status=result.status;
+  op.stickerPending=result.reason==="sticker_pending";
+  op.partialDelivery=op.stickerPending||result.reason==="partial_delivery"||result.reason==="sticker_failed";
+}
 const time=(v?:number|null)=>v?new Date(v).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false}):"时间待核对";
 const esc=(v:unknown)=>escapeHtml(String(v??""));
 const label=(r:Role)=>snapshot&&accountName(snapshot,r)|| (r==="unknown"?"归属待核对":"微信名未读到");
@@ -32,9 +38,10 @@ const local=<T>(action:string,payload?:unknown)=>invoke<T>("wechat_todo_local",{
 const remote=<T>(action:string,payload?:unknown)=>invoke<T>("desk_request",{action:"wechat-"+action,payload});
 const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
 const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
-const blocked=(r:Item)=>user.log.some(op=>op.rowKey===r.rowKey&&op.accountRole===r.accountRole&&
+const blocked=(r:Item,action?:Action)=>user.log.some(op=>op.rowKey===r.rowKey&&op.accountRole===r.accountRole&&
+  (op.action!=="regenerate"||action==="regenerate"&&op.itemVersion===r.itemVersion&&Date.now()-op.createdAtMs<120000)&&
   (unresolved(op)||op.status==="verified" && op.itemVersion===r.itemVersion && ["send","ignore","defer","resume"].includes(op.action)));
-const can=(r:Item,action:Action)=>!!snapshot&&live&&!reading&&!busy&&!blocked(r)&&ready(snapshot,r,action);
+const can=(r:Item,action:Action)=>!!snapshot&&live&&!reading&&!busy&&!blocked(r,action)&&ready(snapshot,r,action);
 const stage=()=>!snapshot?"":quality(snapshot);
 const rows=()=>snapshot?itemsFor(snapshot,role):[];
 const fallback="未连接电脑，请在「我」中查看连接";
@@ -245,7 +252,7 @@ function compose(r:Item){
   const brain=replyRoute()==="brain"?draftLabel():"";
   const offline=snapshot?.accounts.find(a=>a.accountRole===role)?.online===false;
   const withImages=brain==="Muse"&&r.messages?.some(m=>m.kind==="image"&&m.preview);
-  const waiting=user.log.find(op=>op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
+  const waiting=user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
   const disabled=!owner||!selectedOk;
   return `<div class="wx-replies">
@@ -253,7 +260,7 @@ function compose(r:Item){
       ${button("settings",model?model+" ›":brain?esc(brain)+" ›":"回复设置 ›",'aria-label="回复设置'+(model?"，来源 "+model:"")+'"')}
       ${button("again","换一组 ↻",generate?"":"disabled")}</div>
     ${!pinned&&(history.length>1||source==="rules"||brain&&current)?`<div class="wx-line wx-versions">
-      ${history.length>1?button("previous","‹",`aria-label="上一组" ${!round?"disabled":""}`)+`<small>${round+1}/${history.length}</small>`+button("next","›",`aria-label="下一组" ${old?"":"disabled"}`):""}
+      ${history.length>1?button("previous","‹",`aria-label="上一组" ${!round?"disabled":""}`)+`<small>${round+1}/${history.length}</small>`+button("next","›",`aria-label="下一组" ${round<history.length-1?"":"disabled"}`):""}
       ${source==="rules"||brain?button("model",brain?esc(brain)+" 生成建议":"用模型生成",generate?"":"disabled"):""}
     </div>`:""}
     ${pinned?"":`<div class="wx-choices">${current?current.options.map(o=>{
@@ -340,7 +347,7 @@ function logBody(){
     <h3>我的跟进</h3>
     ${user.follow.map((f,i)=>`<article><b>${esc(f.name)}</b><p>${esc(f.text)}</p>
        <small>${f.due<=Date.now()?"已到期 · ":""}${esc(time(f.due))}</small>${button("finish","标记完成",`data-index="${i}"`)}</article>`).join("")||"<p>暂无跟进</p>"}
-    <h3>操作记录</h3>${user.log.map((op,i)=>`<article><b>${actions[op.action]} · ${({pending:"等待回执",unknown:op.partialDelivery?"部分已发，勿重发":"结果待核对",stale:"旧卡已失效",verified:"电脑已核验",unavailable:"暂不可用",rejected:"操作被拒绝"})[op.status]}</b>
+    <h3>操作记录</h3>${user.log.map((op,i)=>`<article><b>${actions[op.action]} · ${({pending:"等待回执",unknown:op.stickerPending?"文字已发，表情核对中":op.partialDelivery?"部分已发，勿重发":"结果待核对",stale:"旧卡已失效",verified:"电脑已核验",unavailable:"暂不可用",rejected:"操作被拒绝"})[op.status]}</b>
     <small>${esc(time(op.createdAtMs))} · ${esc(op.operationId)}</small>${unresolved(op)?button("lookup","查询原操作",`data-index="${i}"`):""}</article>`).join("")||"<p>暂无操作</p>"}</div>`;
 }
 function paint(keep=false){
@@ -406,7 +413,7 @@ function show(next:Pane){
 }
 async function flushDraft(){if(saveTimer){saveTimer=0;await save()}}
 function pick(r:Item,manualOnly=false){
-  threadTop=undefined;
+  threadTop=undefined;quickOperation="";
   key=keyOf(r);role=r.accountRole;history=originalChoices(r);round=Math.max(0,history.length-1);
   selected=draft().text?"D":"";directions=[];pending=undefined;pinned=false;
   show("detail");
@@ -418,7 +425,7 @@ function pick(r:Item,manualOnly=false){
 export function wechatBack(){
   if(closeReplySettings())return true;
   if(!screen?.open)return false;
-  if(busy)return true;
+  if(busy){screen.close();return true}
   message="";
   if(pane==="log"&&logOrigin==="list")show("list");
   else if(pane==="list"||pane==="log"&&!key)screen.close();
@@ -465,16 +472,16 @@ function check(r:Item,action:Action,data:Record<string,unknown>={}){
 }
 // Query the original receipt only. A timeout never resubmits the operation.
 function watchReceipt(op:Operation){
-  if(op.partialDelivery||!unresolved(op)||polling.has(op.operationId))return;
-  const expiresAt=op.createdAtMs+(op.action==="send"?180000:60000);
+  if((op.partialDelivery&&!op.stickerPending)||!unresolved(op)||polling.has(op.operationId))return;
+  const expiresAt=op.createdAtMs+(op.action==="send"?180000:120000);
   if(!(expiresAt>Date.now()))return;
   polling.add(op.operationId);
   async function checkReceipt(){
-    if(op.partialDelivery){polling.delete(op.operationId);return}
+    if(op.partialDelivery&&!op.stickerPending){polling.delete(op.operationId);return}
     if(!unresolved(op)||!user.log.includes(op)||Date.now()>expiresAt){
       polling.delete(op.operationId);
       if(unresolved(op)&&sameCard(op)){
-        message="未收到结果，请在记录中查询原操作";
+        message=op.stickerPending?"文字已发，请在记录中核对表情，勿重发":op.action==="regenerate"?"建议还没返回，可重新生成或自己回复":"未收到结果，请在记录中查询原操作";
         repaint();
       }
       return;
@@ -483,15 +490,20 @@ function watchReceipt(op:Operation){
       let response:Receipt|undefined;
       try{response=await remote<Receipt>("receipt",{operationId:op.operationId})}
       catch{/* Keep the original operation pending until the readback deadline. */}
-      if(!busy&&unresolved(op)&&response&&matches(op,response)&&(response.status!=="unknown"||["partial_delivery","sticker_pending","sticker_failed"].includes(response.reason||""))){
+      if(!busy&&unresolved(op)&&response&&matches(op,response)&&response.reason==="sticker_pending"){
+        if(!op.stickerPending){
+          setReceiptState(op,response);
+          if(sameCard(op))message="文字已发，表情核对中，请勿重发";
+          await save();repaint();
+        }
+      }else if(!busy&&unresolved(op)&&response&&matches(op,response)&&(response.status!=="unknown"||["partial_delivery","sticker_failed"].includes(response.reason||""))){
         polling.delete(op.operationId);
         if(sameCard(op)&&screen?.open&&pane==="detail"&&!screen.querySelector("textarea:focus")){
           await finish(op,response);
           if(op.status==="verified"&&op.action!=="regenerate")await refresh(true);
           repaint();
         }else{
-          op.status=response.status;
-          op.partialDelivery=["partial_delivery","sticker_pending","sticker_failed"].includes(response.reason||"");
+          setReceiptState(op,response);
           await save();
           await refresh();
         }
@@ -508,8 +520,7 @@ function sameCard(op:Operation){
 }
 async function finish(op:Operation,res:Receipt|undefined){
   const result=matches(op,res!)?res:undefined;
-  op.status=result?.status??"unknown";
-  if(result)op.partialDelivery=["partial_delivery","sticker_pending","sticker_failed"].includes(result.reason||"");
+  if(result)setReceiptState(op,result);else op.status="unknown";
   const target=row();
   message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
   if(op.action==="send" && result?.reason){
@@ -532,7 +543,8 @@ async function finish(op:Operation,res:Receipt|undefined){
   }
   if(op.status==="unknown"){
     watchReceipt(op);
-    if(polling.has(op.operationId)&&!op.partialDelivery)message=op.action==="regenerate"?"正在等待生成结果，会自动查询原操作":"结果未知，正在核对原操作，请勿重复提交";
+    if(op.stickerPending)message="文字已发，正在核实表情包，请勿重复发送";
+    else if(polling.has(op.operationId)&&!op.partialDelivery)message=op.action==="regenerate"?"正在等待生成结果，会自动查询原操作":"结果未知，正在核对原操作，请勿重复提交";
   }
   if(op.status==="verified" && target && sameCard(op) && result){
     if(op.action==="regenerate"){
@@ -546,7 +558,10 @@ async function finish(op:Operation,res:Receipt|undefined){
         target.suggestionSource=result.suggestionSource;
         if(history.at(-1)?.version!==result.optionsVersion)
           history.push({options:result.options!,version:result.optionsVersion,source:result.suggestionSource});
-        history=history.slice(-6);round=history.length-1;selected="";pinned=false;
+        history=history.slice(-6);round=history.length-1;
+        const keepDraft=!busy && selected==="D" && !!draft().text;
+        selected=keepDraft?"D":quickOperation===op.operationId && !selected?"A":"";
+        pinned=keepDraft;
         // The desktop records direction preferences under this account and contact only.
         message=history.length>1?"已更新建议，可切回上一组":"回复建议已生成";
       }
@@ -580,7 +595,9 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
   }
   const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action,accountRole:r.accountRole,
     rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending"};
+  quickOperation=data.quick===true?op.operationId:"";
   const command:Record<string,unknown>={...data,...op,confirmed:action!=="regenerate"};
+  delete command.quick;
   delete command.automatic;
   if(action==="regenerate")command.route=route;
   const before=visibleItems(),index=before.findIndex(i=>keyOf(i)===key);
@@ -636,7 +653,8 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
 }
 async function click(b:HTMLButtonElement){
   const id=b.dataset.todo,i=Number(b.dataset.index),value=b.dataset.value??"";
-  if(busy)return;
+  if(id==="close"){screen?.close();return}
+  if(busy){notify("正在处理上一条操作，结果会保存到记录");return}
   message="";
   switch(id){
     case "refresh":await refresh(true);return;
@@ -652,7 +670,6 @@ async function click(b:HTMLButtonElement){
     }
     case "connect":document.querySelector<HTMLButtonElement>('[data-mobile-tab="me"]')?.click();return;
     case "back":case "cancel":wechatBack();return;
-    case "close":screen?.close();return;
     case "account":{
       if(!snapshot)return;
       role=b.dataset.role as Role;key=text=filter="";listTop=0;haptic("selection");show("list");return;
@@ -667,7 +684,7 @@ async function click(b:HTMLButtonElement){
       const original=key;
       if((!history.length || (item.suggestionSource==="rules" && replyRoute()==="brain")) && can(item,"regenerate")){
         const previous=history.at(-1)?.version;
-        await submit(item,"regenerate",{directions:[],instruction:""});
+        await submit(item,"regenerate",{directions:[],instruction:"",quick:true});
         if(!screen?.open||original!==key||previous===history.at(-1)?.version)return;
       }
       const first=history.at(-1)?.options.find(o=>o.key==="A");

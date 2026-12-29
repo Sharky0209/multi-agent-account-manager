@@ -154,6 +154,10 @@ class CommandGate:
             if guarded and status=="verified" and self.verify(checked,value) is not True:
                 return reply("unknown","readback_required")
             result=reply(status,value.get("reason",""))
+            if status=="unavailable" and checked["action"]=="regenerate":
+                for field in ("attemptedRoutes","routeErrors"):
+                    if value.get(field):
+                        result["receipt"][field]=value[field]
             if status=="verified":
                 for field in ("options","optionsVersion","profile","profileVersion","suggestionSource","attemptedRoutes"):
                     if field in value:
