@@ -1,7 +1,7 @@
 import type { WechatRole, WechatTodoItem as Item, WechatTodoOption as Choice, WechatTodoSnapshot as Snapshot, TodoAction } from "./types";
 
 export const roles:WechatRole[]=["primary","secondary"];
-export const actions:Record<TodoAction,string>={send:"发送",ignore:"忽略",defer:"延后",resume:"恢复",regenerate:"重新生成",profile:"更新档案"};
+export const actions:Record<TodoAction,string>={send:"发送",ignore:"忽略",defer:"延后",resume:"恢复",regenerate:"重新生成",profile:"更新档案",pin:"置顶",continuous:"持续聊",proactive:"发送消息"};
 export const presets=["更简短","更热情","更冷淡克制","更幽默","更正式","更亲昵","追问推进","答应下来","委婉拒绝","拖延一下","换个话题","带表情包感"];
 
 export function imageData(v?:string) {
@@ -28,7 +28,9 @@ export function checkedSnapshot(raw:Snapshot):Snapshot {
   for(const row of raw.items){
     if(!row || ![...roles,"unknown"].includes(row.accountRole) || typeof row.rowKey!=="string" ||
        !row.rowKey.startsWith(row.accountRole+":") || keys.has(row.rowKey) || !row.itemVersion ||
-       typeof row.itemVersion!=="string" || !["open","deferred"].includes(row.state) ||
+       typeof row.itemVersion!=="string" || !["open","deferred","continuous","live"].includes(row.state) ||
+       row.contactKey!=null&&typeof row.contactKey!=="string" ||
+       [row.continuousChat,row.pinned,row.liveOnly,row.continuityOnly].some(v=>v!=null&&typeof v!=="boolean") ||
        row.displayName!=null&&typeof row.displayName!=="string" ||
        row.topic!=null&&typeof row.topic!=="string" ||
        [row.messages,row.context].some(list=>list!=null && (!Array.isArray(list)||!list.every(m=>m &&
@@ -60,9 +62,12 @@ export function quality(s:Snapshot, now=Date.now()):Snapshot["completeness"] {
   return "complete";
 }
 export function keyOf(r:Item) {return JSON.stringify([r.accountRole,r.rowKey,r.itemVersion])}
+export const awaitingReply=(r:Item)=>r.state==="open"||r.state==="live";
+const tier=(r:Item)=>awaitingReply(r)?r.pinned?0:1:r.state==="continuous"?2:3;
 export function itemsFor(s:Snapshot,role:WechatRole) {
   return s.items.filter(r=>r.accountRole===role).sort((a,b)=>
-    Number(a.state==="deferred")-Number(b.state==="deferred")||
+    tier(a)-tier(b)||
+    (tier(a)===0||tier(a)===2?(b.messages?.at(-1)?.atMs??0)-(a.messages?.at(-1)?.atMs??0):0)||
     Number(!!a.promotion)-Number(!!b.promotion)||
     Number(a.priority?.code??5)-Number(b.priority?.code??5)||(a.waitingSinceMs??0)-(b.waitingSinceMs??0));
 }
@@ -70,16 +75,24 @@ export function ready(s:Snapshot,r:Item,action:TodoAction){
   const state=quality(s);
   const scoped=s.actionScope==="row-v1";
   const rowSafe=state==="complete" || state==="partial" && scoped && s.completeness==="partial";
+  const held=r.state==="continuous"&&r.continuityOnly===true&&r.continuousChat===true;
+  const inbox=r.state==="live"&&r.liveOnly===true;
+  const contact=!!r.contactKey?.trim()&&scoped;
+  if((r.state==="continuous"&&!held)||(r.state==="live"&&!inbox))return false;
+  if((held||inbox||action==="pin"||action==="continuous")&&!contact)return false;
+  if(action==="proactive"&&!(held||inbox))return false;
+  if(["send","ignore","defer"].includes(action)&&r.state!=="open")return false;
+  if(action==="resume"&&r.state!=="deferred"||action==="regenerate"&&r.state==="deferred")return false;
   return rowSafe && s.contract==="wechat-todo/v3" &&
-    s.enabledActions?.includes(action) && roles.includes(r.accountRole) && r.bindingComplete===true && !!r.displayName?.trim() &&
-    s.items.some(x=>keyOf(x)===keyOf(r)) &&
-    (action==="profile" || (action==="resume"?r.state==="deferred":r.state==="open")) &&
+    s.enabledActions?.includes(action)===true && roles.includes(r.accountRole) && r.bindingComplete===true && !!r.displayName?.trim() &&
+    s.items.some(x=>keyOf(x)===keyOf(r)&&x.contactKey===r.contactKey) &&
     (!scoped || (Date.now()-s.sourceAtMs<60000 && Array.isArray(r.enabledActions) && r.enabledActions.includes(action))) &&
-    (!["send","regenerate"].includes(action)||r.messagesComplete===true && !!r.messages?.length &&
-      !r.messages.some(m=>m.truncated || m.masked) && r.messages.at(-1)?.direction==="in");
+    (!["send","proactive","regenerate"].includes(action) || r.messagesComplete===true && !!r.messages?.length &&
+      !r.messages.some(m=>m.truncated || m.masked) && (held||r.messages.at(-1)?.direction==="in"));
 }
 export interface Operation {
   operationId:string;action:TodoAction;accountRole:WechatRole;rowKey:string;itemVersion:string;
+  contactKey?:string;
   partialDelivery?:boolean;
   stickerPending?:boolean;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";

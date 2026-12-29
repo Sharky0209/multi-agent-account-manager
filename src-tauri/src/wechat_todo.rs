@@ -12,17 +12,25 @@ use tauri::{AppHandle, Emitter, State};
 
 const MAX_BYTES: usize = 1_450_000; // encrypted event must fit the 2 MiB server limit
 pub(crate) const CACHE_ERROR: &str = "微信待办缓存不可用";
+pub(crate) fn valid_contact_key(key: &str) -> bool {
+  key.len() == 32 && key.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 // A new snapshot time, profile edit or priority change isn't a new message.
 fn attention(s: &Value) -> Option<Vec<(&str, u64, bool)>> {
   if s["completeness"] != "complete" || s["isCurrent"] != true || s["countsComplete"] != true {
     return None;
   }
   Some(s["items"].as_array()?.iter().filter_map(|r| {
-    if r["state"] != "open" || r["promotion"] == true || r["bindingComplete"] != true {
+    let pending = r["state"] == "open" || (r["state"] == "live" && r["liveOnly"] == true);
+    if !pending || r["continuityOnly"] == true || r["promotion"] == true || r["bindingComplete"] != true {
       return None;
     }
     let last = r["messages"].as_array()?.last()?;
-    Some((r["rowKey"].as_str()?, last["atMs"].as_u64()?, r["priority"]["code"] == 0))
+    if last["direction"] != "in" { return None; }
+    // The same real-time arrival can acquire a ledger row ID on a later scan.
+    let key = r["contactKey"].as_str().or_else(|| r["rowKey"].as_str())?;
+    Some((key, last["atMs"].as_u64()?, r["priority"]["code"] == 0))
   }).collect())
 }
 
@@ -101,7 +109,16 @@ fn checked_source(s: &Value, now: u64) -> Result<u64, String> {
       .filter(|s| !s.is_empty())
       .ok_or(fail)?;
     let role = row["accountRole"].as_str().ok_or(fail)?;
+    let continuous = row["state"] == "continuous";
+    let live = row["state"] == "live";
+    let contact = &row["contactKey"];
+    let valid_contact = contact.as_str().is_some_and(valid_contact_key);
     if !matches!(role, "primary" | "secondary" | "unknown")
+      || (!contact.is_null() && !valid_contact)
+      || continuous != (row["continuityOnly"] == true)
+      || live != (row["liveOnly"] == true)
+      || (continuous && row["continuousChat"] != true)
+      || ((live || continuous) && (!valid_contact || role == "unknown"))
       || !keys.insert(id)
       || !id.starts_with(&format!("{role}:"))
       || row["itemVersion"].as_str().is_none_or(str::is_empty)
@@ -291,12 +308,27 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
   if scoped && !item["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate")) {
     return Err("这条待办暂未核实，请刷新后再试".into());
   }
-  if item["state"] != "open" || item["bindingComplete"] != true || item["messagesComplete"] != true {
+  let continuous = item["state"] == "continuous";
+  let live = item["state"] == "live";
+  if (p.get("action").is_some() && p["action"] != "regenerate")
+    || (p.get("contactKey").is_some() && p["contactKey"] != item["contactKey"])
+    || ((continuous || live) && (!scoped || item["currentHead"] != true
+      || p["action"] != "regenerate" || p["contactKey"] != item["contactKey"]))
+    || (!continuous && !live && item["state"] != "open")
+    || item["bindingComplete"] != true || item["messagesComplete"] != true
+  {
     return Err("当前待办不可生成".into());
   }
-  let messages = item["messages"].as_array().filter(|m| !m.is_empty()).ok_or("缺少待回复消息")?;
+  let intent = match (continuous, p.get("chatIntent")) {
+    (true, Some(v)) if v == "start" => "start",
+    (true, Some(v)) if v == "followup" => "followup",
+    (false, None) => "reply",
+    (false, Some(v)) if v == "reply" => "reply",
+    _ => return Err("会话状态已变化，请重新选择起草方式".into()),
+  };
+  let messages = item["messages"].as_array().filter(|m| !m.is_empty()).ok_or("缺少聊天消息")?;
   let current = messages.iter().map(brain_message).collect::<Option<Vec<_>>>()
-    .filter(|items| items.iter().all(|m| m["direction"] == "in"))
+    .filter(|items| if continuous { items.len() == 1 } else { items.iter().all(|m| m["direction"] == "in") })
     .ok_or("本轮包含私密或无法读取的消息")?;
   let history = item["context"].as_array().map(Vec::as_slice).unwrap_or_default();
   let recent: Vec<_> = history[history.len().saturating_sub(6)..].iter().filter_map(brain_message).collect();
@@ -312,10 +344,14 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
   let memory:Vec<&str>=item["profile"]["memory"].as_array().into_iter().flatten()
     .filter_map(Value::as_str).filter(|m| !private_brain_text(m) && m.chars().count()<=180)
     .take(3).collect();
-  let prompt = json!({
+  let mut request = json!({
     "memory":memory, "context":recent,"current":current,"style":style("style"),"relationship":style("intimacy"),
-    "directions":directions,"instruction":instruction
-  }).to_string();
+    "directions":directions,"instruction":instruction,"chatIntent":intent
+  });
+  if let Some(count) = p.get("bubbleCount") {
+    request["bubbleCount"] = json!(count.as_u64().filter(|n| (1..=5).contains(n)).ok_or("气泡数须为 1 至 5 的整数")?);
+  }
+  let prompt = request.to_string();
   if prompt.chars().count() > 10_500 { return Err("本轮消息过长，请手动回复".into()); }
   Ok(prompt)
 }
@@ -582,12 +618,118 @@ mod tests {
     data["snapshot"]["enabledActions"]=json!([]);
     assert!(brain_prompt(&data,&p,101).is_err());
   }
+  fn thread_request(continuous: bool) -> (Value, Value) {
+    let key = "ab".repeat(16);
+    let mut request = json!({"action":"regenerate","rowKey":"primary:P4","accountRole":"primary",
+      "itemVersion":"current","contactKey":key,"directions":[],"instruction":"","bubbleCount":2});
+    if continuous { request["chatIntent"] = json!("followup"); }
+    let row = json!({"rowKey":"primary:P4","accountRole":"primary","itemVersion":"current","contactKey":key,
+      "state":if continuous {"continuous"} else {"live"}, "liveOnly":!continuous,
+      "continuousChat":continuous, "continuityOnly":continuous,"currentHead":true,
+      "bindingComplete":true,"messagesComplete":true,
+      "enabledActions":["regenerate"],"context":[{"text":"前文","kind":"text","direction":"in","atMs":40}],
+      "messages":[{"direction":if continuous {"out"} else {"in"},"text":"最近消息","kind":"text","atMs":90}]});
+    let data = json!({"host":"paired","snapshot":{"contract":"wechat-todo/v3","completeness":"complete",
+      "sourceAtMs":100,"expiresAtMs":100000,"isCurrent":true,"countsComplete":true,"items":[row],
+      "enabledActions":["regenerate"],"actionScope":"row-v1"}});
+    (data, request)
+  }
+
+  #[test]
+  fn continuous_drafts_use_one_bound_head_and_preserve_direction() {
+    let (mut data, mut request) = thread_request(true);
+    for direction in ["in", "out"] {
+      data["snapshot"]["items"][0]["messages"][0]["direction"] = json!(direction);
+      for intent in ["start", "followup"] {
+        request["chatIntent"] = json!(intent);
+        let prompt = brain_prompt(&data, &request, 101).unwrap();
+        let v: Value = serde_json::from_str(&prompt).unwrap();
+        assert_eq!(v["current"][0]["direction"], direction);
+        assert_eq!(v["chatIntent"], intent);
+        assert!(v.get("contactKey").is_none());
+      }
+    }
+    for field in ["action", "contactKey", "chatIntent"] {
+      let mut bad = request.clone();
+      bad.as_object_mut().unwrap().remove(field);
+      assert!(brain_prompt(&data, &bad, 101).is_err());
+    }
+    for field in ["continuousChat","continuityOnly","bindingComplete","messagesComplete"] {
+      let mut bad = data.clone();
+      bad["snapshot"]["items"][0][field] = json!(false);
+      assert!(brain_prompt(&bad, &request, 101).is_err());
+    }
+    let list = data["snapshot"]["items"][0]["messages"].as_array_mut().unwrap();
+    list.push(list[0].clone());
+    assert!(brain_prompt(&data, &request, 101).is_err());
+  }
+
+  #[test]
+  fn live_drafts_only_reply_to_verified_inbound() {
+    let (mut data, mut request) = thread_request(false);
+    let prompt:Value = serde_json::from_str(&brain_prompt(&data, &request, 101).unwrap()).unwrap();
+    assert_eq!(prompt["chatIntent"], "reply");
+    for (key, value) in [("chatIntent","start"), ("action","send"), ("contactKey","invalid")] {
+      let mut bad = request.clone();
+      bad[key] = json!(value);
+      assert!(brain_prompt(&data, &bad, 101).is_err());
+    }
+    for n in 1..=5 {
+      request["bubbleCount"] = json!(n);
+      let prompt:Value = serde_json::from_str(&brain_prompt(&data, &request, 101).unwrap()).unwrap();
+      assert_eq!(prompt["bubbleCount"], n);
+    }
+    for bad in [Value::Null,json!(0),json!(6),json!("2"),json!(2.0),json!(true),json!(-1)] {
+      request["bubbleCount"] = bad;
+      assert!(brain_prompt(&data, &request, 101).is_err());
+    }
+    request.as_object_mut().unwrap().remove("bubbleCount");
+    assert!(brain_prompt(&data, &request, 101).is_ok());
+    data["snapshot"]["items"][0]["messages"][0]["direction"] = json!("out");
+    assert!(brain_prompt(&data, &request, 101).is_err());
+  }
+
+  #[test]
+  fn realtime_and_continuous_drafts_require_permissions_and_exact_key() {
+    for continuous in [false,true] {
+      let (data, request) = thread_request(continuous);
+      assert!(brain_prompt(&data, &request, 60100).is_err());
+      let mut bad = data.clone();
+      bad["snapshot"]["actionScope"] = Value::Null;
+      assert!(brain_prompt(&bad,&request,101).is_err());
+      let mut bad = data.clone();
+      bad["snapshot"]["items"][0]["currentHead"] = json!(false);
+      assert!(brain_prompt(&bad,&request,101).is_err());
+      let mut bad = data.clone();
+      bad["snapshot"]["items"][0]["enabledActions"] = json!([]);
+      assert!(brain_prompt(&bad,&request,101).is_err());
+      let mut bad = data.clone();
+      bad["snapshot"]["items"][0]["contactKey"] = json!("bb".repeat(16));
+      assert!(brain_prompt(&bad,&request,101).is_err());
+      bad["snapshot"]["items"][0]["contactKey"] = json!("Z".repeat(32));
+      assert!(checked_source(&bad["snapshot"],101).is_err());
+    }
+  }
+
+  #[test]
+  fn live_notification_counts_once_and_excludes_continuity() {
+    let (held, _) = thread_request(true);
+    let (arriving, _) = thread_request(false);
+    let mut current = arriving["snapshot"].clone();
+    assert_eq!(attention(&held["snapshot"]).unwrap().len(), 0);
+    assert!(notification_summary(&held["snapshot"],&current).unwrap().contains("共 1 条待回复"));
+    current["items"][0]["state"] = json!("open");
+    current["items"][0]["liveOnly"] = json!(false);
+    current["items"][0]["rowKey"] = json!("primary:P55");
+    assert_eq!(notification_summary(&arriving["snapshot"], &current), None);
+  }
+
   #[test]
   fn no_notification_for_timestamp_only_changes_or_ads() {
     let s = |stamp,at,promotion| json!({
       "completeness":"complete","isCurrent":true,"countsComplete":true,"sourceAtMs":stamp,
       "items":[{"rowKey":"primary:P1","state":"open","bindingComplete":true,
-        "messages":[{"atMs":at}],"priority":{"code":0},"promotion":promotion}]
+        "messages":[{"atMs":at,"direction":"in"}],"priority":{"code":0},"promotion":promotion}]
     });
     let old=s(1,1,false);
     assert_eq!(notification_summary(&old, &s(2,1,false)),None);

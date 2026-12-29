@@ -84,7 +84,7 @@ pub async fn desk_request(
         if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-auto" | "wechat-auto-set") {
             let p = payload.unwrap_or(Value::Null);
             let request = match action {
-                "wechat-snapshot" => get("wechat-todo/snapshot"),
+                "wechat-snapshot" => get(&wechat_snapshot_path(&p)),
                 "wechat-auto" => get("wechat-todo/auto-reply"),
                 "wechat-auto-set" => client.post(format!("{ROOT}/wechat-todo/auto-reply"))
                     .bearer_auth(&d.token).header("X-Device-Id",&d.id).json(&p),
@@ -204,6 +204,30 @@ pub async fn desk_request(
         }))
     }
 }
+fn wechat_snapshot_path(payload: &Value) -> String {
+    let mut path = String::from("wechat-todo/snapshot?v=36");
+    if payload["live"] == true {
+        path.push_str("&live=1");
+    }
+    if let Some(focus) = payload["focus"].as_str().filter(|key| crate::wechat_todo::valid_contact_key(key)) {
+        path.push_str("&focus=");
+        path.push_str(focus);
+    }
+    path
+}
+
+#[test]
+fn wechat_snapshots_expose_only_valid_contact_keys() {
+    let base = "wechat-todo/snapshot?v=36";
+    let key = "0123456789abcdef0123456789abcdef";
+    assert_eq!(wechat_snapshot_path(&Value::Null), base);
+    assert_eq!(wechat_snapshot_path(&json!({"live":true,"focus":key})), format!("{base}&live=1&focus={key}"));
+    assert_eq!(wechat_snapshot_path(&json!({"live":"true","focus":key})), format!("{base}&focus={key}"));
+    for invalid in [key.to_uppercase(), key[..31].to_owned(), format!("{key}&other=1"), "x".repeat(32)] {
+        assert_eq!(wechat_snapshot_path(&json!({"live":true,"focus":invalid})), format!("{base}&live=1"));
+    }
+}
+
 fn enabled_capabilities(value: &Value) -> Vec<&str> {
     match value {
         Value::Array(caps) => caps.iter().filter_map(Value::as_str).collect(),

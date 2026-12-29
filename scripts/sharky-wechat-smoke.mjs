@@ -22,9 +22,11 @@ function setup(brainTest){
    contextComplete:true,context:Array.from({length:12},(_,j)=>({text:(i?"路线":"上次的方案")+j,kind:"text",direction:j%2?"out":"in",atMs:Date.now()-6000000+j*30000})),
    promotion:i===1,optionsVersion:i?null:"V1",options:i?[]:options,suggestionSource:i?"none":"rules",profile:{style:"自然",intimacy:"朋友",memory:["讨论路线"],evidence:["多轮交流"],version:1,stickerFrequency:"less"}}));
  items.push({...items[0],rowKey:"primary:P3",displayName:"小海",topic:"已推迟的计划",state:"deferred",wakeAtMs:Date.now()+3600000});
+ for(const item of items)item.contactKey="sample-"+item.rowKey;
  if(brainTest)items[0].messages=items[0].messages.filter(m=>m.kind==="text");
  let local={},cached;
  window.calls=[];
+ window.snapshotCalls=[];
  window.brainCalls=[];
  window.activities=[];
  window.targets=[
@@ -37,7 +39,9 @@ function setup(brainTest){
  window.mode="online";
  window.s={items,accounts,contract:"wechat-todo/v3",sourceAtMs:Date.now(),expiresAtMs:Date.now()+4500000,
    counts:{total:3,by_role:{primary:2,secondary:1}},completeness:"complete",countsComplete:true,isCurrent:true,
-   enabledActions:["ignore","defer","resume","profile","regenerate","send"]};
+   enabledActions:["ignore","defer","resume","profile","regenerate","send","pin","continuous","proactive"]};
+ window.s.actionScope="row-v1";
+ for(const item of items)item.enabledActions=[...window.s.enabledActions];
  window.SpeechRecognition=class{processLocally=false;start(){setTimeout(()=>{this.onresult({results:[[{transcript:"本机听写"}]]});this.onend()},10)}abort(){}};
  ipc.invoke=async(cmd,args={})=>{
   const {action,payload}=args;
@@ -78,7 +82,11 @@ function setup(brainTest){
   if(cmd==="desk_request"&&action?.startsWith("wechat-")){
    if(window.mode==="offline")throw Error("offline");
    if(action==="wechat-auto")return {ok:true,enabled:false,listener:false,epoch:1,overrideCount:0};
-   if(action==="wechat-snapshot")return structuredClone(window.s);
+   if(action==="wechat-snapshot"){
+     window.snapshotCalls.push(payload);
+     if(payload?.live)window.s.sourceAtMs=Date.now();
+     return structuredClone(window.s)
+   }
    if(action==="wechat-receipt"){
     if(window.mode==="late-sticker"){
       window.queries.push(payload.operationId);
@@ -96,16 +104,34 @@ function setup(brainTest){
    if(window.mode==="timeout")throw Error("timeout");
    const r=items.find(i=>i.rowKey===payload.rowKey);
    if(window.mode==="mismatch")return {...payload,status:"verified",itemVersion:"wrong"};
+   if(payload.action==="pin"||payload.action==="continuous"){
+    if(payload.contactKey!==r.contactKey||!payload.confirmed)throw Error("missing flag binding");
+    if(window.mode==="flag-unchanged")return {...payload,status:"verified"};
+    if(payload.action==="pin")r.pinned=payload.enabled;else r.continuousChat=payload.enabled;
+    if(r.state==="continuous"&&!r.continuousChat){
+      items.splice(items.indexOf(r),1);window.s.counts.total--;window.s.counts.by_role[r.accountRole]--;
+    }
+
+    window.s.sourceAtMs=Date.now();
+    return {...payload,status:"verified"};
+   }
    if(payload.action==="regenerate"){
-    r.options=payload.brainOptions?.map(({bubbles},i)=>({key:"ABC"[i],bubbles}))??options.map(o=>({...o,bubbles:["新版"+o.key]}));
-    r.optionsVersion=payload.brainOptions?"brain-"+window.calls.length:"V2";
+    if(window.mode==="wrong-count")return {...payload,status:"unavailable",reason:"bubble_count_mismatch"};
+    r.options=payload.brainOptions?.map(({bubbles},i)=>({key:"ABC"[i],bubbles}))??options.map(o=>({...o,bubbles:Array.from({length:payload.bubbleCount||1},(_,i)=>i?"补充"+i:"新版"+o.key)}));
+    r.optionsVersion=payload.brainOptions?"brain-"+window.calls.length:r.state==="continuous"?"next-"+window.calls.length:"V2";
     r.suggestionSource=payload.brainOptions?"brain":window.mode==="slow"?"api":"dot";
     window.result=structuredClone({...payload,options:r.options,optionsVersion:r.optionsVersion,suggestionSource:r.suggestionSource,status:"verified"});
     if(window.mode==="slow")throw Error("timeout");
     return window.result;
    }
    if(payload.action==="profile"){r.profile={...r.profile,version:2,style:payload.style};return {...payload,status:"verified",profile:r.profile}}
-   if(payload.action==="resume")Object.assign(r,{state:"open",itemVersion:"next"});
+   if(["send","proactive"].includes(payload.action)&&r.continuousChat){
+     Object.assign(r,{state:"continuous",continuityOnly:true,liveOnly:false,rowKey:r.accountRole+":C4",
+      itemVersion:"out-"+window.calls.length,options:[],optionsVersion:null,suggestionSource:"none",
+      messages:payload.bubbles.map(text=>({text,direction:"out",kind:"text",atMs:Date.now()})),
+      context:[...r.context,...r.messages].slice(-12),enabledActions:["pin","continuous","regenerate","proactive","profile"]});
+   }
+   else if(payload.action==="resume")Object.assign(r,{state:"open",itemVersion:"next"});
    else if(payload.action==="defer")Object.assign(r,{state:"deferred",itemVersion:"deferred"});
    else {items.splice(items.indexOf(r),1);window.s.counts.total--;window.s.counts.by_role[r.accountRole]--}
    window.s.sourceAtMs=Date.now();
@@ -278,7 +304,7 @@ async function assistantReplies(){
  await d.locator("[data-field=instruction]").fill("约定下一步");
  await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
  const req=await p.evaluate(()=>window.calls.at(-1));
- assert.equal(req.route,"assistant");assert.equal(req.instruction,"约定下一步");
+ assert.equal(req.route,"assistant");assert.equal(req.instruction,"约定下一步");assert.equal(req.bubbleCount,undefined);
  assert.equal(req.directions.length,1);
  assert.equal(await p.evaluate(()=>localStorage.getItem("sharky.wechat.route")),"brain");
  await tap("previous");assert.ok(await ctl("next").isEnabled());await tap("next");
@@ -335,13 +361,13 @@ async function brainRoutes(){
    assert.equal(local.brainId,target.id);
    assert.equal(local.brainProvider,target.provider);
    assert.equal(!!local.dotConfirmed,dot);
-   assert.equal(local.instruction,"提议下午讨论");
+   assert.equal(local.instruction,"提议下午讨论");assert.equal(local.bubbleCount,undefined);
    assert.equal(local.directions.length,1);
    assert.equal(remote.action,"regenerate");
    assert.equal(remote.route,"brain");
    assert.equal(remote.brainOptions.length,3);
    assert.equal(remote.rowKey,"primary:P2");
-   for(const k of ["operationId","accountRole","rowKey","itemVersion","instruction","directions"])
+   for(const k of ["operationId","accountRole","rowKey","itemVersion","instruction","directions","contactKey"])
      assert.deepEqual(remote[k],local[k]);
    assert.doesNotMatch(JSON.stringify(remote),/brainId|apiKey|baseUrl|dotConfirmed|brainProvider/);
  }
@@ -422,6 +448,20 @@ async function test(width,platform){
  await gestures(p,d,summary,tap,ctl,width);
  await tap("item");
  assert.equal(await d.locator(".wx-title img").count(),1);
+ assert.equal(await ctl("pin").count(),1);
+ assert.equal(await ctl("continuous").count(),1);
+ await ctl("pin").tap();
+ await d.locator('[data-todo=pin][aria-pressed=true]').waitFor();
+ await ctl("continuous").tap();
+ await d.locator('[data-todo=continuous][aria-pressed=true]').waitFor();
+ await p.evaluate(()=>{window.flagCalls=window.calls.splice(0);});
+ assert.deepEqual(await p.evaluate(()=>window.flagCalls.map(c=>c.action)),["pin","continuous"]);
+ await tap("again");
+ assert.equal(await ctl("bubble-count").count(),6);
+ assert.equal(await ctl("bubble-count").first().getAttribute("aria-pressed"),"true");
+ await ctl("bubble-count").last().tap();
+ assert.equal(await ctl("bubble-count").last().getAttribute("aria-pressed"),"true");
+ await tap("back");
  await shot("detail");
  assert.match(await d.innerText(),/语音转写内容/);
  assert.doesNotMatch(await d.innerText(),/另一份/);
@@ -463,6 +503,7 @@ async function test(width,platform){
  await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
  assert.match(await ctl("settings").innerText(),/Dot/);
  assert.equal((await p.evaluate(()=>window.calls[0].directions)).length,2);
+ assert.deepEqual(await p.evaluate(()=>[window.calls[0].bubbleCount,window.calls[0].instruction]),[5,"本机听写"]);
  await tap("previous");await tap("choose");assert.ok(await ctl("send").isDisabled());
  await tap("edit");assert.match(await d.locator("textarea").inputValue(),/下午先看方案/);
  await tap("profile");await d.locator("[data-field=style]").fill("轻松");await tap("save-profile");
@@ -474,10 +515,10 @@ async function test(width,platform){
  await p.evaluate(()=>{window.mode="timeout"});await tap("confirm");
  await d.getByText(/结果未知/).first().waitFor();
  assert.ok(await ctl("send").isDisabled());await tap("log");await tap("lookup");
- const calls=await p.evaluate(()=>window.calls);
+ const calls=await p.evaluate(()=>window.calls.filter(c=>!["pin","continuous"].includes(c.action)));
  assert.equal(calls.length,3);assert.equal(calls[2].action,"send");assert.equal(calls[2].choice,"C");
  assert.equal(calls[2].confirmedAccount,"小舟");assert.equal(calls[2].confirmedRecipient,"小河");
- assert.equal(calls[2].stickerId,"safe");assert.deepEqual(calls[2].bubbles,["新版C"]);assert.equal(calls[2].optionsVersion,"V2");
+ assert.equal(calls[2].stickerId,"safe");assert.deepEqual(calls[2].bubbles,["新版C","补充1","补充2","补充3","补充4"]);assert.equal(calls[2].optionsVersion,"V2");
  await tap("close");await d.waitFor({state:"detached"});
  await p.evaluate(()=>{window.mode="offline"});await summary.locator("[data-todo=refresh]").tap();
  await summary.getByText(/离线缓存/).first().waitFor();
@@ -488,5 +529,127 @@ async function test(width,platform){
  await p.close();
  console.log(JSON.stringify({platform,width,metrics,commands:calls.map(c=>c.action),realSends:0}));
 }
-try{await lateReceipts();await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+async function keepChat(){
+ const {p,d,summary,ctl,tap,shot}=await openWork(320,"ios",true);
+ await p.evaluate(()=>{
+   Object.assign(window.s.items[0],{messages:[{text:"明早顺路吗",direction:"in",kind:"text",atMs:Date.now()}]});
+   Object.assign(window.s.items[2],{state:"open",priority:{code:0,label:"紧急"}});
+   window.s.sourceAtMs=Date.now();
+   Object.assign(window.s.accounts[0],{stickerStatus:"ready",stickerChoices:[{id:"a".repeat(32),label:"好奇",preview:window.s.accounts[0].avatar}]});
+ });
+ await summary.locator("[data-todo=refresh]").tap();
+ await summary.locator(".wx-account").first().tap();
+ assert.match(await ctl("item").first().innerText(),/小海/);
+ await ctl("item").last().tap();
+ await tap("custom");await d.locator("textarea").fill("还要带点什么吗");
+ await p.evaluate(()=>{window.mode="flag-unchanged"});
+ await tap("pin");
+ await d.getByText(/暂未读到最新设置/).waitFor();
+ assert.equal(await ctl("pin").getAttribute("aria-pressed"),"false");
+ await p.evaluate(()=>{window.mode="online"});
+ await tap("pin");await d.locator("[data-todo=pin][aria-pressed=true]").waitFor();
+ await tap("continuous");await d.locator("[data-todo=continuous][aria-pressed=true]").waitFor();
+ assert.equal(await d.locator("textarea").inputValue(),"还要带点什么吗");
+ const hit=await d.locator(".wx-meta button").evaluateAll(btns=>btns.every(b=>{
+   const r=b.getBoundingClientRect();return r.height>=44&&r.width>=44&&b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));
+ }));
+ assert.ok(hit);
+ await tap("back");assert.match(await ctl("item").first().innerText(),/小河/);
+ await tap("item");
+ await tap("send");await tap("confirm");
+ await d.getByText(/已回复 · 持续聊/).waitFor();
+ assert.equal(await d.getAttribute("data-pane"),"detail");
+ assert.equal(await ctl("ignore").count(),0);
+ assert.equal(await ctl("defer").count(),0);
+ assert.deepEqual(await p.evaluate(()=>window.calls.map(c=>c.action)),["pin","pin","continuous","send"]);
+ assert.equal(await p.evaluate(()=>window.calls.every(c=>c.contactKey==="sample-primary:P2"&&c.confirmed)),true);
+ await p.evaluate(()=>{
+    localStorage.setItem("sharky.wechat.route","assistant");
+    localStorage.setItem("sharky.wechat.autoDraft","yes");
+ });
+ await tap("back");
+ assert.match(await ctl("item").first().innerText(),/小海/);
+ assert.equal(await ctl("account").first().innerText().then(t=>t.endsWith("1")),true);
+ await d.locator('[data-todo=filter][data-value="continuous"]').tap();
+ assert.equal(await ctl("item").count(),1);
+ await tap("item");
+ assert.equal(await p.evaluate(()=>window.calls.length),4);
+ await shot("continuous");
+ await ctl("intent").last().tap();
+ await ctl("bubble-count").nth(2).tap();
+ assert.equal(await ctl("intent").last().getAttribute("aria-pressed"),"true");
+ await d.locator("[data-field=instruction]").fill("聊周末去哪里玩");
+ await shot("bubble-settings");
+ await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
+ const start=await p.evaluate(()=>window.calls.at(-1));
+ assert.deepEqual([start.action,start.route,start.chatIntent,start.bubbleCount,start.instruction],["regenerate","assistant","start",2,"聊周末去哪里玩"]);
+ await tap("again");
+ assert.equal(await ctl("bubble-count").nth(2).getAttribute("aria-pressed"),"true");
+ await ctl("intent").first().tap();
+ await p.evaluate(()=>{window.mode="wrong-count"});
+ await tap("generate");await d.getByText(/气泡数量不符/).waitFor();
+ assert.equal(await p.evaluate(()=>window.calls.at(-1).chatIntent),"followup");
+ assert.equal(await ctl("choose").count(),3);
+ await p.evaluate(()=>{window.mode="online"});
+ await tap("again");await ctl("bubble-count").first().tap();await tap("generate");
+ await d.getByText("新版A",{exact:true}).waitFor();
+ assert.equal(await p.evaluate(()=>window.calls.at(-1).bubbleCount),undefined);
+ await tap("choose");await tap("send");
+ await d.getByText(/本次由你主动发送/).waitFor();
+ assert.equal(await p.evaluate(()=>window.calls.some(c=>c.action==="proactive")),false);
+ await ctl("sticker").nth(1).tap();await tap("confirm");
+ await d.getByText(/已回复 · 持续聊/).waitFor();
+ const sent=await p.evaluate(()=>window.calls.at(-1));
+ assert.deepEqual([sent.action,sent.contactKey,sent.proactiveConfirmed,sent.stickerConfirmed,sent.stickerId,sent.confirmedRecipient],["proactive","sample-primary:P2",true,true,"a".repeat(32),"小河"]);
+ await tap("continuous");
+ await d.getByText("已结束持续聊").waitFor();
+ assert.equal(await ctl("item").count(),0);
+ assert.equal(await p.evaluate(()=>window.calls.at(-1).enabled),false);
+ await p.close();
+ console.log("Scoped flag readback, ordering, open -> retained, proactive sticker, count mismatch and unkeep passed");
+}
+
+async function liveInbox(){
+ const {p,d,summary,ctl,tap}=await openWork(390,"ios");
+ await summary.locator(".wx-account").first().tap();
+ await p.evaluate(()=>{
+   const row=window.s.items[0];
+   Object.assign(row,{state:"live",liveOnly:true,continuityOnly:false,itemVersion:"live-head",rowKey:"primary:C1",
+     displayName:"即时会话",enabledActions:["pin","continuous","proactive","regenerate"]});
+ });
+ await d.getByText("即时会话",{exact:true}).waitFor({timeout:10500});
+ assert.deepEqual(await p.evaluate(()=>window.snapshotCalls.at(-1)),{live:true,focus:""});
+ await tap("item");
+ const inbound="同一个联系人的新入站";
+ await p.evaluate(inbound=>{
+   const row=window.s.items[0];
+   row.itemVersion="live-head-2";
+   row.messages=[{kind:"text",direction:"in",atMs:Date.now(),text:inbound}];
+ },inbound);
+ await d.getByText(inbound,{exact:true}).waitFor({timeout:6300});
+ assert.deepEqual(await p.evaluate(()=>window.snapshotCalls.at(-1)),{live:true,focus:"sample-primary:P2"});
+ await tap("custom");await d.locator("textarea").fill("刚刚拟的文字");
+ const calls=await p.evaluate(()=>window.snapshotCalls.length);
+ await p.waitForTimeout(4300);
+ assert.equal(await p.evaluate(()=>window.snapshotCalls.length),calls);
+ assert.equal(await d.locator("textarea").inputValue(),"刚刚拟的文字");
+ await tap("send");
+ await p.evaluate(()=>{
+   window.s.items[0].itemVersion="live-head-3";
+   window.s.items[0].messages[0].text="另一个入站";
+   document.dispatchEvent(new Event("visibilitychange"));
+ });
+ await d.getByText("另一个入站",{exact:true}).waitFor();
+ assert.equal(await ctl("confirm").count(),0);
+ assert.equal(await d.locator("textarea").inputValue(),"刚刚拟的文字");
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
+ await tap("send");await tap("confirm");
+ await d.locator(".wx-items").waitFor();
+ const sent=await p.evaluate(()=>window.calls.at(-1));
+ assert.deepEqual([sent.action,sent.contactKey,sent.proactiveConfirmed,sent.itemVersion,sent.bubbles],["proactive","sample-primary:P2",true,"live-head-3",["刚刚拟的文字"]]);
+ assert.equal(await ctl("item").count(),1);
+ await p.close();
+ console.log("Foreground live list/detail refresh, protected input, same-contact rollover, stale confirmation and manual live reply passed");
+}
+try{await keepChat();await liveInbox();await lateReceipts();await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

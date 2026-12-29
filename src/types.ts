@@ -863,7 +863,7 @@ export interface WechatTodoAccount {
 }
 
 export type WechatRole = "primary" | "secondary" | "unknown";
-export type TodoAction = "regenerate" | "profile" | "defer" | "resume" | "ignore" | "send";
+export type TodoAction = "regenerate" | "profile" | "defer" | "resume" | "ignore" | "send" | "pin" | "continuous" | "proactive";
 export interface WechatProfile {
   style:string;
   memory:string[];
@@ -902,7 +902,9 @@ export interface WechatTodoItem {
   displayName: string | null;
   topic?: string | null;
   priority?: { code?: number | string; label?: string } | null;
-  state: "open" | "deferred";
+  state: "open" | "deferred" | "continuous" | "live";
+  continuityOnly?: boolean;
+  liveOnly?: boolean;
   itemVersion: string;
   optionsVersion?: string;
   assistantOptions?: WechatTodoOption[];
@@ -919,6 +921,9 @@ export interface WechatTodoItem {
   profile?: WechatProfile | null;
   messages?: WechatTodoMessage[];
   options?: WechatTodoOption[];
+  contactKey?: string;
+  pinned?: boolean;
+  continuousChat?: boolean;
 }
 
 export interface WechatTodoSnapshot {
