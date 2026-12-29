@@ -467,7 +467,7 @@ impl SessionManager {
       .filter(|provider| provider.is_muse())
       .ok_or_else(|| "只能打开 Muse 官方网页侧栏".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
-    self.switch_account_with_sidebar(app, AccountKey { provider_id, uuid }, false, true).await
+    self.switch_account_with_sidebar(app, AccountKey { provider_id, uuid }, false, true, None).await
   }
 
   pub async fn switch_account_by_index(
@@ -685,23 +685,24 @@ impl SessionManager {
     key: AccountKey,
     is_cold_start: bool,
   ) -> Result<ManagerSnapshot, String> {
-    self.switch_account_with_sidebar(app, key, is_cold_start, false).await
+    self.switch_account_with_sidebar(app, key, is_cold_start, false, None).await
   }
 
-  async fn switch_account_with_sidebar(
+  pub(super) async fn switch_account_with_sidebar(
     self: &Arc<Self>,
     app: &AppHandle,
     key: AccountKey,
     is_cold_start: bool,
     #[cfg_attr(not(mobile), allow(unused_variables))] reveal_muse_sidebar: bool,
+    #[cfg_attr(not(mobile), allow(unused_variables))] space_url: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     {
       let locked = self.inner.lock().await;
       #[cfg(mobile)]
-      if reveal_muse_sidebar && (!locked.conflicts.is_empty() ||
+      if (reveal_muse_sidebar || space_url.is_some()) && (!locked.conflicts.is_empty() ||
         locked.store.pending_cleanup.contains(&key) ||
         !locked.store.accounts.iter().any(|a| a.provider_id == key.provider_id && a.uuid == key.uuid &&
-          a.auth_state == AuthState::Authenticated && !Self::uses_native_direct_stage(a))) {
+          a.auth_state == AuthState::Authenticated && (space_url.is_some() || !Self::uses_native_direct_stage(a)))) {
         return Err("请先确认该 Muse 网页账号已登录，或退出当前群聊后再试".to_string());
       }
       if locked.active_group_id.is_none() {
@@ -1152,7 +1153,7 @@ impl SessionManager {
         locked.notice = None;
         // Web-to-web switches rebind the existing controller in place. Only
         // returning to a Rust-rendered chat should dismiss that controller.
-        if Self::uses_native_direct_stage(&acc) {
+        if space_url.is_none() && Self::uses_native_direct_stage(&acc) {
           self.hide_foreground_slot(app, next_seq, &mut locked).await;
           locked.active_slot = Some(ActiveSessionSlot {
             account_key: key.clone(),
@@ -1185,7 +1186,7 @@ impl SessionManager {
       };
 
       self
-        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false, reveal_muse_sidebar)
+        .open_mobile_session(app, account_record, next_seq, view_instance_id, is_cold_start, false, reveal_muse_sidebar, space_url)
         .await
     }
   }
@@ -3103,6 +3104,7 @@ impl SessionManager {
     is_cold_start: bool,
     prewarm_only: bool,
     reveal_muse_sidebar: bool,
+    space_url: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let caps = match crate::platform::mobile::check_capabilities(app).await {
       Ok(c) => c,
@@ -3163,7 +3165,7 @@ impl SessionManager {
           return Ok(Self::snapshot_from_locked(&locked));
         }
       };
-      let destination = if prewarm_only { None } else { locked.pending_open_urls.remove(&key) };
+      let destination = if prewarm_only { None } else { space_url.or_else(||locked.pending_open_urls.remove(&key)) };
       let navigate = destination.is_some();
       let target_entry_url = destination.unwrap_or_else(|| spec.info.entry_url.clone());
       let limit = locked.store.settings.max_warm_mobile_views;

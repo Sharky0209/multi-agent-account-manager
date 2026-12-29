@@ -96,6 +96,7 @@ fn extract_muse_session_id(val: &Value) -> Option<String> {
 
 #[cfg(any(mobile, test))]
 mod drawer;
+pub(crate) mod fleet;
 mod portrait;
 pub(crate) use portrait::profile_image;
 #[cfg(mobile)]

@@ -190,6 +190,7 @@ impl SessionManager {
         false,
         true,
         false,
+        None,
       )
       .await?;
     Ok(())

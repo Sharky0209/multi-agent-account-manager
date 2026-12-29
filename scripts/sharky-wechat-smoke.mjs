@@ -81,6 +81,7 @@ function setup(brainTest){
   }
   if(cmd==="desk_request"&&action?.startsWith("wechat-")){
    if(window.mode==="offline")throw Error("offline");
+   if(action==="wechat-events")return new Promise(resolve=>{window.wakeEvent=resolve});
    if(action==="wechat-auto")return {ok:true,enabled:false,listener:false,epoch:1,overrideCount:0};
    if(action==="wechat-snapshot"){
      window.snapshotCalls.push(payload);
@@ -607,6 +608,7 @@ async function liveInbox(){
  await summary.locator(".wx-account").first().tap();
  await p.evaluate(()=>{
    const row=window.s.items[0];
+   window.wakeEvent({cursor:crypto.randomUUID(),changed:true});
    Object.assign(row,{state:"live",liveOnly:true,continuityOnly:false,itemVersion:"live-head",rowKey:"primary:C1",
      displayName:"即时会话",enabledActions:["pin","continuous","proactive","regenerate"]});
  });
@@ -616,6 +618,7 @@ async function liveInbox(){
  const inbound="同一个联系人的新入站";
  await p.evaluate(inbound=>{
    const row=window.s.items[0];
+   window.wakeEvent({cursor:crypto.randomUUID(),changed:true});
    row.itemVersion="live-head-2";
    row.messages=[{kind:"text",direction:"in",atMs:Date.now(),text:inbound}];
  },inbound);
@@ -623,7 +626,8 @@ async function liveInbox(){
  assert.deepEqual(await p.evaluate(()=>window.snapshotCalls.at(-1)),{live:true,focus:"sample-primary:P2"});
  await tap("custom");await d.locator("textarea").fill("刚刚拟的文字");
  const calls=await p.evaluate(()=>window.snapshotCalls.length);
- await p.waitForTimeout(4300);
+ await p.evaluate(()=>window.wakeEvent({cursor:crypto.randomUUID(),changed:true}));
+ await p.waitForTimeout(450);
  assert.equal(await p.evaluate(()=>window.snapshotCalls.length),calls);
  assert.equal(await d.locator("textarea").inputValue(),"刚刚拟的文字");
  await tap("send");
@@ -698,8 +702,8 @@ async function oneTapIgnore(){
     await p.evaluate(()=>window.releaseIgnore());
   }
   if(mode==="late-ignore")await p.waitForFunction(()=>window.queries.length===1);
-  if(mode==="deny-ignore")await p.waitForTimeout(100);
-  else await p.waitForTimeout(800);
+  await p.waitForFunction(({card,visible})=>[...document.querySelectorAll('[data-todo="row-ignore"]')].some(el=>el.getAttribute("data-card")===card)===visible,{card:targetCard,visible:mode==="deny-ignore"});
+  assert.equal(await hasTarget(),mode==="deny-ignore");
   const calls=await p.evaluate(()=>window.calls);
   assert.equal(calls.length,1);assert.equal(calls[0].action,"ignore");assert.ok(calls[0].confirmed);
   if(mode==="late-ignore")assert.deepEqual(await p.evaluate(()=>window.queries),[calls[0].operationId]);

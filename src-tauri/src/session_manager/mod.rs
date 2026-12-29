@@ -63,6 +63,7 @@ mod webview_scripts;
 use webview_scripts::*;
 
 mod account_refresh;
+mod fleet;
 mod accounts_proxy;
 mod auth_providers;
 mod batch;

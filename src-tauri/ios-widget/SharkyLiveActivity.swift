@@ -66,12 +66,29 @@ private struct Board {
   var stale: Bool { context.isStale || Date() >= range.upperBound }
   var accent: Color { stale ? mist : (draft != nil || context.state.urgent > 0 ? amber : foam) }
 
+  var task: String? {
+    switch context.state.drafting {
+    case "muse-running", "muse-approval", "muse-done": return "Muse"
+    case "codex-done": return "Codex"
+    case "work": return "WORK"
+    default: return nil
+    }
+  }
+  var status: String {
+    switch context.state.drafting {
+    case "muse-running": return "正在回复"
+    case "muse-approval": return "等待确认"
+    case "work": return "需要君迁处理"
+    default: return "已完成"
+    }
+  }
   var draft: (name: String, compact: String, started: Date)? {
     guard !stale, let code = context.state.drafting,
           let ms = context.state.draftStartedAtMs else { return nil }
     let started = Date(timeIntervalSince1970: Double(ms) / 1000)
     guard started < range.upperBound else { return nil }
     switch code {
+    case "muse-running": return ("Muse", "Muse", started)
     case "muse": return ("Muse", "Muse", started)
     case "dot": return ("ChatGPT · Dot", "Dot", started)
     case "gpt": return ("GPT API", "GPT", started)
@@ -104,6 +121,12 @@ private struct Board {
   var counts: some View {
     if stale {
       Text("数据已过期").font(.subheadline).foregroundStyle(mist)
+    } else if let task {
+      HStack {
+        Text(verbatim: task).font(.headline).foregroundStyle(foam)
+        Text(verbatim: status).font(.headline).foregroundStyle(.white)
+        if task == "WORK" { Tally(value: context.state.total).foregroundStyle(amber) }
+      }
     } else if draft != nil && context.state.total == 0 {
       Text("微信回复建议").font(.headline).foregroundStyle(foam)
     } else {
@@ -122,11 +145,11 @@ private struct Board {
   @ViewBuilder
   var freshness: some View {
     if stale {
-      Text("打开 Sharky 刷新待办").font(.caption).foregroundStyle(foam)
+      Text("打开 Sharky 同步状态").font(.caption).foregroundStyle(foam)
     } else if let draft {
       HStack(spacing: 7) {
         Text(verbatim: draft.name).fontWeight(.bold).foregroundStyle(amber)
-        Text("正在起草").foregroundStyle(.white)
+        Text(task == nil ? "正在起草" : status).foregroundStyle(.white)
         Spacer(minLength: 4)
         elapsed(since: draft.started)
       }.font(.subheadline).lineLimit(1).minimumScaleFactor(0.8)
@@ -163,7 +186,7 @@ struct SharkyLiveActivity: Widget {
           board.mark
           Text(context.attributes.title).font(.system(.headline, design: .rounded)).foregroundStyle(foam)
           Spacer()
-          Text("微信待办").font(.subheadline.weight(.medium)).foregroundStyle(.white)
+          Text(board.task ?? "微信待办").font(.subheadline.weight(.medium)).foregroundStyle(.white)
         }
         board.counts
         board.freshness
@@ -183,7 +206,7 @@ struct SharkyLiveActivity: Widget {
           }
         }
         DynamicIslandExpandedRegion(.trailing) {
-          Text("微信待办").font(.caption).foregroundStyle(mist)
+          Text(board.task ?? "微信待办").font(.caption).foregroundStyle(mist)
         }
         DynamicIslandExpandedRegion(.bottom) {
           VStack(alignment: .leading, spacing: 6) {
@@ -192,7 +215,9 @@ struct SharkyLiveActivity: Widget {
           }.padding(.horizontal, 4)
         }
       } compactLeading: {
-        if let draft = board.draft {
+        if let task = board.task, !board.stale {
+          Text(verbatim: task).font(.caption.bold()).foregroundStyle(foam)
+        } else if let draft = board.draft {
           Text(verbatim: draft.compact).font(.caption.bold()).foregroundStyle(amber)
             .lineLimit(1).minimumScaleFactor(0.8)
         } else {
@@ -204,7 +229,11 @@ struct SharkyLiveActivity: Widget {
         } else if let draft = board.draft {
           board.elapsed(since: draft.started).font(.caption.bold())
         } else {
-          Tally(value: context.state.total).font(.headline).foregroundStyle(board.accent)
+          if board.task != nil && board.task != "WORK" {
+            Text(verbatim: board.status).font(.caption.bold()).foregroundStyle(foam)
+          } else {
+            Tally(value: context.state.total).font(.headline).foregroundStyle(board.accent)
+          }
         }
       } minimal: {
         board.mark

@@ -70,7 +70,7 @@ export function itemsFor(s:Snapshot,role:WechatRole) {
     tier(a)-tier(b)||
     (tier(a)===0||tier(a)===2?(b.messages?.at(-1)?.atMs??0)-(a.messages?.at(-1)?.atMs??0):0)||
     Number(!!a.promotion)-Number(!!b.promotion)||
-    Number(a.priority?.code??5)-Number(b.priority?.code??5)||latestAt(b)-latestAt(a));
+    Math.min(2,Number(a.priority?.code??5))-Math.min(2,Number(b.priority?.code??5))||latestAt(b)-latestAt(a));
 }
 export function ready(s:Snapshot,r:Item,action:TodoAction){
   const state=quality(s);

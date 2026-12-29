@@ -55,6 +55,7 @@ const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
 const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
 const blocked=(r:Item,action?:Action)=>user.log.some(op=>op.accountRole===r.accountRole&&
   (op.rowKey===r.rowKey||!!r.contactKey&&op.contactKey===r.contactKey&&sending(op.action))&&
+  (!sending(op.action)||op.itemVersion===r.itemVersion&&(!action||sending(action)))&&
   (op.action!=="ignore"||op.itemVersion===r.itemVersion)&&
   (!flagAction(op.action)||op.action===action&&op.itemVersion===r.itemVersion)&&
   (op.action!=="regenerate"||action==="regenerate"&&op.itemVersion===r.itemVersion&&Date.now()-op.createdAtMs<120000)&&
@@ -63,7 +64,7 @@ const can=(r:Item,action:Action)=>!!snapshot&&live&&!busy&&!blocked(r,action)&&r
 const stage=()=>!snapshot?"":quality(snapshot);
 const rows=()=>snapshot?itemsFor(snapshot,role).filter(r=>!ignored(r)):[];
 const fallback="暂时无法同步微信待办";
-const phoneKey=(r:Item)=>JSON.stringify([r.accountRole,r.contactKey,r.itemVersion,r.profile?.version]);
+const phoneKey=(r:Item)=>JSON.stringify([r.accountRole,r.contactKey,r.itemVersion]);
 const phoneChoice=(r:Item)=>user.onDevice?.[phoneKey(r)];
 const canDraftHere=(r:Item)=>!!(pairedCache&&snapshot&&r.contactKey&&r.bindingComplete&&r.messages?.length&&
   r.state!=="deferred"&&r.accountRole!=="unknown"&&!r.messages.some(m=>m.masked||m.truncated)&&
@@ -164,7 +165,8 @@ function schedule(){
   clearTimeout(refreshTimer);
   if(document.hidden||!document.querySelector(".wechat-todo-section"))return;
   const left=snapshot?expires(snapshot)-Date.now():0;
-  const delay=livePane()?pane==="detail"?4000:8000:30000;
+  if(listening&&cursor)return;
+  const delay=30000;
   refreshTimer=window.setTimeout(()=>{
     if(left>0&&snapshot&&Date.now()>=expires(snapshot))repaint();
     if(screen?.open&&(!livePane()||typing())){schedule();return}
@@ -201,7 +203,39 @@ function reconcileCurrent(previous:Item|undefined){
     message="内容已更新，请重新选择";
   }
 }
-async function refresh(force=false,fromDesk=false){
+let listening=false, cursor="",wakePending=false,wakeTimer=0;
+function drainWake(){
+  if(!wakePending||document.hidden)return;
+  if(busy||reading||typing()||(screen?.open&&!livePane())){
+    clearTimeout(wakeTimer);wakeTimer=window.setTimeout(drainWake,300);return;
+  }
+  wakePending=false;
+  void refresh(false,true,true);
+}
+async function subscribe(){
+  if(listening||document.hidden)return;
+  listening=true;
+  let backoff=1000;
+  try{
+    while(!document.hidden){
+      try{
+        const event=await remote<{cursor:string;changed:boolean}>("events",{cursor});
+        if(!event||typeof event.changed!=="boolean"||!/^[a-f0-9-]{36}$/.test(event.cursor))throw Error("事件响应无效");
+        if(document.hidden)break;
+        if(event.changed||!snapshot||!live||Date.now()-snapshot.sourceAtMs>=35000){
+          wakePending=true;drainWake();
+        }
+        cursor=event.cursor;backoff=1000;
+      }catch(err){
+        cursor="";
+        if(/401|403|认领|404/.test(String(err)))break;
+        if(live){issue="实时通道中断，正在重连";repaint()}
+        await new Promise(done=>setTimeout(done,backoff));backoff=Math.min(15000,backoff*2);
+      }
+    }
+  }finally{listening=false}
+}
+async function refresh(force=false,fromDesk=false,woken=false){
   if((reading&&!force)||busy||document.hidden||(!fromDesk&&!document.querySelector(".wechat-todo-section")))return;
   const id=++readId;
   const streamed=!!livePane(), focus=row()?.contactKey??"";
@@ -223,7 +257,7 @@ async function refresh(force=false,fromDesk=false){
       }
       if(!live)repaint();
     }
-    const incoming=checkedSnapshot(await remote<Snapshot>("snapshot",streamed?{live:true,focus}:undefined));
+    const incoming=checkedSnapshot(await remote<Snapshot>("snapshot",streamed||woken?{live:true,focus}:undefined));
     if(stale())return;
     if(incoming.completeness==="read_failed")throw Error("电脑读取失败");
     if(snapshot && incoming.sourceAtMs<snapshot.sourceAtMs)return;
@@ -237,13 +271,14 @@ async function refresh(force=false,fromDesk=false){
       JSON.stringify(pane==="list"?snapshot.items:previous)===JSON.stringify(pane==="list"?current.items:current.items.find(i=>keyOf(i)===key));
     snapshot=current;live=true;pairedCache=true;issue="";
     reconcileIgnores();
+    void subscribe();
     if(document.documentElement.dataset.platform==="ios"){
       void updateIsland(islandEnabled()&&stage()==="complete")
         .catch(()=>console.warn("微信实时活动暂不可用"));
     }
     const previousKey=key;
     reconcileCurrent(previous);
-    skipDialog=!!(streamed&&!force&&same&&previousKey===key);
+    skipDialog=!!(streamed&&!force&&same&&previousKey===key&&!message&&!user.log.some(o=>o.action==="ignore"));
   }catch(e){
     if(stale())return;
     const auth=/401|403|绑定|认领/.test(String(e));
@@ -270,7 +305,7 @@ export function bindWechatTodo(){
     first=false;
     document.addEventListener("sharky-reply-changed",()=>repaint());
     document.addEventListener("visibilitychange",()=>{
-      if(document.hidden){recording?.abort();live=false;clearTimeout(refreshTimer);if(saveTimer)void save()}
+      if(document.hidden){cursor="";recording?.abort();live=false;clearTimeout(refreshTimer);if(saveTimer)void save()}
       else void refresh(true);
     });
     void listen("wechat-todo-changed",()=>void refresh(true)).catch(()=>{issue="同步通知不可用，请手动刷新"});
@@ -400,6 +435,7 @@ function details(r:Item){
   if(pane==="profile"){
     const p=r.profile;
     return `<div class="wx-scroll wx-form">
+      ${button("contact-auto","此联系人自动回复　›",live&&r.contactKey?"":"disabled")}
       <h3 data-profile-version="${p?.version??0}">联系人档案</h3><small>档案版本 ${p?.version??0} · 本人样本 ${Number(p?.sampleCount??0)} 条</small>
       <label>说话习惯${input("style",p?.style??"","称呼、语气或禁忌",500)}</label>
       <label>关系与分寸<input data-field="intimacy" maxlength="32" value="${esc(p?.intimacy==="unknown"?"":p?.intimacy)}" placeholder="手动设置优先"></label>
@@ -536,8 +572,8 @@ function resetThread(r:Item){
 function pick(r:Item,manualOnly=false){
   resetThread(r);
   show("detail");
-  if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !r.promotion && !r.messages?.some(m=>m.kind==="image") && !history.length && !selected && can(r,"regenerate") &&
-     !user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate")){
+  if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !r.promotion && !r.messages?.some(m=>m.kind==="image") && (!history.length||replyRoute()==="brain"&&!phoneChoice(r)&&!history.some(h=>h.source==="assistant")) && !selected && can(r,"regenerate") &&
+     (replyRoute()==="brain"||!user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate"))){
     void submit(r,"regenerate",{directions:[],instruction:"",automatic:true});
   }
 }
@@ -629,9 +665,9 @@ function watchReceipt(op:Operation){
         return;
       }
     }
-    window.setTimeout(checkReceipt,3000);
+    window.setTimeout(checkReceipt,Date.now()-op.createdAtMs<12000?1000:3000);
   }
-  window.setTimeout(checkReceipt,op.action==="ignore"?600:3000);
+  window.setTimeout(checkReceipt,op.action==="ignore"?400:700);
 }
 function sameCard(op:Operation){
   const r=row();
@@ -665,6 +701,7 @@ async function finish(op:Operation,res:Receipt|undefined){
     if(op.stickerPending)message="文字已发，正在核实表情包，请勿重复发送";
     else if(polling.has(op.operationId)&&!op.partialDelivery)message=op.action==="regenerate"?"正在等待生成结果，会自动查询原操作":"结果未知，正在核对原操作，请勿重复提交";
   }
+  if(result?.reason==="in_flight")message="正在发送 · 可返回列表，结果会自动更新";
   if(op.status==="verified" && target && sameCard(op) && result){
     if(op.action==="regenerate"){
       if(!result.optionsVersion||!validOptions(result.options??[],result.suggestionSource==="assistant")){
@@ -703,7 +740,7 @@ const checkingIgnores=new Set<string>();
 function ignored(r:Item){
   return user.log.some(op=>op.action==="ignore"&&op.rowKey===r.rowKey&&op.accountRole===r.accountRole&&
     op.itemVersion===r.itemVersion&&(!op.contactKey||op.contactKey===r.contactKey)&&
-    (op.status==="verified"||op.status==="pending"&&Date.now()-op.createdAtMs<15000));
+    (op.status==="verified"||unresolved(op)&&Date.now()-op.createdAtMs<15000));
 }
 function reconcileIgnores(){
   const outstanding=user.log.filter(op=>op.action==="ignore"&&unresolved(op)&&!checkingIgnores.has(op.operationId)&&!polling.has(op.operationId));
@@ -745,7 +782,10 @@ async function ignoreOnce(r:Item){
       }
       if(result&&matches(op,result))setReceiptState(op,result);else op.status="unknown";
     }
-    if(op.status==="unknown")watchReceipt(op);
+    if(op.status==="unknown"){
+      watchReceipt(op);
+      window.setTimeout(()=>{if(unresolved(op))repaint(typing())},15050);
+    }
     if(pane==="list")message=op.status==="verified"?"已忽略本轮，新来信仍会提醒":
       op.status==="unknown"?"电脑尚未回传，正在查询原操作":"本轮未忽略，正在更新列表";
     await save();
@@ -754,6 +794,40 @@ async function ignoreOnce(r:Item){
     repaint(typing());
     if(!document.hidden&&pane==="list"&&!typing()&&op.status!=="pending")void refresh(true);
   }
+}
+async function contactControl(r:Item){
+  if(!r.contactKey||!r.bindingComplete||!live)return notify("请连接电脑核对联系人");
+  type Mode="on"|"off"|"inherit";
+  type State={mode:Mode;enabled:boolean;globalEnabled:boolean;epoch:number;operationId?:string};
+  const scope={contactKey:r.contactKey,accountRole:r.accountRole,rowKey:r.rowKey,itemVersion:r.itemVersion};
+  const dialog=document.createElement("dialog");dialog.className="wx-reply-settings";
+  const modes:Mode[]=["inherit","on","off"];
+  dialog.innerHTML=`<div class="wx-settings-form"><header>自动回复 · ${esc(label(r.accountRole))}</header>
+  <b>${esc(r.displayName)}</b><small>正在读取电脑设置…</small>
+  <select aria-label="此联系人自动回复" disabled><option value="inherit">跟随全局</option><option value="on">单独开启</option><option value="off">单独关闭</option></select>
+  <p>单独开启后，电脑助手可向此人自动发送回复，即使全局已关闭。</p>
+  <footer><button data-close>关闭</button><button data-apply class="wx-primary" disabled>确认应用</button></footer></div>`;
+  document.body.append(dialog);dialog.onclose=()=>dialog.remove();dialog.showModal();
+  const s=dialog.querySelector("select")!,tip=dialog.querySelector("small")!,apply=dialog.querySelector<HTMLButtonElement>("[data-apply]")!;
+  dialog.querySelector<HTMLButtonElement>("[data-close]")!.onclick=()=>dialog.close();
+  async function read(note=""){
+    const status=await remote<State>("contact",{...scope,action:"read"});
+    if(!modes.includes(status.mode)||!Number.isSafeInteger(status.epoch))throw Error();
+    tip.textContent=note+"全局"+(status.globalEnabled?"开":"关")+" · 当前联系人"+(status.enabled?"已开启":"已关闭");
+    s.value=status.mode;s.disabled=false;
+    s.onchange=()=>{apply.disabled=s.value===status.mode};
+    apply.onclick=async()=>{
+      const operationId=crypto.randomUUID(),mode=s.value;
+      if(row()?.itemVersion!==r.itemVersion||row()?.contactKey!==r.contactKey){dialog.close();return notify("会话已更新，请重新核对")}
+      s.disabled=apply.disabled=true;tip.textContent="正在保存…";
+      try{
+        const result=await remote<State>("contact",{...scope,action:"set",mode,operationId,expectedEpoch:status.epoch,confirmed:true,createdAtMs:Date.now()});
+        if(result.operationId!==operationId||result.mode!==mode)throw Error();
+        await read("已保存 · ");
+      }catch{tip.textContent="未确认设置，请重新打开查看实际状态。"}
+    };
+  }
+  try{await read()}catch{tip.textContent="无法核对联系人，请检查电脑连接或新消息。"}
 }
 async function phoneDraft(r:Item,data:Record<string,unknown>){
   if(!canGenerate(r,"brain"))return notify("请先同步该联系人的可读消息");
@@ -829,7 +903,12 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
     if(!live||document.hidden||!snapshot||!ready(snapshot,r,action)){
       op.status="stale";message="未提交，请重新核对当前消息";await save();
     }else{
-      try{result=await remote<Receipt>("command",command)}
+      try{
+        const request=remote<Receipt>("command",command);
+        if(sending(action)){
+          result=await Promise.race([request,new Promise<Receipt>(done=>window.setTimeout(()=>done({...op,status:"unknown",reason:"in_flight"}),1400))]);
+        }else result=await request;
+      }
       catch(e){
         const code=String(e).match(/HTTP (400|403|409|413|429)$/)?.[1];
         result=code?{...op,status:code==="409"?"stale":"rejected"}:undefined;
@@ -982,6 +1061,7 @@ async function click(b:HTMLButtonElement){
     case "continuous":{
       await submit(r,"continuous",{enabled:!isContinuous(r)});return;
     }
+    case "contact-auto":await contactControl(r);return;
     case "profile":case "follow":case "defer":show(id);return;
     case "follow-save":{
       const note=field("follow");if(!note)return notify("请输入需要跟进的事项");

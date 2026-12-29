@@ -952,6 +952,13 @@ async fn pick_local_attachment_files(
 }
 
 #[tauri::command]
+async fn muse_fleet(app:AppHandle,mgr:State<'_,Arc<SessionManager>>,webview:tauri::Webview,
+  uuid:String,action:String,payload:serde_json::Value)->Result<serde_json::Value,String>{
+  if webview.label()!="manager"{return Err("请从 WORK 进入".into())}
+  mgr.fleet_call(&app,&uuid,&action,payload).await
+}
+
+#[tauri::command]
 async fn switch_account(
   app: AppHandle,
   mgr: State<'_, Arc<SessionManager>>,
@@ -1150,6 +1157,11 @@ async fn trigger_quota_sync(
   automatic: Option<bool>,
 ) -> Result<ManagerSnapshot, String> {
   if let Some(key) = account {
+    #[cfg(mobile)]
+    if automatic==Some(true) && key.provider_id.is_muse() {
+      mgr.refresh_opened_muse(&app,&key);
+      return Ok(mgr.get_snapshot().await);
+    }
     return mgr.refresh_lightweight_account_status(&app, key, true).await;
   }
   mgr.trigger_silent_sync(&app, !automatic.unwrap_or(false)).await;
@@ -3502,6 +3514,7 @@ pub fn run() {
       set_app_theme,
       coast_location,
       sharky_link::desk_request,
+      muse_fleet,
       wechat_todo::wechat_todo_local,
       set_app_language,
       open_official_site,

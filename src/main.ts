@@ -41,10 +41,12 @@ import "./ui/secondary.css";
 import "./ui/mobile-polish.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
 import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
-import {linkPanel,bindLink,deskWorkReason} from "./ui/link";
-import {bindWorkBoard,workChooser,workDetail,workFailure} from "./ui/workBoard";
+import {bindActivity} from "./sharkyActivity";
+import {bindFleet} from "./ui/fleet";
+import {linkPanel,bindLink} from "./ui/link";
+import {bindWorkBoard,workChooser,workFailure} from "./ui/workBoard";
 import {workVisibility} from "./ui/link";
-import {workBucket,handoffStatusLabel} from "./deskContract";
+import {handoffStatusLabel} from "./deskContract";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
 
@@ -3824,7 +3826,7 @@ function emptyAccountPreview(state: ManagerSnapshot, acc: AccountRecord, lightwe
   if (state.refreshingAccounts?.some(item => isSameKey(item, acc))) return t("额度刷新中…");
   const error = state.quotaErrors?.find(item => isSameKey(item, acc))?.message;
   if (error) return t("额度未更新 · {0}", tBackend(error));
-  return acc.authState === "authenticated" ? t("打开会话刷新额度") : t("待验证登录");
+  return acc.authState === "authenticated" ? t("正在自动同步额度") : t("待验证登录");
 }
 
 function messagePreview(state: ManagerSnapshot, acc: AccountRecord, preview: string, tone: string): string {
@@ -12181,31 +12183,12 @@ function tideHero(state: ManagerSnapshot) {
 }
 
 let workTab=0;
-const workLabels=["需要君迁处理","进行中","等待中","盯守中","已完成"];
 function tideWork(state:ManagerSnapshot) {
-  const buckets=workLabels.map(()=>[] as ReturnType<typeof tideCards>);
-  for(const item of tideCards(state)){
-    const {card,review}=item, phase=card.handoff?.status;
-    const index=phase ? workBucket(phase)
-      : review || card.status==="blocked" ? 0 : card.status==="done" ? 4 : card.status==="in_progress" ? 1 : card.currentOwner ? 2 : 0;
-    buckets[index].push(item);
-  }
-  const items=buckets[workTab].sort((a,b)=>b.card.updatedAtMs-a.card.updatedAtMs);
   return `<div class="mobile-im-header wx-mob-header"><div class="tide-word" data-logo="WORK">WORK</div>
-    <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div>
+    <div class="fleet-actions"><button type="button" class="tide-link" data-spaces>Muse 空间</button>
+    <button type="button" class="tide-link" data-tide-open="contacts">联系人 ›</button></div></div>
     <div class="mobile-im-scroll tide-work">
-    <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}"> <span>${i===0?"待处理":label}</span><b>${buckets[i].length}</b></button>`).join("")}</div>
-    <section class="work-stack">
-    <h3>${workLabels[workTab]}</h3><button type="button" data-tide-open="me" class="desk-state">${escapeHtml(deskWorkReason())} ›</button>
-    <div class="work-sync-tools"><div data-work-sources></div><button type="button" data-refresh-work>刷新</button></div>
-    <div data-desk-list></div>
-    ${items.map(({group,card,review})=>`<article>
-      <button type="button" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}">
-      <b>${escapeHtml(card.currentOwnerName?.slice(0,1)||"!")}</b>
-      <span>${escapeHtml(card.title)}<small>${escapeHtml([group.name,card.currentOwnerName,review?"去验收":card.stepLabel,new Date(card.updatedAtMs).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · "))}</small></span></button>
-      ${card.handoff?workDetail(card.handoff):
-        !review && ["todo","blocked"].includes(card.status)?workChooser(group.id,card.id,card.updatedAtMs):""}
-    </article>`).join("")||"<p data-work-empty>正在核对电脑任务</p>"}</section>
+    <section data-fleet-board></section>
     ${renderWechatTodoWorkSection()}
     <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
@@ -17320,6 +17303,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const updateDesk=()=>bindWorkBoard(state,workTab,(groupId,cardId,handoff,expectedRevision)=>
       callCommand("update_group_task_card_handoff",{groupId,cardId,handoff,expectedRevision}));
     bindLink(updateDesk);
+    bindActivity(state);
+    bindFleet(state);
     workVisibility(mobileTab==="work");
     updateDesk();
     for(const {group,card} of tideCards(state)){

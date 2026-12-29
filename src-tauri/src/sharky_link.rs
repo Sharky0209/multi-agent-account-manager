@@ -81,9 +81,16 @@ pub async fn desk_request(
                 .bearer_auth(&d.token)
                 .header("X-Device-Id", &d.id)
         };
-        if matches!(action,"wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-auto" | "wechat-auto-set") {
+        if matches!(action,"wechat-contact" | "wechat-events" | "wechat-command" | "wechat-receipt" | "wechat-snapshot" | "wechat-auto" | "wechat-auto-set") {
             let p = payload.unwrap_or(Value::Null);
             let request = match action {
+                "wechat-contact" => client.post(format!("{ROOT}/wechat-todo/contact"))
+                    .bearer_auth(&d.token).header("X-Device-Id",&d.id).json(&p),
+                "wechat-events" => {
+                    let cursor=p["cursor"].as_str().unwrap_or("");
+                    if !cursor.is_empty() && uuid::Uuid::parse_str(cursor).is_err(){return Err("无效游标".into())}
+                    get("wechat-todo/events").header("X-WeChat-Cursor",cursor).timeout(std::time::Duration::from_secs(26))
+                },
                 "wechat-snapshot" => get(&wechat_snapshot_path(&p)),
                 "wechat-auto" => get("wechat-todo/auto-reply"),
                 "wechat-auto-set" => client.post(format!("{ROOT}/wechat-todo/auto-reply"))

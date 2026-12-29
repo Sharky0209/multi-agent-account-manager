@@ -34,6 +34,7 @@ fn attention(s: &Value) -> Option<Vec<(&str, u64, bool)>> {
   }).collect())
 }
 
+static PREVIEW:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
 fn notification_summary(old: &Value, current: &Value) -> Option<String> {
   let before = attention(old)?;
   let rows = attention(current)?;
@@ -46,6 +47,17 @@ fn notification_summary(old: &Value, current: &Value) -> Option<String> {
     }
   }
   if new_count == 0 { return None; }
+  if PREVIEW.load(std::sync::atomic::Ordering::Relaxed) && new_count==1 {
+    if let Some(&(key,at,_))=rows.iter().find(|&&(key,at,_)|!before.iter().any(|&(k,t,_)|key==k && t>=at)){
+      if let Some(item)=current["items"].as_array()?.iter().find(|i|i["contactKey"]==key&&i["promotion"]!=true&&
+          i["messages"].as_array().and_then(|m|m.last()).is_some_and(|m|m["atMs"]==at&&m["direction"]=="in"&&m["masked"]!=true)){
+        let body=item["messages"].as_array()?.last()?["text"].as_str().unwrap_or("");
+        if !body.is_empty()&&!private_brain_text(body){
+          return Some(format!("{} · {}",item["displayName"].as_str().unwrap_or("微信"),body.chars().filter(|c|!c.is_control()).take(72).collect::<String>()));
+        }
+      }
+    }
+  }
   let priority = if urgent > 0 { format!("其中 {urgent} 条紧急，") } else { String::new() };
   Some(format!("新增 {new_count} 条，{priority}共 {} 条待回复", rows.len()))
 }
@@ -449,21 +461,23 @@ pub async fn wechat_todo_local(
       #[cfg(target_os = "ios")]
       {
         let live = payload.as_ref().is_some_and(|p| p["live"] == true);
+        PREVIEW.store(payload.as_ref().is_some_and(|p|p["preview"]==true),std::sync::atomic::Ordering::Relaxed);
         // Only a provider tag may reach the lock screen. Omit to keep a running
         // timer on a routine snapshot refresh, or explicitly clear with "".
         let drafting = payload.as_ref().and_then(|p| p["drafting"].as_str());
-        if !matches!(drafting, None | Some("" | "muse" | "dot" | "gpt" | "api" | "gemini")) {
+        if !matches!(drafting, None | Some("" | "muse" | "dot" | "gpt" | "api" | "gemini" | "muse-running" | "muse-approval" | "muse-done" | "codex-done" | "work")) {
           return Err("无效的起草来源".into());
         }
-        let data = desk.as_ref().ok_or("等待电脑绑定")?.read("desk")?.unwrap_or(Value::Null);
+        let independent=matches!(drafting,Some("muse-running"|"muse-approval"|"muse-done"|"codex-done"|"work"));
+        let data=if independent {Value::Null} else {desk.as_ref().map(|d|d.read("desk")).transpose()?.flatten().unwrap_or(Value::Null)};
         let snapshot = &data["snapshot"];
         let stamp = snapshot["sourceAtMs"].as_u64().unwrap_or(0);
         let now = now_ms();
         let rows = attention(snapshot).unwrap_or_default();
         let update = json!({
-          "total": rows.len(), "urgent": rows.iter().filter(|r| r.2).count(), "updatedAtMs": stamp,
+          "total": if drafting==Some("work"){payload.as_ref().and_then(|v|v["workCount"].as_u64()).unwrap_or(0).min(9999)}else{rows.len() as u64}, "urgent": rows.iter().filter(|r| r.2).count(), "updatedAtMs": if independent{now}else{stamp},
           "drafting": drafting,
-          "live": live && now.saturating_sub(stamp) < 300_000 && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now
+          "live": live && (independent || now.saturating_sub(stamp) < 300_000 && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now)
         });
         drop(desk);
         return crate::platform::mobile::wechat_activity(&app, &update).await;

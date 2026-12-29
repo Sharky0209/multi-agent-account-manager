@@ -1,0 +1,16 @@
+#app .tide-work [data-fleet-board],dialog.fleet-picker{font:14px/1.55 var(--ui-face,system-ui);color:var(--ui-ink,#e6f3fa);overflow-wrap:anywhere}
+.fleet-line,.fleet-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.fleet-line button,.fleet-actions button,dialog.fleet-picker button,[data-fleet-board] select,dialog.fleet-picker select{font:inherit;border:none;background:transparent;color:var(--ui-link,#6fdee9);min-height:44px;max-width:80%}
+#app [data-fleet-board] :is(.fleet-source,small),dialog.fleet-picker small{font-size:12px;color:var(--ui-muted,#93adbf)}
+#app [data-fleet-board] details, .fleet-days section,dialog.fleet-picker{border:1px solid var(--ui-rule,#345365);border-radius:15px;background:var(--ui-panel,#0e2333);padding:8px 13px;margin:8px 0}
+#app [data-fleet-board] details summary{font:600 15px/1.5 var(--ui-face,system-ui);cursor:pointer}
+#app [data-fleet-board] summary small{color:var(--ui-link);margin-inline:4px 10px}
+#app [data-fleet-board] p{white-space:pre-wrap;font-size:14px;color:inherit;margin:8px 0}
+#app [data-fleet-board] .fleet-give{display:flex;align-items:center;justify-content:center;border:none;min-height:44px;padding:0 16px;border-radius:13px;margin:12px 0 4px auto;background:var(--ui-signal,#ff963a);color:var(--ui-on-signal,#251207);font:650 14px/1.2 system-ui}
+.fleet-days{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:6px}
+.fleet-days b{display:block;color:var(--ui-link)}
+dialog.fleet-picker{margin:auto;width:min(90vw,440px);max-height:80dvh;overflow:auto;padding:16px}
+dialog.fleet-picker::backdrop{background:#06112199}
+dialog.fleet-picker section button{width:100%;max-width:100%;padding:10px 0;display:flex;align-items:center;text-align:left;justify-content:space-between;gap:8px;border-top:1px solid var(--ui-rule)}
+dialog.fleet-picker small{flex-shrink:0}
+:root[data-theme="light"] :is([data-fleet-board] details,.fleet-days section,dialog.fleet-picker){background:#f7fbfd!important;color:#173544!important}

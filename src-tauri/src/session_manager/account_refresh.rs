@@ -188,7 +188,7 @@ impl SessionManager {
   }
 
   #[cfg(mobile)]
-  pub(super) fn refresh_opened_muse(self: &Arc<Self>, app: &AppHandle, channel: &AccountKey) {
+  pub(crate) fn refresh_opened_muse(self: &Arc<Self>, app: &AppHandle, channel: &AccountKey) {
     if !channel.provider_id.is_muse() && !crate::storage::is_local_brain_channel_key(channel) {
       return;
     }

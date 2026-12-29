@@ -1,4 +1,5 @@
 import {invoke} from "@tauri-apps/api/core";
+import {islandFocus,fleetPending} from "./sharkyActivity";
 import {installWechatBackSwipe} from "./wechatBackSwipe";
 
 type Route="assistant"|"dot"|"brain"|"local"|"rules";
@@ -32,6 +33,7 @@ export function draftLabel(){
   return ({muse:"Muse",dot:"Dot",api:"API",gemini:"Gemini"} as Record<string,string>)[provider]||"内置大脑";
 }
 export function autoDraft(){
+  if(replyRoute()==="brain"&&draftLabel()==="Muse"&&localStorage.getItem(storage+"autoDraft")===null)return true;
   return !!localStorage.getItem(storage+"route") && localStorage.getItem(storage+"autoDraft")==="yes" &&
     !(replyRoute()==="brain" && sharedConversation(localStorage.getItem(storage+"provider")||""));
 }
@@ -59,8 +61,10 @@ export function confirmSharedDraft(target:BrainTarget):Promise<boolean>{
 export function islandEnabled(){return localStorage.getItem(storage+"island")!=="off"}
 let drafting="";
 let islandQueue:Promise<void>=Promise.resolve();
+document.addEventListener("sharky-activity",()=>void updateIsland(islandEnabled()).catch(()=>console.warn("实时活动暂不可用")));
 export function updateIsland(live:boolean){
-  const payload={live,drafting:live?drafting:""};
+  const focus=islandEnabled()?islandFocus():"";
+  const payload={live:live||!!focus,drafting:focus||(live?drafting:""),workCount:fleetPending(),preview:localStorage.getItem(storage+"preview")==="on"};
   const next=islandQueue.then(()=>invoke<{authorized:boolean;enabled:boolean}>("wechat_todo_local",{action:"activity",payload}));
   // A failed ActivityKit request must not block the following update.
   islandQueue=next.then(()=>{},()=>{});
@@ -111,7 +115,8 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void, pref
     <section>
       <h3>消息提醒</h3>
       ${ios?'<label class="wx-setting-check"><input type="checkbox" data-live>灵动岛与锁屏实时活动</label>':""}
-      <small data-island>${ios?"灵动岛显示待回复、紧急数量和本机大脑起草进度。":""}新增提醒排除推广，不显示私聊正文。</small>
+      ${ios?'<label>灵动岛优先显示<select data-focus><option value="auto">自动 · 当前 Muse 优先</option><option value="muse">Muse 会话</option><option value="codex">电脑 Codex 完成</option><option value="work">WORK 待处理</option><option value="wechat">微信待办</option></select></label><label class="wx-setting-check"><input type="checkbox" data-preview>通知显示联系人和消息摘要</label>':""}
+      <small data-island>微信新增提醒排除推广。实时活动随前台收到的状态更新，系统挂起后可能延迟。</small>
     </section>
     <footer><small role="status" data-note></small><button type="button" data-dismiss>关闭</button><button type="button" data-save class="wx-primary">保存偏好</button></footer></div>`;
   document.body.append(el);
@@ -123,7 +128,11 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void, pref
   select.value=fromBrain?"brain":replyRoute();
   draft.checked=autoDraft();
   const live=get<HTMLInputElement>("live");
-  if(live)live.checked=islandEnabled();
+  if(live){
+    live.checked=islandEnabled();
+    get<HTMLSelectElement>("focus").value=localStorage.getItem(storage+"focus")||"auto";
+    get<HTMLInputElement>("preview").checked=localStorage.getItem(storage+"preview")==="on";
+  }
   const tips:Record<Route,string>={
     assistant:"优先显示电脑已有选项，换一组时使用当前联系人的风格和记忆。",
     dot:"仅在生成时把本轮消息和少量前文交给 Dot。失败时使用电脑模型或本地规则。",
@@ -177,6 +186,10 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void, pref
     }
     localStorage.setItem(storage+"route",select.value);
     localStorage.setItem(storage+"autoDraft",draft.checked?"yes":"no");
+    if(live){
+      localStorage.setItem(storage+"focus",get<HTMLSelectElement>("focus").value);
+      localStorage.setItem(storage+"preview",get<HTMLInputElement>("preview").checked?"on":"off");
+    }
     if(live && live.checked!==islandEnabled()){
       localStorage.setItem(storage+"island",live.checked?"on":"off");
       try{
