@@ -45,8 +45,9 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
       await refreshing;
       s=await read();
     }
-    if(now()-s.sourceAtMs>=60000 || s.completeness!=='complete'|| !s.isCurrent ||
-       !s.countsComplete || !Number.isSafeInteger(s.expiresAtMs)||now()>=s.expiresAtMs){
+    const expired = now()-s.sourceAtMs>=60000 || !Number.isSafeInteger(s.expiresAtMs)||now()>=s.expiresAtMs;
+    const scoped=s.completeness==='partial'&&s.actionScope==='row-v1';
+    if(expired || (!scoped && (s.completeness!=='complete'||!s.isCurrent||!s.countsComplete))){
       s.enabledActions=[];
       if(s.completeness==='complete'){s.completeness='stale';s.isCurrent=false}
     }
@@ -72,7 +73,7 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
       return {ok:true,enabled,listener,overrideCount,epoch,operationId};
     },
     receipt:operationId=>request({action:'receipt',operationId}),
-    async command(cmd) {
+    async command(cmd,deviceId) {
       if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume'].includes(cmd.action))throw failure(400);
       if(!Number.isSafeInteger(cmd.createdAtMs)||Math.abs(cmd.createdAtMs-now())>120000)throw failure(409);
       const s=await snapshot();
@@ -80,6 +81,16 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
       const rows=s.items.filter(x=>x.rowKey===cmd.rowKey);
       if(rows.length!==1||!cmd.itemVersion||rows[0].itemVersion!==cmd.itemVersion||
          !['primary','secondary'].includes(cmd.accountRole)||rows[0].accountRole!==cmd.accountRole)throw failure(409);
+      if(s.actionScope==='row-v1' && !rows[0].enabledActions?.includes(cmd.action))throw failure(403);
+      if(cmd.action==='send'){
+        if(typeof deviceId!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId)||
+          cmd.confirmed!==true||cmd.stickerId||s.actionScope!=='row-v1')throw failure(403);
+        const account=s.accounts.find(a=>a.accountRole===cmd.accountRole);
+        if(!account?.online||!account.nameComplete||!rows[0].displayName||
+          account.displayName!==cmd.confirmedAccount||rows[0].displayName!==cmd.confirmedRecipient)throw failure(409);
+        // The identity is supplied by the authenticated gateway, never the JSON form.
+        return request({...cmd,_confirmedDevice:deviceId});
+      }
       return request(cmd);
     }
   };

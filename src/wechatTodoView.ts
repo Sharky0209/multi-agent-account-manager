@@ -308,7 +308,7 @@ function details(r:Item){
   if(pane==="confirm"&&pending){
     const {action,body:data}=pending;
     return `<div class="wx-scroll wx-form"><h3>确认${actions[action]}</h3>
-      <p>使用微信　<b>${esc(label(role))}</b></p><p>联系人　<b>${esc(r.displayName)}</b></p>
+      <div class="wx-confirm-person">${contact(r)}<span><b>${esc(r.displayName)}</b><small>使用微信 · ${esc(label(role))}</small></span></div>
       ${action==="send"&&!choice()?.sticker?`<small>将发送 ${(data.bubbles as string[]).length} 条文字${choice()?.stickerSuggestion?"，搭配表情仅供参考":""}</small>`:""}
       ${action==="send"?(data.bubbles as string[]).map(b=>`<div class="wx-preview">${esc(b)}</div>`).join("")+media(choice()?.sticker?.preview):
         action==="ignore"?"<p>只结束本轮提醒。收到新消息后仍会提醒。确认后不能恢复本轮。</p>":

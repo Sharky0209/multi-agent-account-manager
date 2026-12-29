@@ -138,6 +138,37 @@ class DesktopSnapshotTests(unittest.TestCase):
             self.assertTrue(finished.wait(timeout=1))
             self.assertNotIn("avatar",rows["key"])
 
+    def test_fill_previews_requires_unique_account_chat_local_id(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.row_factory=sqlite3.Row
+        db.executescript("""
+            CREATE TABLE messages(account_wxid,chat_wxid,local_id,create_time,local_type,sort_seq);
+            CREATE INDEX ix_messages_account_chat_head
+              ON messages(account_wxid,chat_wxid,create_time,sort_seq,local_id);
+        """)
+        db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)",("me","peer",11,100,3,1))
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            previous=ds.BASE
+            ds.BASE=root
+            try:
+                path=root/"vision-cache"/"acct"/"peer"/"11_normal.jpg"
+                path.parent.mkdir(parents=True)
+                Image.new("RGB",(12,12),(8,120,180)).save(path,format="JPEG")
+                msg={"account":"me","target":"peer","type":"3","local_id":11,
+                     "create_time":100,"content":"<img>"}
+                chats={"one":{"account":"me","target":"peer","messages":[msg],"context":[]}}
+                with patch.object(ds,"directory_for",return_value=Path("acct")):
+                    ds.fill_previews(db,chats)
+                self.assertIn("preview",msg)
+                db.execute("INSERT INTO messages VALUES (?,?,?,?,?,?)",("me","peer",11,101,3,2))
+                msg.pop("preview",None)
+                with patch.object(ds,"directory_for",return_value=Path("acct")):
+                    ds.fill_previews(db,chats)
+                self.assertNotIn("preview",msg)
+            finally:
+                ds.BASE=previous
     def test_budget_sheds_oldest_history_before_current_round(self):
         current=[{"atMs":999,"text":"keep"}]
         row={"context":[{"atMs":1,"text":"a"*300},{"atMs":2,"text":"b"}],

@@ -129,6 +129,53 @@ def _select_native(account: str, target: str, messages: list[Mapping[str, Any]],
         return None
 
 
+def suggest_pairing(options, raw, profile, *, requested=False, now=None):
+    """Return one visual suggestion only. No media ID is accepted from an AI reply."""
+    if not raw or not raw.get("target") or not raw.get("account") or not raw.get("messages"):
+        return options
+    frequency=profile.get("stickerFrequency","less")
+    if frequency=="off":
+        return options
+    try:
+        import native_sticker_auto as native
+        account=raw["account"]
+        target=raw["target"]
+        cfg,legacy=native._settings(account)
+        if not cfg.get("enabled") or cfg.get("account_wxid")!=account:
+            return options
+        when=int(time.time() if now is None else now)
+        gap=max(MIN_GAP_SECONDS,int(float(cfg.get("min_gap_minutes") or 5)*60))
+        if when-_last_used(native._ledger(account,legacy),account,target)<gap:
+            return options
+        incoming=" ".join(str(m.get("content") or "")[:180] for m in raw["messages"][-6:] if m.get("type")=="1")
+        if native.SERIOUS.search(incoming) or native.NO_STICKER.search(incoming):
+            return options
+        assets=native._eligible_assets(native._catalog(account,cfg))
+        for option in sorted(options,key=lambda o:o.get("scene") in ("","none",None)):
+            text=" ".join(option["bubbles"])
+            if len(text)>100 or native.SERIOUS.search(text) or native.NO_STICKER.search(text):
+                continue
+            scene=option.get("scene")
+            if scene not in native.NEUTRAL_SCENES:
+                if frequency!="more" and not requested:
+                    continue
+                scene=next((label for label,rx in native.SCENES+native.CASUAL_SCENES
+                            if label in native.NEUTRAL_SCENES and rx.search(text)),None)
+            if scene is None:
+                continue
+            for entry in assets:
+                if entry.get("scene")!=scene:
+                    continue
+                found=_registered_preview(account,entry.get("asset_id",""))
+                if found and found["previewVerified"]:
+                    option["stickerSuggestion"]={"preview":found["preview"],"label":scene}
+                    return options
+    except (ImportError, OSError, ValueError, TypeError, KeyError):
+        # An unavailable optional preview does not invalidate the text.
+        return options
+    return options
+
+
 def attach_sticker(options: list[dict[str, Any]], *, account: str, target: str,
                    messages: list[Mapping[str, Any]], profile: Mapping[str, Any] | None = None,
                    item_version: str = "", now: int | None = None,

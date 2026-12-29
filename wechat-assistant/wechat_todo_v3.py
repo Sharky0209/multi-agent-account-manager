@@ -376,9 +376,13 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
     if not isinstance(action,str) or action not in ACTIONS:
         return fail("unknown_action")
     created = _epoch(command.get("createdAtMs"))
+    scoped = snapshot.get("actionScope") == "row-v1"
+    partial_ok = scoped and snapshot.get("completeness") == "partial"
     if (not created or not now_ms-300000 <= created <= now_ms+30000 or
-        snapshot.get("contract")!=CONTRACT or snapshot.get("completeness")!="complete" or
-        snapshot.get("isCurrent") is not True or snapshot.get("countsComplete") is not True or
+        snapshot.get("contract")!=CONTRACT or
+        (snapshot.get("completeness")!="complete" and not partial_ok) or
+        (snapshot.get("isCurrent") is not True and not partial_ok) or
+        (snapshot.get("countsComplete") is not True and not partial_ok) or
         not (_epoch(snapshot.get("sourceAtMs")) or now_ms+1) <= now_ms or
         (_epoch(snapshot.get("expiresAtMs")) or 0)<=now_ms):
         return fail("snapshot_not_current","stale")
@@ -394,6 +398,9 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
     if (action=="resume" and item.get("state")!="deferred") or (
             action in ("send","ignore","defer","regenerate") and item.get("state")!="open"):
         return fail("invalid_state","stale")
+    if scoped and (action not in item.get("enabledActions",[]) or
+                   now_ms - snapshot["sourceAtMs"] >= 60_000):
+        return fail("item_not_available","unavailable")
     if action != "regenerate" and command.get("confirmed") is not True:
         return fail("confirmation_required")
     result = dict(operationId=op,action=action,rowKey=key,itemVersion=item["itemVersion"],
@@ -401,17 +408,28 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
     if action=="send":
         if not item.get("messagesComplete"):
             return fail("message_content_incomplete","stale")
+        if scoped:
+            account=next((a for a in snapshot.get("accounts",[]) if a["accountRole"]==role),None)
+            if (not account or account.get("online") is not True or not account.get("nameComplete")
+                    or not item.get("displayName") or command.get("confirmedAccount")!=account.get("displayName")
+                    or command.get("confirmedRecipient")!=item.get("displayName")):
+                return fail("confirmation_changed","stale")
+            result.update(confirmedAccount=command["confirmedAccount"],confirmedRecipient=command["confirmedRecipient"])
         choice = command.get("choice")
         bubbles = _command_bubbles(command.get("bubbles"))
         if choice not in ("A","B","C","D") or not bubbles:
             return fail("missing_confirmed_body")
         sticker = command.get("stickerId") or None
         if choice!="D":
-            option = next((o for o in item["options"] if o["key"]==choice),None)
-            if (not option or not item.get("optionsVersion") or item["optionsVersion"]!=command.get("optionsVersion")
-                    or option["bubbles"]!=bubbles or (option.get("sticker") or {}).get("id")!=sticker):
+            version=command.get("optionsVersion")
+            if not version:
                 return fail("options_changed","stale")
-            result["optionsVersion"]=item["optionsVersion"]
+            options=(item.get("options") if version==item.get("optionsVersion") else
+                     item.get("assistantOptions") if version==item.get("assistantOptionsVersion") else None)
+            option=next((o for o in options or [] if o["key"]==choice),None)
+            if (not option or option["bubbles"]!=bubbles or (option.get("sticker") or {}).get("id")!=sticker):
+                return fail("options_changed","stale")
+            result["optionsVersion"]=version
         elif sticker:
             return fail("unverified_sticker")
         result.update(choice=choice,bubbles=bubbles,stickerId=sticker)
@@ -430,7 +448,7 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
             return fail("invalid_direction_or_instruction")
         result.update(directions=list(dict.fromkeys(dirs)),instruction=note)
         route=command.get("route","dot")
-        if route not in ("brain","local","dot","rules") or (route=="brain") != ("brainOptions" in command):
+        if route not in ("assistant","brain","local","dot","rules") or (route=="brain") != ("brainOptions" in command):
             return fail("invalid_route")
         result["route"]=route
         if "brainOptions" in command:

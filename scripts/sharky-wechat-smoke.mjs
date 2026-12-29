@@ -344,6 +344,7 @@ async function test(width,platform){
  await tap("quick");
  assert.equal(await d.getAttribute("data-pane"),"confirm");
  assert.match(await d.innerText(),/下午先看方案/);
+ assert.match(await ctl("confirm").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
  assert.equal(await p.evaluate(()=>window.calls.length),0);
  await tap("cancel");await tap("back");
  await tap("row-ignore");

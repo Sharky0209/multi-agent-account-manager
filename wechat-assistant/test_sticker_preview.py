@@ -65,6 +65,26 @@ class StickerPreviewTests(unittest.TestCase):
                              selector=self.selector, asset_root=self.root)
         self.assertFalse(out[1]["sticker"]["sendVerified"])
 
+    def test_pairing_is_visible_but_cannot_dispatch_media(self):
+        import sys, re
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from sticker_preview import suggest_pairing
+        fake=SimpleNamespace(_settings=lambda a:({"enabled":True,"account_wxid":a},False),
+            _ledger=lambda a,b:self.root/"empty",_catalog=lambda a,c:{},
+            _eligible_assets=lambda c:[dict(scene="comfort",asset_id=self.asset)],
+            NEUTRAL_SCENES={"comfort"},SERIOUS=re.compile("医院"),NO_STICKER=re.compile("不要发"))
+        raw=dict(account="account",target="peer",messages=[dict(type="1",content="有点委屈")])
+        opts=self.options()
+        opts[2]["scene"]="comfort"
+        with patch.dict(sys.modules,{"native_sticker_auto":fake}),patch("sticker_preview._asset_root",return_value=self.root):
+            suggest_pairing(opts,raw,{"stickerFrequency":"off"})
+            self.assertNotIn("stickerSuggestion",opts[2])
+            suggest_pairing(opts,raw,{"stickerFrequency":"less"})
+            self.assertTrue(opts[2]["stickerSuggestion"]["preview"].startswith("data:image/"))
+            self.assertNotIn("sticker",opts[2])
+            self.assertNotIn("id",opts[2]["stickerSuggestion"])
+
     def test_account_path_cannot_escape_asset_root(self):
         with self.assertRaises(ValueError):
             _asset_root("../outside")

@@ -136,6 +136,33 @@ test('only the paired phone can reach auto control, model keys never belong to i
   assert.equal(calls,2);
 });
 
+test('private confirmation requires paired identity, exact account, recipient and item with enabled row',async t=>{
+  const dir=workspace(t), calls=[], now=Date.now();
+  const row={rowKey:'primary:P1',itemVersion:'current',accountRole:'primary',displayName:'同名示例',enabledActions:['send']};
+  const data={contract:'wechat-todo/v3',completeness:'partial',actionScope:'row-v1',sourceAtMs:now,expiresAtMs:now+120000,
+    isCurrent:false,countsComplete:false,items:[row],accounts:[{accountRole:'primary',online:true,nameComplete:true,displayName:'示例号'}],enabledActions:['send']};
+  const write=()=>fs.writeFileSync(path.join(dir,'sharky-wechat-todo-snapshot.json'),JSON.stringify(data));
+  write();
+  const wechatTodo=require('./wechat-todo.cjs').createAdapter({folder:dir,now:()=>now,execute:async(script,cmd)=>{
+    assert.equal(script,'phone_command.py');calls.push(cmd);
+    return {operationId:cmd.operationId,action:cmd.action,rowKey:cmd.rowKey,itemVersion:cmd.itemVersion,accountRole:cmd.accountRole,status:'verified'};
+  }});
+  const {call}=await gateway(t,{work:false,wechatTodo});
+  const route='wechat-todo/command', request={operationId:randomUUID(),action:'send',choice:'D',bubbles:['模拟消息'],
+    accountRole:'primary',rowKey:'primary:P1',itemVersion:'current',confirmedAccount:'示例号',confirmedRecipient:'同名示例',
+    createdAtMs:now,confirmed:true,_confirmedDevice:'untrusted'};
+  assert.equal((await call(route,request,'fixture')).status,403);
+  assert.equal((await call(route,request,undefined,'different-device')).status,401);
+  for(const edit of [{confirmed:false},{confirmedRecipient:'改名'},{confirmedAccount:'其他'},{itemVersion:'older'},{accountRole:'secondary'}])
+    assert.ok([403,409].includes((await call(route,{...request,...edit})).status));
+  assert.equal(calls.length,0);
+  assert.equal((await call(route,request)).body.status,'verified');
+  assert.equal(calls[0]._confirmedDevice,device);
+  row.enabledActions=[];write();
+  assert.equal((await call(route,request)).status,403);
+  assert.equal(calls.length,1);
+});
+
 test('unsupported workbench and relay revisions fail closed',()=>{
   for(const wire of [wireWorkbench,wireRelay])assert.throws(()=>wire('unexpected'));
 });

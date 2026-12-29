@@ -24,7 +24,7 @@ TITLES = re.compile(r"^(宝宝|宝贝|亲爱[的哒]|哥[哥]?|姐[姐]?|老师|
 COMMITMENT = re.compile(r"我(等下|回去|明天|下周|稍后|晚点|一会|先|帮你).{0,12}(发|问|查|确认|给你|联系)")
 PREFERENCE = re.compile(r"我(更喜欢|喜欢|不喜欢|讨厌|不吃|不喝|不想|不太喜欢)(.{1,14}?)(?:[，。！？,!?；;]|$)")
 CATEGORIES = {"fact":"事实","preference":"偏好","plan":"约定","relationship":"关系","person_reference":"称呼"}
-ALGORITHM = "dialogue-v3.1"
+ALGORITHM = "dialogue-v3.2"
 
 
 def connect(path: Path):
@@ -37,6 +37,13 @@ def connect(path: Path):
         CREATE TABLE IF NOT EXISTS profile_versions (
           scope TEXT NOT NULL, version INTEGER NOT NULL, value TEXT NOT NULL, manual TEXT NOT NULL,
           updated INTEGER NOT NULL, PRIMARY KEY(scope,version));
+        CREATE TABLE IF NOT EXISTS phone_reply_evidence (
+          scope TEXT NOT NULL, operation TEXT NOT NULL, part INTEGER NOT NULL,
+          sort_seq INTEGER NOT NULL, local_id INTEGER NOT NULL, stamp INTEGER NOT NULL,
+          metrics TEXT, PRIMARY KEY(scope,operation,part), UNIQUE(scope,sort_seq,local_id,stamp));
+        CREATE TABLE IF NOT EXISTS dialogue_refresh (
+          slot INTEGER PRIMARY KEY CHECK(slot=1), token TEXT, started INTEGER,
+          state TEXT, updated INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS preferences (
           scope TEXT NOT NULL, direction TEXT NOT NULL, uses INTEGER NOT NULL,
           PRIMARY KEY(scope,direction));
@@ -51,6 +58,14 @@ def connect(path: Path):
 def load_profile(db,scope):
     row=db.execute("SELECT value,manual,version FROM profiles WHERE scope=?",(scope,)).fetchone()
     p=json.loads(row["value"]) if row else {}
+    # Keep dates legible without matching the private phone-number pattern.
+    p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
+                 for m in p.get("memory",[]) if isinstance(m,str)]
+    phone=p.get("phoneStyle")
+    if phone:
+        p["sampleCount"]=int(p.get("sampleCount",0))+phone["samples"]
+        p["style"]="。".join(filter(None,(phone["style"],p.get("style") if p.get("sampleCount",0)>phone["samples"] else "")))
+        p["evidence"]=[f"手机亲自编写并核验 {phone['samples']} 条，最近 {_date(phone['last'])}"]+p.get("evidence",[])
     if row:
         p.update(json.loads(row["manual"]))
     p.update(scope=scope,version=row["version"] if row else 0)
@@ -83,8 +98,11 @@ def edit_profile(db,scope,command):
             manual=json.loads(old["manual"])
             derived=json.loads(old["value"])
         else:
+            current=profile_summary(load_profile(db,scope))
             for key in ("style","intimacy","stickerFrequency"):
-                if key in command:
+                # The phone posts all form fields. An unchanged derived value
+                # must not become a permanent manual override on frequency edits.
+                if key in command and command[key]!=current.get(key):
                     if command[key]:
                         manual[key]=command[key]
                     else:
@@ -94,21 +112,51 @@ def edit_profile(db,scope,command):
 
 
 def _date(stamp):
-    return datetime.fromtimestamp(stamp).strftime("%Y-%m-%d")
+    return datetime.fromtimestamp(stamp).strftime("%Y年%m月%d日")
 
 
 def _top(counts):
     return "、".join(k for k,n in counts.most_common(5) if n>=2)
 
 
-def analyse(canonical, memory, account, target, now, known_auto, curated, machine_filter, scene_of):
+def _verified_hints(canonical,memory,account,target,now):
+    """Read only explicit, active peer statements with one exact native source."""
+    rows=memory.execute("""SELECT value,source_time,source_sort_seq,source_local_id FROM memory_items
+        WHERE target_id=? AND status='active' AND source_role='contact' AND explicitness='explicit'
+          AND (expires_at IS NULL OR expires_at>?) AND source_time BETWEEN ? AND ?
+        ORDER BY source_time DESC, source_sort_seq DESC LIMIT 12""",(target,now,now-180*86400,now))
+    seen=set()
+    hints=[]
+    for raw,stamp,seq,local in rows:
+        if not raw or not seq or not local or PRIVATE.search(raw) or re.search(r"[?？]|也许|如果|可能|假如|能否",raw):
+            continue
+        match=re.search(r"(?:^|[，。！？、,;；\s])我((?:最近|平时|通常|习惯|一般|更喜欢|准备|不喜欢|打算|一直|经常)[\u3400-\u9fff]{2,15})(?:[，,。!！;；]|$)",raw)
+        if not match or match[1] in seen:
+            continue
+        source=canonical.execute("""SELECT sender_wxid,message_text FROM messages
+            WHERE account_wxid=? AND chat_wxid=? AND create_time=? AND sort_seq=?
+              AND local_id=? AND local_type=1""",(account,target,stamp,seq,local)).fetchall()
+        if len(source)!=1 or source[0][0]!=target or " ".join((source[0][1] or "").split())!=raw:
+            continue
+        seen.add(match[1])
+        hints.append({"at":stamp,"sourceId":local,"sortSeq":seq,"role":"peer",
+                      "label":f"{_date(stamp)} · 对方曾说“我{match[1]}”（旧线索，需核实）"})
+        if len(hints)==3:
+            break
+    return hints
+
+
+def analyse(canonical, memory, account, target, now, known_auto, curated, machine_filter, scene_of,
+            *, phone_ids=frozenset(), suggestions=()):
     """Reselect by account + peer, ordered native IDs and exact text. No nickname join."""
     examples={(r["sort_seq"],r["local_id"],r["create_time"]): r["text"]
               for r in memory.execute("SELECT * FROM reply_examples WHERE target_id=?",(target,))}
     auto_ids = {r[0] for r in memory.execute("SELECT local_id FROM confirmed_auto_outbound WHERE target_id=?",(target,))}
     feedback = list(memory.execute("SELECT * FROM reply_feedback WHERE account_wxid=? AND target_id=?",(account,target)))
     machine_texts = {v for r in feedback for v in [r["suggested_a"],r["suggested_b"],r["suggested_c"]] if v}
-    machine_texts.update(r["actual_text"] for r in feedback if r["source"]=="auto")
+    machine_texts.update(r["actual_text"] for r in feedback if r["source"] not in {"manual_custom","manual_edit"})
+    machine_texts.update(suggestions)
+    machine_texts={" ".join(chunk.split()) for s in machine_texts if s for chunk in [s,*s.splitlines()]}
     first_auto = known_auto.get(target)
     inbound, human, matched, auto_excluded = 0,0,0,0
     own_lengths,examples_kept,bursts = [],[],[]
@@ -147,7 +195,8 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
                     topics[label]+=1
                     recent_topics[label]=stamp
             match=PREFERENCE.search(text)
-            if match and not re.search(r"吗|么|[？?]|如果|假如",text):
+            if match and now-stamp<=180*86400 and not re.search(r"吗|么|[？?]|如果|假如",text):
+                pref.pop(match[2],None)
                 pref[match[2]]={"kind":"偏好线索","label":match[1]+match[2],"at":stamp,
                                 "sourceId":msg["local_id"],"role":"peer"}
             recent_in=(text,stamp)
@@ -155,7 +204,7 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
                 bursts.append(burst)
                 burst=0
         else:
-            if msg["local_id"] in auto_ids or text in machine_texts:
+            if ident in phone_ids or msg["local_id"] in auto_ids or text in machine_texts:
                 auto_excluded+=1
                 recent_in=None
                 continue
@@ -218,8 +267,10 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
             intimacy="互动活跃，语气较熟悉"
         else:
             intimacy="日常往来，保持自然"
-    recent=sorted(recent_topics,key=recent_topics.get,reverse=True)[:3]
-    summary=[f"{_date(recent_topics[k])} · {k}" for k in recent]
+    recent=sorted((k for k in recent_topics if now-recent_topics[k]<=90*86400),key=recent_topics.get,reverse=True)[:3]
+    verified=_verified_hints(canonical,memory,account,target,now)
+    summary=[hint["label"] for hint in verified]
+    summary.extend(f"{_date(recent_topics[k])} · {k}" for k in recent)
     if commitments:
         summary.append("近期有承诺线索，待本人核实是否完成")
     for p in list(pref.values())[-3:]:
@@ -229,13 +280,126 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
              "sampleCount":human,"stickerFrequency":"less","incomingCount":inbound,
              "sourceRange":[first,last],"topics":recent_topics,"markers":closings.most_common(12),
              "calling":own_titles.most_common(6),"called":their_titles.most_common(6),
-             "preferences":list(pref.values())[-12:],"commitments":commitments[-12:],
+             "preferences":list(pref.values())[-12:],"commitments":commitments[-12:],"verifiedHints":verified,
              "localExamples":examples_kept[-12:],"scenes":scenes, "excluded":auto_excluded,
              "existingStyle":curated, "algorithm":ALGORITHM}
     return profile,cases[-3:]
 
 
-def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay=False):
+def record_delivery(db,raw,cmd,proof):
+    """Only native, message-bound delivery readback may provide authorship evidence.
+
+    Every selected part gets a permanent exclusion key, including unedited AI
+    text, so a later history rebuild cannot rediscover it as a human example.
+    Store metrics for verified D parts and never duplicate the private text.
+    """
+    try:
+        if (not raw or not isinstance(proof,dict) or proof.get("verified") is not True
+                or cmd.get("action")!="send" or cmd.get("confirmed") is not True
+                or not cmd.get("operationId") or proof.get("operationId")!=cmd["operationId"]
+                or raw.get("accountRole")!=cmd.get("accountRole") or raw.get("rowKey")!=cmd.get("rowKey")
+                or not raw.get("account") or not raw.get("target") or raw["account"]==raw["target"]
+                or raw["target"].endswith("@chatroom") or raw["target"].startswith("gh_")
+                or proof.get("account")!=raw["account"] or proof.get("target")!=raw["target"]):
+            return {"status":"unverified"}
+        parts=proof["parts"]
+        if not parts or [p["text"] for p in parts]!=cmd["bubbles"]:
+            return {"status":"mismatch"}
+        scope=version_of(raw["account"],raw["target"])
+        from contact_memory import _style_training_example_eligible
+        now=int(time.time())
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute("SELECT 1 FROM phone_reply_evidence WHERE operation=? LIMIT 1",(cmd["operationId"],)).fetchone():
+                return {"status":"duplicate"}
+            proposed=set(_suggested_texts(db,scope,cmd["itemVersion"]))
+            proposed.update(_option_texts(cmd.get("displayedOptions",[])))
+            proposed={"".join(text.split()) for text in proposed}
+            custom=(cmd.get("choice")=="D" and "".join("".join(cmd["bubbles"]).split()) not in proposed)
+            inserted=0
+            for i,part in enumerate(parts):
+                seq,local_id=map(int,str(part["messageId"]).split(":"))
+                stamp=int(part["at"])
+                if seq<0 or local_id<=0 or not 0<stamp<=now+30 or stamp<int(raw["stamp"])-2:
+                    raise ValueError("invalid_delivery_time_or_id")
+                text=" ".join(part["text"].split())
+                metrics=None
+                if (custom and "".join(text.split()) not in proposed and text and not PRIVATE.search(text)
+                        and _style_training_example_eligible(raw["target"],text)):
+                    title=TITLES.search(text)
+                    metrics=json.dumps([len(text),SPEECH.findall(text),title[1] if title else None],ensure_ascii=False)
+                    inserted+=1
+                db.execute("INSERT INTO phone_reply_evidence VALUES(?,?,?,?,?,?,?)",
+                           (scope,cmd["operationId"],i,seq,local_id,stamp,metrics))
+            if inserted:
+                row=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
+                data=json.loads(row["value"]) if row else {}
+                examples=db.execute("""SELECT metrics FROM phone_reply_evidence WHERE scope=? AND metrics IS NOT NULL
+                                    ORDER BY stamp DESC,sort_seq DESC,local_id DESC LIMIT 48""",(scope,)).fetchall()
+                lengths,words,titles=[],Counter(),Counter()
+                for example in examples:
+                    length,markers,title=json.loads(example[0])
+                    lengths.append(length)
+                    words.update(markers)
+                    if title:
+                        titles[title]+=1
+                count,last=db.execute("SELECT count(*),max(stamp) FROM phone_reply_evidence WHERE scope=? AND metrics IS NOT NULL",
+                                      (scope,)).fetchone()
+                style=f"近期本人亲写中位 {int(statistics.median(lengths))} 字"
+                if _top(words):
+                    style+="。常用语 "+_top(words)
+                if _top(titles):
+                    style+="。常用称呼 "+_top(titles)
+                data["phoneStyle"]={"samples":count,"last":last,"style":style}
+                store(db,scope,"",data,json.loads(row["manual"]) if row else {},row["version"]+1 if row else 1)
+        return {"status":"recorded","learned":inserted,"excluded":len(parts)-inserted}
+    except (ImportError,OSError,KeyError,TypeError,ValueError,sqlite3.Error) as exc:
+        return {"status":"evidence_error","error":type(exc).__name__}
+
+
+def refresh_active(db,raw_messages):
+    from dialogue_refresh import schedule
+    return schedule(db,raw_messages)
+
+
+def _generation(db,canonical,memory,account,target,specialized,now):
+    # Session polling touches updated_at even with no new messages. Compare
+    # content cursors instead, so opening the board is not a full rebuild.
+    meta=canonical.execute("""SELECT indexed_max_sort_seq,indexed_max_create_time FROM chats
+                           WHERE account_wxid=? AND chat_wxid=?""",(account,target)).fetchone()
+    mem=memory.execute("SELECT message_count,self_reply_count FROM contacts WHERE target_id=?",(target,)).fetchone()
+    auto=memory.execute("SELECT max(observed_at),count(*) FROM confirmed_auto_outbound WHERE target_id=?",(target,)).fetchone()
+    feedback=memory.execute("SELECT max(id),count(*) FROM reply_feedback WHERE account_wxid=? AND target_id=?",
+                            (account,target)).fetchone()
+    hints=memory.execute("""SELECT count(*),max(updated_at) FROM memory_items WHERE target_id=?
+            AND status='active' AND source_role='contact' AND explicitness='explicit'
+            AND (expires_at IS NULL OR expires_at>?)""",(target,now)).fetchone()
+    phone=db.execute("SELECT count(*),max(stamp) FROM phone_reply_evidence WHERE scope=?",
+                     (version_of(account,target),)).fetchone()
+    return version_of(ALGORITHM,tuple(meta or ()),tuple(mem or ()),tuple(auto),tuple(feedback),tuple(phone),tuple(hints),
+                      specialized,now//86400)
+
+
+def _suggested_texts(db,scope,item_version=None):
+    query="SELECT body FROM suggestions WHERE scope=?"
+    params=(scope,)
+    if item_version is not None:
+        query+=" AND item_version=?"
+        params+=(item_version,)
+    for row in db.execute(query,params):
+        value=json.loads(row[0])
+        yield from _option_texts(value.get("options",[]) if isinstance(value,dict) else value)
+
+
+def _option_texts(options):
+    for option in options:
+        bubbles=option.get("bubbles",[])
+        if bubbles:
+            yield " ".join(bubbles)
+            yield from bubbles
+
+
+def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay=False,worker=None):
     from contact_memory import _style_training_example_eligible
     from contact_dialogue_style import _scene
     known_auto={r[0]:r[1] for r in memory.execute(
@@ -246,24 +410,32 @@ def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay
     for i,target in enumerate(sorted(targets),1):
         scope=version_of(account,target)
         specialized=curated.get(target,{}).get("style_digest_20261227")
-        meta=canonical.execute("SELECT indexed_max_sort_seq,updated_at FROM chats WHERE account_wxid=? AND chat_wxid=?",
-                               (account,target)).fetchone()
-        mem=memory.execute("SELECT updated_at,message_count FROM contacts WHERE target_id=?",(target,)).fetchone()
-        auto=memory.execute("SELECT max(observed_at),count(*) FROM confirmed_auto_outbound WHERE target_id=?",(target,)).fetchone()
-        generation=version_of(ALGORITHM,tuple(meta or ()),tuple(mem or ()),tuple(auto),specialized,now//86400)
+        generation=_generation(db,canonical,memory,account,target,specialized,now)
         prior=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
         if prior and prior["generation"]==generation and not replay:
             value=json.loads(prior["value"])
             stats["unchanged"]+=1
         else:
+            phone_ids={tuple(r) for r in db.execute(
+                "SELECT sort_seq,local_id,stamp FROM phone_reply_evidence WHERE scope=?",(scope,))}
             value,cases=analyse(canonical,memory,account,target,now,known_auto,specialized,
-                                _style_training_example_eligible,_scene)
+                                _style_training_example_eligible,_scene,phone_ids=phone_ids,
+                                suggestions=_suggested_texts(db,scope))
             if evaluate:
                 for case in cases:
                     evaluate(case)
             with db:
                 db.execute("BEGIN IMMEDIATE")
                 old=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
+                if worker and not db.execute("SELECT 1 FROM dialogue_refresh WHERE slot=1 AND token=? AND state='running'",(worker,)).fetchone():
+                    raise RuntimeError("learning_owner_changed")
+                if (old["version"] if old else 0)!=(prior["version"] if prior else 0):
+                    stats["changed_during_analysis"]+=1
+                    continue
+                if old:
+                    phone=json.loads(old["value"]).get("phoneStyle")
+                    if phone:
+                        value["phoneStyle"]=phone
                 if old and json.loads(old["value"])==value:
                     db.execute("UPDATE profiles SET generation=? WHERE scope=?",(generation,scope))
                     stats["unchanged"]+=1

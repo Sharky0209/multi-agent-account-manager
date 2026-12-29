@@ -210,32 +210,106 @@ def _image(path, *, edge=512):
             if image.width*image.height>24_000_000:
                 return None
             image.thumbnail((edge,edge))
-            output=io.BytesIO()
-            ImageOps.exif_transpose(image).convert("RGB").save(output,format="JPEG",quality=74)
-            if output.tell()<=85000:
-                return "data:image/jpeg;base64,"+base64.b64encode(output.getvalue()).decode("ascii")
+            frame=ImageOps.exif_transpose(image).convert("RGB")
+            for size in (edge,320,224):
+                frame.thumbnail((size,size))
+                output=io.BytesIO()
+                frame.save(output,format="JPEG",quality=74)
+                if output.tell()<=85000:
+                    return "data:image/jpeg;base64,"+base64.b64encode(output.getvalue()).decode("ascii")
     except (OSError,ValueError,Image.DecompressionBombError):
         return None
     return None
 
 
-def cached_preview(account,target,message, *, edge=512):
-    from wechat_vision import _image_attrs
-    root=directory_for(account)
-    digest=_image_attrs(message["content"]).get("md5","")
-    if not re.fullmatch("[a-fA-F0-9]{32}",digest):
-        return None
-    if message["type"]=="47":
-        path=BASE/"vision-cache"/"inbound-stickers"/root.name/(digest.lower()+".jpg")
-        return _image(path,edge=edge) if path.is_file() else None
-    safe=lambda value:re.sub(r"[^A-Za-z0-9_.-]","_",value)[:64]
-    if safe(root.name)!=root.name or safe(target)!=target:
-        return None
-    for variant in ("hd","normal","thumb"):
-        path=BASE/"vision-cache"/root.name/target/f"{message['local_id']}_{variant}.jpg"
-        if path.is_file():
-            return _image(path,edge=edge)
-    return None
+def _preview_paths(root,target,msg):
+    cache=BASE/"vision-cache"
+    if msg["type"]=="47":
+        from wechat_vision import _image_attrs
+        digest=_image_attrs(msg["content"]).get("md5","").lower()
+        if re.fullmatch("[a-f0-9]{32}",digest):
+            yield cache/"inbound-stickers"/root.name/(digest+".jpg")
+    else:
+        # The image XML checksum can be absent. The cache key is the
+        # verified account directory, exact chat and unique local message ID.
+        for variant in ("hd","normal","thumb"):
+            yield cache/root.name/target/f"{msg['local_id']}_{variant}.jpg"
+
+
+def _request_preview(root,msg):
+    """Use the installed local vision service, never fetch a URL from a message."""
+    import wechat_vision as vision
+    account,target=msg["account"],msg["target"]
+    conv={"target_id":target}
+    if msg["type"]=="47":
+        vision._resolve_plain_sticker(account,conv,msg)
+        return
+    if vision._resolve_plain_image(account,conv,msg):
+        return
+    # Vision normally requests full quality. A downloaded thumbnail is
+    # also useful for a phone preview if the original is not on this PC.
+    if vision.IMAGE_PROVIDER_ROOT.is_dir():
+        if str(vision.IMAGE_PROVIDER_ROOT) not in sys.path:
+            sys.path.insert(0,str(vision.IMAGE_PROVIDER_ROOT))
+        import image_media_provider
+        attrs=vision._image_attrs(msg["content"])
+        digest=attrs.get("md5") or attrs.get("originsourcemd5") or ""
+        image_media_provider.get_image(root.name,target,msg["local_id"],
+            md5=digest if re.fullmatch("[a-fA-F0-9]{32}",digest) else None,
+            data_root=str(vision.WEIXIN_ROOT),min_variant="thumb")
+
+
+def fill_previews(index,conversations,*,resolve_missing=False,budget=.6):
+    """Resolve existing previews first. Only snapshot reads warm missing media."""
+    pending=[]
+    roots={}
+    for chat in conversations.values():
+        if not chat:
+            continue
+        account,target=chat["account"],chat["target"]
+        media=[(msg,edge) for section,edge in (("messages",512),("context",320))
+               for msg in chat[section] if msg["type"] in ("3","47")
+               and msg["account"]==account and msg["target"]==target
+               and type(msg["local_id"]) is int and msg["local_id"]>0]
+        if not media or not re.fullmatch(r"[A-Za-z0-9_-][A-Za-z0-9_.-]{0,63}",target):
+            continue
+        if account not in roots:
+            roots[account]=directory_for(account)
+        root=roots[account]
+        ids={msg["local_id"] for msg,_ in media}
+        # local_id can repeat in another database shard of the same chat.
+        # Never serve a local-ID cache entry for such a collision.
+        params=",".join("?" for _ in ids)
+        unique=dict(index.execute(f"""SELECT local_id,create_time FROM messages
+            INDEXED BY ix_messages_account_chat_head WHERE account_wxid=? AND chat_wxid=?
+            AND local_id IN ({params}) AND (local_type & 4294967295) IN (3,47)
+            GROUP BY local_id HAVING count(*)=1""",(account,target,*ids)))
+        for msg,edge in media:
+            if unique.get(msg["local_id"])!=msg["create_time"]:
+                continue
+            paths=tuple(_preview_paths(root,target,msg))
+            for path in paths:
+                if path.is_file() and (preview:=_image(path,edge=edge)):
+                    msg["preview"]=preview
+                    break
+            else:
+                if resolve_missing and paths:
+                    pending.append((root,msg,edge,paths))
+    # Work on recent pending images before historical and sticker thumbnails.
+    pending.sort(key=lambda x:(x[2]!=512,x[1]["type"]!="3",-x[1]["create_time"]))
+    deadline=time.monotonic()+budget
+    for root,msg,edge,paths in pending:
+        if time.monotonic()>=deadline:
+            break
+        try:
+            _request_preview(root,msg)
+        except (ImportError,OSError,ValueError):
+            continue  # Missing optional media must not suppress the message text.
+        # Read back only a verified path, never a path supplied by chat XML.
+        for path in paths:
+            if path.is_file() and (preview:=_image(path,edge=edge)):
+                msg["preview"]=preview
+                break
 
 
 def published_turn(state,anchor):
@@ -283,8 +357,6 @@ def history_context(db,account,target,before):
         msg={"account":account,"target":target,"type":kind,"create_time":m["create_time"],
              "sort_seq":m["sort_seq"],"is_self":m["sender_wxid"]==account,
              "local_id":m["local_id"],"content":m["message_text"] or ""}
-        if kind in ("3","47") and not msg["is_self"]:
-            msg["preview"]=cached_preview(account,target,msg,edge=144)
         if kind=="50":
             msg["content"]="[通话记录]"
         context.append(msg)
@@ -349,8 +421,6 @@ def conversation(db,row,anchor,state,reader=None):
         msg={"account":a,"target":t,"type":tcode,"create_time":m["create_time"],
              "sort_seq":m["sort_seq"],"is_self":False,"local_id":m["local_id"],
              "content":m["message_text"] or ""}
-        if tcode in ("3","47"):
-            msg["preview"]=cached_preview(a,t,msg)
         current.append(msg)
     if (not current or str(current[-1]["local_id"])!=str(anchor["mid"]) or
             current[-1]["create_time"]!=anchor["stamp"] or current[0]["create_time"]!=anchor["first_at"]):
@@ -412,12 +482,44 @@ def learn(db,*,replay=False):
     return stats
 
 
-def collect(db):
+def mark_actions(result, online, scans, now, controls):
+    """Capabilities belong to the current, independently bound row, never another account."""
+    result["enabledActions"]=[]
+    if result["completeness"] not in ("complete","partial"):
+        return
+    valid={a["accountRole"] for a in result["accounts"] if a.get("nameComplete") and a.get("displayName")}
+    result["actionScope"]="row-v1"
+    for account in result["accounts"]:
+        role=account["accountRole"]
+        account["online"]=role in online
+        account["lastScanMs"]=scans.get(role,0)*1000 or None
+    for row in result["items"]:
+        role=row["accountRole"]
+        row["enabledActions"]=[]
+        if not row["bindingComplete"] or role not in valid or not row.get("displayName"):
+            continue
+        allowed=["profile"]
+        pending=row["state"]=="open"
+        safe=bool(row["messagesComplete"] and row["messages"] and row["messages"][-1]["direction"]=="in")
+        if pending and safe:
+            allowed.append("regenerate")
+        if pending:
+            allowed.extend(a for a in ("ignore","defer") if a in controls)
+            if ("send" in controls and safe and role in online and
+                0<=now-scans.get(role,0)<TTL):
+                allowed.append("send")
+        elif row["state"]=="deferred" and "resume" in controls:
+            allowed.append("resume")
+        row["enabledActions"]=allowed
+    result["enabledActions"]=sorted({a for row in result["items"] for a in row["enabledActions"]})
+
+
+def collect(db, *, resolve_missing=False):
     state,bound=bindings()
     source_ms=time.time_ns()//1_000_000
     now=source_ms//1000
     coverage=read_json(BASE/"hourly-account-coverage.json")
-    scans=[]
+    scans={}
     accounts=[]
     rows,details=_ledger_rows(BASE/"followup.sqlite",bound=True)
     urls={}
@@ -425,7 +527,7 @@ def collect(db):
         report=state.get("lane_reports",{}).get(a,{}).get("hourly",{})
         stamp=report.get("last_successful_scan_epoch")
         if type(stamp) is int and 0<stamp<=now and report.get("last_report_account_wxid")==a:
-            scans.append(stamp)
+            scans[role]=stamp
         peers={row["target"] for row in rows if row["account"]==a}
         name,_,urls[a]=contacts(a,peers=peers)
         accounts.append({"accountRole":role,"account":a,"displayName":name})
@@ -434,7 +536,14 @@ def collect(db):
             for k in ("active_accounts","expected_accounts")))
     data=build_snapshot(rows,owner_account=bound["primary"],allowed_accounts=list(bound.values()),
                         source_at=now,coverage_complete=complete,stale_after_seconds=TTL,read_at=now)
-    data["scan_at_min"]=min(scans,default=None)
+    # Offline account history should not expire the fresh ledger of another account.
+    online={role for role,a in bound.items() if a in coverage.get("active_accounts",[])
+            and a not in coverage.get("offline_accounts",[])}
+    fresh={role for role in online if 0<=now-scans.get(role,0)<TTL}
+    if len(fresh)<2 and data["completeness"]=="complete":
+        data.update(completeness="partial",counts_complete=False,is_current=False)
+        data["issues"].append("scan_incomplete")
+    data["scan_at_min"]=min((scans[role] for role in fresh),default=now)
     row_map={r["id"]:r for r in rows}
     from reader_contract import realtime_account_reader
     anchors={}
@@ -450,8 +559,11 @@ def collect(db):
             key=item["row_key"]
             anchors[key]=anchor
             raw_messages[key]=conversation(index,item,anchor,state,realtime_account_reader if time.monotonic()<reader_deadline else None)
+        fill_previews(index,raw_messages,resolve_missing=resolve_missing)
     fill_avatars(accounts,raw_messages,urls)
     scopes={k:version_of(x["account"],x["target"]) for k,x in anchors.items()}
+    if resolve_missing:
+        profiles.refresh_active(db, raw_messages)
     result=compose_snapshot(data,accounts=accounts,anchors=anchors,conversation_for=raw_messages.get,
         profile_for=lambda k:profiles.load_profile(db,scopes[k]),generator=offline_drafts,now=now)
     result["sourceAtMs"]=source_ms
@@ -460,19 +572,14 @@ def collect(db):
     for source in ("account_reader","published"):
         if any(m and m["fallback"]==source for m in raw_messages.values()):
             result["issues"].append("assistant_"+source+"_turn")
-    if result["completeness"]=="complete":
-        result["enabledActions"]=["profile","regenerate"]
-        for row in result["items"]:
-            if row["state"]!="open" or not row["messagesComplete"]:
-                continue
-            saved=db.execute("""SELECT body,options_version FROM suggestions
-                WHERE scope=? AND item_version=? AND profile_version=? ORDER BY created DESC,rowid DESC LIMIT 1""",
-                (scopes[row["rowKey"]],row["itemVersion"],row["profile"]["version"])).fetchone()
-            if saved:
-                body=json.loads(saved["body"])
-                row["options"]=body["options"] if isinstance(body,dict) else body
-                row["suggestionSource"]=body.get("suggestionSource","unknown") if isinstance(body,dict) else "unknown"
-                row["optionsVersion"]=saved["options_version"]
+    if (details and sorted(coverage.get("expected_accounts",[]))==sorted(bound.values())
+            and not (set(data.get("issues",[]))-{"coverage_incomplete","scan_incomplete"})):
+        from phone_actions import capabilities
+        mark_actions(result,online,scans,now,capabilities())
+        import assistant_options
+        with closing(readonly(BASE/"followup.sqlite")) as ledger:
+            ledger.execute("BEGIN")
+            assistant_options.project(ledger,db,state,bound,result["items"],raw_messages,scopes,now)
     return result,scopes,raw_messages
 
 
@@ -482,6 +589,11 @@ def _fit_snapshot(result):
     remaining=size(result)
     if remaining<=BUDGET:
         return
+    # Optional pairings must not crowd out the original conversation.
+    for row in result["items"]:
+        for option in row.get("options",[])+row.get("assistantOptions",[]):
+            if remaining>BUDGET and option.get("stickerSuggestion"):
+                remaining-=size(option.pop("stickerSuggestion"))
     history=sorted(((row,m) for row in result["items"] for m in row.get("context",[])),
                    key=lambda pair:pair[1]["atMs"])
     for _,msg in history:
@@ -511,8 +623,8 @@ def _fit_snapshot(result):
         raise ValueError("payload_too_large")
 
 
-def refresh(db):
-    result,scopes,raw=collect(db)
+def refresh(db, *, resolve_missing=False):
+    result,scopes,raw=collect(db,resolve_missing=resolve_missing)
     _fit_snapshot(result)
     atomic_json(SNAPSHOT,result)
     return result,scopes,raw
@@ -529,7 +641,7 @@ def main():
         if args.learn or args.evaluate:
             print(json.dumps(learn(db,replay=args.evaluate)),flush=True)
         try:
-            result,_,_=refresh(db)
+            result,_,_=refresh(db,resolve_missing=True)
         except (sqlite3.Error,ValueError,OSError,KeyError) as exc:
             result=to_phone_snapshot(failure_snapshot(last_source_at=int(time.time())))
             result["issues"].append(type(exc).__name__)

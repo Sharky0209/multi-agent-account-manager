@@ -10,6 +10,9 @@ from contextlib import closing
 
 import desktop_snapshot as ds
 import dialogue_profiles as profiles
+import phone_actions
+import phone_delivery
+from sticker_preview import suggest_pairing
 from dialogue_model import routes
 from wechat_todo_v3 import build_options, version_of, receipt, validate_command
 from wechat_todo_v3_producer import CommandGate
@@ -37,6 +40,15 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             return check
         item=next(i for i in latest["items"] if i["rowKey"]==key)
         scope=scopes[key]
+        if cmd["action"]=="send":
+            if not latest.get("actionScope")=="row-v1":
+                return {"status":"unavailable","reason":"dispatch_unavailable"}
+            return phone_delivery.deliver(cmd,raw.get(key),db,item,command.get("_confirmedDevice"))
+        if cmd["action"] in phone_actions.capabilities():
+            result=phone_actions.execute(cmd, raw.get(key), db)
+            if result["status"]=="verified":
+                refresh(db)
+            return result
         if cmd["action"]=="profile":
             profile=profiles.edit_profile(db,scope,cmd)
             if profile is None:
@@ -54,7 +66,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if route=="brain":
             generator=lambda **_:cmd["brainOptions"]
         else:
-            generator=model or routes(ds.RT,route)
+            generator=model or routes(ds.RT,route,contact=raw[key])
         profile=item["profile"] or {}
         options,err=build_options(generator=generator,account_role=cmd["accountRole"],target_key=key,
                     messages=item["messages"],context=item.get("context",[]),profile=profile,directions=cmd["directions"],
@@ -64,6 +76,8 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             return {"status":"unavailable","reason":err}
         source=getattr(generator,"selected",None) or route
         attempted=[name for name,_ in getattr(generator,"attempts",[])] or [source]
+        if not item.get("promotion"):
+            suggest_pairing(options,raw.get(key),profile,requested="带表情包感" in cmd["directions"])
         if options==item["options"]:
             return {"status":"unavailable","reason":"no_new_safe_options"}
         latest=refresh(db)[0]
@@ -93,7 +107,14 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         return {"status":"verified","reason":"new_suggestions","optionsVersion":opt_version,"options":options,
                 "suggestionSource":source,"attemptedRoutes":attempted}
 
-    gate=CommandGate(path=path,executor=execute,reload_snapshot=lambda:refresh(db)[0])
+    def verify(cmd,value):
+        if cmd["action"]=="send":
+            ok=phone_delivery.verify(cmd,value)
+            if ok:
+                refresh(db)
+            return ok
+        return phone_actions.verify(cmd,value)
+    gate=CommandGate(path=path,executor=execute,reload_snapshot=lambda:refresh(db)[0],verify=verify)
     return gate.apply(command)["receipt"]
 
 
