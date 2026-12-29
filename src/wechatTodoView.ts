@@ -462,7 +462,7 @@ function details(r:Item){
       <small>${esc(p?.evidence?.join(" · ")||"暂时没有足够的依据")}</small>
       <label>表情包频率<select data-field="frequency">${["less","more","off"].map((v,i)=>`<option value="${v}" ${p?.stickerFrequency===v?"selected":""}>${["少","多","关"][i]}</option>`).join("")}</select></label>
       <p>同一联系人至少间隔 5 分钟，保留电脑端更严格的限制。</p>
-      <h3>近期记忆</h3><div class="wx-memory-actions">${button("memory-pause",p?.memoryPaused?"恢复学习":"暂停学习",`aria-pressed="${p?.memoryPaused===true}"`)}${button("memory-clear","清空记忆")}</div><small>${p?.memoryPaused?"已暂停自动学习":p?.memoryCleared?"记忆已清空，后续可重新积累":"仅在已核实发送或明确保存后学习"}</small>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
+      <h3>近期记忆</h3><div class="wx-memory-actions">${button("memory-pause",p?.memoryPaused?"恢复学习":"暂停学习",`aria-pressed="${p?.memoryPaused===true}"`)}${button("memory-clear","清空记忆")}${button("style-reset","重置风格")}</div><small>${p?.memoryPaused?"已暂停自动学习":p?.memoryCleared?"记忆已清空，后续可重新积累":"仅在已核实发送或明确保存后学习"}</small>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
       ${p&&p.version>1&&can(r,"profile")?`<details><summary>回滚档案</summary><p>恢复到版本 ${p.version-1}，另存为一个新版本。</p>${button("rollback","确认恢复上一版")}</details>`:""}
     </div><footer>${button("save-profile",can(r,"profile")?"保存档案":"档案只读",`class="wx-primary" ${can(r,"profile")?"":"disabled"}`)}</footer>`;
   }
@@ -1102,6 +1102,12 @@ async function click(b:HTMLButtonElement){
       if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");
       if(!window.confirm("清空这个联系人的记忆？后续仍可重新学习。"))return;
       await submit(r,"profile",{memoryPaused:r.profile?.memoryPaused===true,memoryCleared:true,profileVersion:version});return;
+    }
+    case "style-reset":{
+      const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
+      if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");
+      if(!window.confirm("重置这个联系人的手动风格？记忆内容会保留。"))return;
+      await submit(r,"profile",{memoryPaused:r.profile?.memoryPaused===true,memoryCleared:r.profile?.memoryCleared===true,resetStyle:true,profileVersion:version});return;
     }
     case "profile":case "follow":case "defer":show(id);return;
     case "follow-save":{
