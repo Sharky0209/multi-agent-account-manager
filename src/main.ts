@@ -55,7 +55,7 @@ import { installChatViewport } from "./chatViewport";
 import { installGroupSwipe } from "./groupSwipe";
 import { installMobileMuseDrawerSwipe, installMuseTopicSwipe } from "./mobileMuseDrawerSwipe";
 import { installHorizontalTabSwipe } from "./horizontalTabSwipe";
-import {openReplySettings,bindBrainSettings} from "./wechatReplySettings";
+import {openReplySettings,bindBrainSettings,replyRoute} from "./wechatReplySettings";
 import { bindWechatTodo, renderWechatTodoWorkSection, wechatBack } from "./wechatTodoView";
 import "./wechatTodo.css";
 import {
@@ -3818,6 +3818,14 @@ function routeButton(acc: AccountRecord, label: string): string {
   return `<button class="mini-btn dedicated-route" data-provider-id="${escapeHtml(acc.providerId)}" data-rename-uuid="${escapeHtml(acc.uuid)}" type="button" aria-label="${escapeHtml(t("配置 {0} 的专用节点", acc.alias))}">${escapeHtml(label)}</button>`;
 }
 
+function emptyAccountPreview(state: ManagerSnapshot, acc: AccountRecord, lightweight: boolean): string {
+  if (acc.providerId !== "muse") return lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
+  if (state.refreshingAccounts?.some(item => isSameKey(item, acc))) return t("额度刷新中…");
+  const error = state.quotaErrors?.find(item => isSameKey(item, acc))?.message;
+  if (error) return t("额度未更新 · {0}", tBackend(error));
+  return acc.authState === "authenticated" ? t("打开会话刷新额度") : t("待验证登录");
+}
+
 function messagePreview(state: ManagerSnapshot, acc: AccountRecord, preview: string, tone: string): string {
   if (!dedicatedRouteProblem(state, acc)) return `<span class="wx-chat-preview ${tone}">${escapeHtml(preview)}</span>`;
   return `<span class="wx-chat-preview warn">${tHtml("专用节点不可用")}</span>${routeButton(acc, t("配置节点"))}`;
@@ -4957,7 +4965,7 @@ function renderDesktopChatsTab(state: ManagerSnapshot, query: string): string {
     const id = `acc:${acc.providerId}:${acc.uuid}`;
     const pinned = desktopPinnedIds.has(id);
     const isAlertSub = presence.state === "offline" || presence.state === "limited";
-    let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
+    let preview = emptyAccountPreview(state, acc, lightweight);
     if (presence.state === "offline") {
       preview = missingDedicatedRoute(acc) ? presence.label : pageError ? tBackend(pageError) : t("登录态失效，请重登");
     } else if (presence.state === "limited" && !lastDirect) {
@@ -8814,7 +8822,7 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
             )
             .join("")}
         </div>
-        <div class="modal-hint">${tHtml("窗口切回与定时检查均受此间隔限制；设为 0 则仅手动刷新。")}</div>
+        <div class="modal-hint">${tHtml("设为 0 可关闭后台定时和回到前台时的刷新。手机打开 Muse 时会单独更新该账号。")}</div>
       </div>
       ` : ""}
     `;
@@ -12419,7 +12427,7 @@ function renderMobileMessagesTab(state: ManagerSnapshot): string {
     const pageError = findAccountPageError(state, acc);
     const isAlertSub = presence.state === "offline" || presence.state === "limited";
     const sidebarQuota = buildSidebarQuotaSummary(acc, presence, quotaState);
-    let preview = lightweight ? t("⚡ 轻量原生对话") : t("网页隔离会话");
+    let preview = emptyAccountPreview(state, acc, lightweight);
     if (presence.state === "offline") {
       preview = missingDedicatedRoute(acc) ? presence.label : pageError ? tBackend(pageError) : t("登录态失效，请重登");
     } else if (presence.state === "limited" && !lastMsg) {
@@ -14629,7 +14637,7 @@ async function openBrainModal(initialTab: "model" | "computer" | "mcp" | "gatewa
   const defaultBrainId = isDesktop ? BUILTIN_BRAIN_AGENT_ID : MOBILE_BRAIN_AGENT_ID;
   const targetModal: Extract<ModalMode, { kind: "brain" }> = {
     kind: "brain",
-    useForWechat, returnToTodo,
+    useForWechat: useForWechat || (!isDesktop && (replyRoute()==="brain" || !localStorage.getItem("sharky.wechat.route"))), returnToTodo,
     tab: isDesktop ? initialTab : "model",
     nameDraft: brain?.name ?? (isDesktop ? t("内置大脑") : t("本机内置大脑")),
     baseUrlDraft: brain?.baseUrl ?? "",
@@ -18717,7 +18725,8 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     ev.stopPropagation();
     void openBrainModal("model");
   });
-  bindBrainSettings(restore => { void openBrainModal("model", true, restore); });
+  bindBrainSettings(restore => { void openBrainModal("model", true, restore); },
+    state.settings.computerUse?.localBrainAgentKeys ?? []);
   document.querySelector("#open-wechat-settings")?.addEventListener("click", () => void openReplySettings());
   document.querySelector("#open-brain-mobile-btn")?.addEventListener("click", (ev) => {
     ev.stopPropagation();
@@ -25527,7 +25536,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       if (modal === cur) {
         await setModal({ kind: "none" });
         showInlineNotice(t("内置大脑配置已保存"));
-        if (cur.useForWechat) void openReplySettings(true, cur.returnToTodo);
+        if (cur.useForWechat) {
+          const previous=state.settings.computerUse?.localBrainAgentKeys??[];
+          const added=cur.localBrainKeysDraft.filter(k=>!previous.includes(k));
+          const preferred=added.length===1?added[0]:cur.localBrainKeysDraft.length===1?cur.localBrainKeysDraft[0]:undefined;
+          void openReplySettings(true, cur.returnToTodo, preferred);
+        }
         else cur.returnToTodo?.();
       }
     } catch (err) {

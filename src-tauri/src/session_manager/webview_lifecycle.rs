@@ -1115,6 +1115,7 @@ impl SessionManager {
           locked.active_group_id = None;
           locked.notice = None;
           self.hide_foreground_slot(app, next_seq, &mut locked).await;
+          self.refresh_opened_muse(app, &key);
           locked.active_slot = Some(ActiveSessionSlot {
             account_key: key,
             view_instance_id,
@@ -1162,6 +1163,7 @@ impl SessionManager {
           self.active_view_id.store(view_instance_id, Ordering::SeqCst);
           let snap = Self::snapshot_from_locked(&locked);
           drop(locked);
+          if !needs_lw_probe { self.refresh_opened_muse(app, &key); }
           if key.provider_id.is_cue() {
             let mgr_bg = Arc::clone(self);
             let app_bg = app.clone();
@@ -3884,7 +3886,7 @@ impl SessionManager {
 
   #[cfg(mobile)]
   pub(super) async fn commit_mobile_session(
-    &self,
+    self: &Arc<Self>,
     app: &AppHandle,
     key: AccountKey,
     view_instance_id: u64,
@@ -3943,6 +3945,9 @@ impl SessionManager {
         Some(Self::snapshot_from_locked(&locked))
       } else {
         if let Some(slot) = &mut locked.active_slot {
+          if !slot.committed && acc.auth_state == AuthState::Authenticated {
+            self.refresh_opened_muse(app, &key);
+          }
           slot.committed = true;
         }
         // Prewarming and failed navigations must never become quick-switch targets.
@@ -5203,6 +5208,11 @@ impl SessionManager {
           let _ = crate::platform::mobile::close_active_session(app, next_seq).await;
         }
       }
+      #[cfg(mobile)]
+      if became_authenticated && key.provider_id.is_muse() && view_instance_id > 0 {
+        self.refresh_opened_muse(app, &key);
+      }
+      #[cfg(desktop)]
       if became_authenticated && key.provider_id.is_muse() && view_instance_id > 0 {
         let mgr_muse = Arc::clone(self);
         let app_muse = app.clone();

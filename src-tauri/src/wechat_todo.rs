@@ -232,23 +232,55 @@ fn private_brain_text(raw: &str) -> bool {
 }
 
 fn brain_message(m: &Value) -> Option<Value> {
-  let text = m["text"].as_str()?.trim();
+  let kind = m["kind"].as_str().unwrap_or("text");
+  let raw = m["text"].as_str().unwrap_or("").trim();
+  let text = if raw.is_empty() && kind == "image" && m["preview"].as_str().is_some() {
+    "[图片]"
+  } else { raw };
   if m["masked"] == true || m["truncated"] == true || text.is_empty() || private_brain_text(text)
     || !matches!(m["direction"].as_str(), Some("in" | "out"))
-    || !matches!(m["kind"].as_str(), Some("text" | "voice"))
+    || !matches!(kind, "text" | "voice" | "image" | "sticker" | "video" | "file")
     || text.contains("未转写")
   {
     return None;
   }
-  Some(json!({"direction":m["direction"], "text":text}))
+  Some(json!({"direction":m["direction"], "kind":kind, "text":text}))
+}
+
+// Only JPEG thumbnails projected by the paired desktop for this exact turn.
+// Never accept paths, bytes or attachment references from the command payload.
+fn muse_images(data: &Value, p: &Value) -> Vec<crate::protocol_client::DirectUploadAttachment> {
+  use base64::Engine;
+  if p["brainProvider"] != "muse" || p["includeImages"] != true { return Vec::new(); }
+  let Some(messages) = data["snapshot"]["items"].as_array().and_then(|rows| rows.iter().find(|r|
+    r["rowKey"] == p["rowKey"] && r["accountRole"] == p["accountRole"] && r["itemVersion"] == p["itemVersion"]
+  )).and_then(|r| r["messages"].as_array()) else { return Vec::new() };
+  let mut images=Vec::new();
+  for (i,m) in messages.iter().enumerate().rev() {
+    if m["kind"]!="image" || m["direction"]!="in" || m["masked"]==true || m["truncated"]==true { continue; }
+    let Some(b64)=m["preview"].as_str().and_then(|s| s.strip_prefix("data:image/jpeg;base64,")) else { continue };
+    if b64.len()>114_000 { continue; }
+    let Ok(jpeg)=base64::engine::general_purpose::STANDARD.decode(b64) else { continue };
+    if jpeg.len()>85_000 || !jpeg.starts_with(&[255,216,255]) || !jpeg.ends_with(&[255,217]) { continue; }
+    images.push(crate::protocol_client::DirectUploadAttachment {
+      name: format!("message-{}.jpg", i+1), mime_type:"image/jpeg".into(),
+      data_base64:b64.to_owned(), size:jpeg.len(),local_path:None,extracted_text:None,
+    });
+    if images.len()==3 { break; }
+  }
+  images.reverse();
+  images
 }
 
 fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
   let snapshot = &data["snapshot"];
   let stamp = checked_source(snapshot, now)?;
+  let scoped = snapshot["actionScope"] == "row-v1";
+  let partial = scoped && snapshot["completeness"] == "partial";
   let fresh = data["host"] == "paired" && snapshot["contract"] == "wechat-todo/v3"
-    && snapshot["completeness"] == "complete" && snapshot["isCurrent"] == true
-    && snapshot["countsComplete"] == true && stamp <= now && now - stamp < 60_000
+    && (snapshot["completeness"] == "complete" || partial)
+    && (snapshot["isCurrent"] == true || partial)
+    && (snapshot["countsComplete"] == true || partial) && stamp <= now && now - stamp < 60_000
     && snapshot["expiresAtMs"].as_u64().is_some_and(|v| v > now)
     && snapshot["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate"));
   if !fresh { return Err("待办已过期或未开放生成，请刷新".into()); }
@@ -256,6 +288,9 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
   let item = snapshot["items"].as_array().and_then(|items| items.iter().find(|r| {
     r["rowKey"] == p["rowKey"] && r["itemVersion"] == p["itemVersion"] && r["accountRole"] == role
   })).ok_or("待办已变化，请刷新后重试")?;
+  if scoped && !item["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate")) {
+    return Err("这条待办暂未核实，请刷新后再试".into());
+  }
   if item["state"] != "open" || item["bindingComplete"] != true || item["messagesComplete"] != true {
     return Err("当前待办不可生成".into());
   }
@@ -274,8 +309,11 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
     return Err("请核对生成方向或移除私密信息".into());
   }
   let style = |key: &str| item["profile"][key].as_str().filter(|v| !private_brain_text(v)).unwrap_or("");
+  let memory:Vec<&str>=item["profile"]["memory"].as_array().into_iter().flatten()
+    .filter_map(Value::as_str).filter(|m| !private_brain_text(m) && m.chars().count()<=180)
+    .take(3).collect();
   let prompt = json!({
-    "context":recent,"current":current,"style":style("style"),"relationship":style("intimacy"),
+    "memory":memory, "context":recent,"current":current,"style":style("style"),"relationship":style("intimacy"),
     "directions":directions,"instruction":instruction
   }).to_string();
   if prompt.chars().count() > 10_500 { return Err("本轮消息过长，请手动回复".into()); }
@@ -386,7 +424,8 @@ pub async fn wechat_todo_local(
       let data = cache.read("desk")?.ok_or(CACHE_ERROR)?;
       let prompt = brain_prompt(&data, &payload, now_ms())?;
       drop(cache);
-      mgr.generate_local_brain_options(&app, &prompt, &payload).await
+      let images = muse_images(&data, &payload);
+      mgr.generate_local_brain_options(&app, &prompt, &payload, &images).await
     }
     _ => Err("不支持的本机操作".into()),
   }
@@ -503,7 +542,7 @@ mod tests {
       "enabledActions":["regenerate"],"sourceAtMs":100,"expiresAtMs":100000,
       "items":[{"rowKey":"primary:P1","itemVersion":"v1","accountRole":"primary","state":"open",
         "displayName":"隐去昵称","bindingComplete":true,"messagesComplete":true,"context":history,"messages":messages,
-        "profile":{"style":"自然","memory":["不带入存档"]}}]
+        "profile":{"style":"自然","memory":["喜欢简短答复","银行卡号不带入存档"]}}]
     }});
     let prompt=brain_prompt(&data,&p,101).unwrap();
     let v:Value=serde_json::from_str(&prompt).unwrap();
@@ -511,7 +550,26 @@ mod tests {
     assert_eq!(v["context"][0]["text"],"前文3");
     assert_eq!(v["current"].as_array().unwrap().len(),13);
     assert_eq!(v["style"],"自然");
+    assert!(prompt.contains("喜欢简短答复"));
     assert!(!prompt.contains("隐去昵称") && !prompt.contains("不带入存档"));
+    let mut partial=data.clone();
+    partial["snapshot"]["completeness"]=json!("partial");
+    partial["snapshot"]["isCurrent"]=json!(false);
+    partial["snapshot"]["countsComplete"]=json!(false);
+    assert!(brain_prompt(&partial,&p,101).is_err());
+    partial["snapshot"]["actionScope"]=json!("row-v1");
+    assert!(brain_prompt(&partial,&p,101).is_err());
+    partial["snapshot"]["items"][0]["enabledActions"]=json!(["regenerate"]);
+    partial["snapshot"]["items"][0]["messages"]=json!([{"direction":"in","kind":"image",
+      "text":"[图片]","preview":"data:image/jpeg;base64,/9j/4P/Z"}]);
+    let mut request=p.clone();
+    request["brainProvider"]=json!("muse");
+    request["includeImages"]=json!(true);
+    let text=brain_prompt(&partial,&request,101).unwrap();
+    assert!(text.contains("[图片]") && !text.contains("base64"));
+    assert_eq!(muse_images(&partial,&request).len(),1);
+    request["itemVersion"]=json!("expired");
+    assert!(muse_images(&partial,&request).is_empty());
     assert!(brain_prompt(&data,&p,60100).is_err());
     for (field,wrong) in [("rowKey","primary:P2"),("accountRole","secondary"),("itemVersion","old"),("instruction","密码")] {
       let mut bad=p.clone();

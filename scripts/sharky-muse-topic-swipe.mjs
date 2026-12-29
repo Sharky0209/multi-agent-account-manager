@@ -66,13 +66,22 @@ try {
     await swipe(100,8);await topics.waitFor();
     await swipe(-96,37);
     await topics.waitFor({state:"detached"});
+    for(const [selector,dx,dy] of [
+      [".cue-direct-name",-67,51],[".direct-topics-head",-86,-23],
+      [".direct-topic-item.active",-94,56],["[data-delete-topic-id]",-80,-38],
+      ["#cue-direct-new-topic-btn",-85,37],["#direct-template-btn",-42,-19],
+    ]){
+      await swipe(100,8);await topics.waitFor();
+      await swipe(dx,dy,false,p.locator("[data-muse-side] "+selector).first());
+      await topics.waitFor({state:"detached",timeout:1100}).catch(()=>assert.fail("Cannot close from "+selector));
+    }
     await swipe(100,8);await topics.waitFor();
     await p.locator("#direct-topics-close-btn").tap();
     await topics.waitFor({state:"detached"});
     await swipe(94,-55);await topics.waitFor();
     assert.equal(await p.locator("[data-muse-side]").getAttribute("data-cue-uuid"),"sample-0");
-    assert.equal(await p.evaluate(()=>window.__sharkyCalls.filter(x=>/send|switch_direct_topic/.test(x.cmd)).length),0);
-    console.log(platform,"preferences, Muse open, close over archive and chat, reopen, vertical/short/cancel passed");
+    assert.equal(await p.evaluate(()=>window.__sharkyCalls.filter(x=>/send|switch_direct_topic|delete_direct_chat_topic|reset_direct_chat/.test(x.cmd)).length),0);
+    console.log(platform,"preferences, Muse open, full-screen close, header, archive, controls and chat, reopen, vertical/short/cancel passed");
     await p.close();
   }
 }finally{await browser.close();server.httpServer.close()}

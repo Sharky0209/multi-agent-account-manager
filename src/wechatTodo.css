@@ -71,6 +71,17 @@ dialog.wx-todo[open] {
 .wx-todo button:disabled {color:var(--ui-muted);cursor:default;opacity:.75}
 .wx-todo button:not(:disabled):active,#app .wechat-todo-section button:active {background-color:var(--ui-selected)}
 .wx-todo .wx-row {display:flex;align-items:center;gap:4px;border-bottom:1px solid var(--ui-rule)}
+.wx-todo .wx-row-actions {display:flex;align-items:center;gap:5px;flex:none;padding-inline:2px}
+.wx-todo .wx-row-actions button {min-height:44px;padding:7px 8px;border:1px solid var(--ui-rule);border-radius:9px;white-space:nowrap;font-size:12px}
+.wx-todo .wx-row-actions [data-todo="quick"] {color:#251507;background:linear-gradient(135deg,#ffb04d,#f46c24);border-color:#ffb04d;font-weight:700}
+.wx-todo .wx-row-actions [data-todo="row-ignore"] {color:var(--ui-muted);background:transparent}
+.wx-todo .wx-open span b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.wx-todo .wx-row-actions button[disabled]{opacity:.55}
+.wx-todo .wx-suggested-sticker{display:grid;justify-items:center}
+.wx-todo .wx-suggested-sticker small{font-size:10px}
+.wx-todo .wx-suggested-sticker img{width:44px;height:44px;object-fit:contain}
+.wx-todo .wx-choice>span{user-select:text;-webkit-user-select:text}
+@media(max-width:355px){.wx-todo .wx-row-actions{display:grid;gap:0}.wx-todo .wx-row-actions button{padding:5px 7px}}
 .wx-todo .wx-row .wx-open {text-align:left;flex:1;display:grid;grid-template-columns:38px minmax(0,1fr);gap:4px 10px;color:var(--ui-ink);padding:13px 0}
 .wx-todo .wx-open .wx-face {grid-row:span 3;align-self:center}
 .wx-todo .wx-open span {display:flex;justify-content:space-between;align-items:center;gap:8px}
@@ -105,6 +116,11 @@ dialog.wx-todo[open] {
 .wx-todo .wx-choice span span+span {border-top:1px solid var(--ui-rule);padding-top:3px;margin-top:3px}
 .wx-todo .wx-choice img {max-width:52px;max-height:52px;margin-left:auto}
 .wx-todo .wx-form {padding:8px 1px 24px}
+.wx-todo .wx-generator-note{display:flex;align-items:center;justify-content:space-between;gap:5px}
+.wx-todo .wx-generator-note button{white-space:nowrap;font-size:13px;padding-inline:0}
+.wx-todo .wx-generator{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:6px 0 10px}
+dialog.wx-todo .wx-generator button{border:1px solid var(--ui-rule);background:var(--ui-glass);color:var(--ui-ink);font-weight:600}
+dialog.wx-todo .wx-generator button[aria-pressed=true]{color:#301905;background:linear-gradient(140deg,#ffd08f,#ff9239);border-color:#ffab59;box-shadow:0 2px #a2491d}
 .wx-todo .wx-form>* {display:block;margin:10px 0}
 .wx-todo .wx-form :is(.wx-line,.wx-field,.wx-pills) {display:flex}
 .wx-todo .wx-form article {padding:11px 0;border-bottom:1px solid var(--ui-rule)}

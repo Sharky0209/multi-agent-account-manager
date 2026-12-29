@@ -78,20 +78,19 @@ export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): 
   root.addEventListener("touchstart", e=>{
     reset();
     if (e.touches.length!==1 || !(e.target instanceof Element) ||
-        e.target.closest("input, textarea, a, details, audio, video, pre, table, [contenteditable]") ||
+        e.target.closest("input:focus, textarea:focus, select, audio, video, [contenteditable]") ||
         window.getSelection()?.type==="Range") return;
     const chat=e.target.closest<HTMLElement>("[data-muse-side]");
-    const open=chat?.querySelector<HTMLElement>(".direct-topics-popover");
+    const open=chat?.querySelector<HTMLElement>(".direct-topics-popover") ||
+      root.querySelector<HTMLElement>("[data-muse-side] .direct-topics-popover");
     if(open){
-      // The archived title is itself a button. A tap selects it, a left
-      // drag dismisses the list just like the close button in this chat.
-      if(!open.contains(e.target) && !e.target.closest(".group-messages"))return;
-      if(e.target.closest("button, [role=button]") && !e.target.closest(".direct-topic-pick"))return;
+      // The open list owns left drags over the entire chat, including its
+      // header, actions and archive buttons. Taps and vertical pans pass through.
       const t=e.touches[0];
       start={id:t.identifier,x:t.clientX,y:t.clientY,panel:open,armed:false,closing:true};
       return;
     }
-    if(!ready() || e.target.closest("button, [role=button]"))return;
+    if(!ready() || e.target.closest("button, [role=button], input, textarea, a, details, pre, table"))return;
     const list=e.target.closest(".group-messages");
     const panel=list?.closest<HTMLElement>("[data-muse-side]");
     if(!panel)return;
@@ -109,7 +108,7 @@ export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): 
     const direction=p.closing?-dx:dx;
     if(!p.armed){
       if(Math.max(Math.abs(dx),dy)<10)return;
-      if(direction<dy*.65 || direction<=0 || !e.cancelable)return reset();
+      if(direction<dy*.65 || direction<=0 || (!p.closing&&!e.cancelable))return reset();
       p.armed=true;
     }
     if(e.cancelable)e.preventDefault();
@@ -120,7 +119,8 @@ export function installMuseTopicSwipe(root: HTMLElement, ready: () => boolean): 
     if(!p?.armed||!t||t.identifier!==p.id||e.touches.length||!p.panel.isConnected||(!p.closing&&!ready()))return;
     if(e.cancelable)e.preventDefault();
     const dx=t.clientX-p.x;
-    if((p.closing?-dx:dx)<Math.max(44,Math.abs(t.clientY-p.y)*.65))return;
+    const threshold=p.closing?Math.min(40,Math.max(24,p.x*.45)):44;
+    if((p.closing?-dx:dx)<Math.max(threshold,Math.abs(t.clientY-p.y)*.65))return;
     if(p.closing){
       p.panel.querySelector<HTMLButtonElement>("#direct-topics-close-btn")?.click();
       return;

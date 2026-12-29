@@ -1,7 +1,7 @@
 import {invoke} from "@tauri-apps/api/core";
 import {installWechatBackSwipe} from "./wechatBackSwipe";
 
-type Route="dot"|"brain"|"local"|"rules";
+type Route="assistant"|"dot"|"brain"|"local"|"rules";
 type Control={ok:boolean; enabled:boolean; listener:boolean; overrideCount:number; epoch:number; operationId?:string};
 type BrainTarget={id:string;name:string;provider:string;family?:string};
 type Brain={available:boolean;name:string;provider:string;reason?:string;targets:BrainTarget[]};
@@ -13,21 +13,34 @@ const brainStatus=()=>invoke<Brain>("wechat_todo_local",{action:"brain-status"})
 let dialog:HTMLDialogElement|undefined;
 type OpenBrain=(restore?:()=>void)=>void;
 let openBrain:OpenBrain;
-export function bindBrainSettings(open:OpenBrain){openBrain=open}
+// Respect explicit WeChat preferences. A sole selected Muse can also be
+// used on a manual tap before the user has ever saved WeChat settings.
+let implicitMuse:string|undefined;
+export function bindBrainSettings(open:OpenBrain, keys:string[]){
+  openBrain=open;
+  implicitMuse=keys.length===1 && keys[0].startsWith("muse:")?keys[0]:undefined;
+}
 const remote=(action:string,payload?:unknown)=>invoke<Control>("desk_request",{action,payload});
 const storage="sharky.wechat.";
 export function replyRoute():Route{
   const route=localStorage.getItem(storage+"route");
-  return route==="brain"||route==="local"||route==="rules"?route:"dot";
+  if(!route && implicitMuse)return "brain";
+  return route==="brain"||route==="local"||route==="rules"||route==="dot"?route:"assistant";
+}
+export function draftLabel(){
+  const provider=localStorage.getItem(storage+"provider")||(implicitMuse?"muse":"");
+  return ({muse:"Muse",dot:"Dot",api:"API",gemini:"Gemini"} as Record<string,string>)[provider]||"内置大脑";
 }
 export function autoDraft(){
-  return localStorage.getItem(storage+"autoDraft")==="yes" &&
+  return !!localStorage.getItem(storage+"route") && localStorage.getItem(storage+"autoDraft")==="yes" &&
     !(replyRoute()==="brain" && sharedConversation(localStorage.getItem(storage+"provider")||""));
 }
 export async function draftTarget(){
   const status=await brainStatus();
-  const id=localStorage.getItem(storage+"brainId");
-  const target=status.targets.find(t=>t.id===id&&t.provider===localStorage.getItem(storage+"provider"));
+  const explicit=!!localStorage.getItem(storage+"brainId");
+  const id=explicit?localStorage.getItem(storage+"brainId"):implicitMuse;
+  const provider=explicit?localStorage.getItem(storage+"provider"):"muse";
+  const target=status.targets.find(t=>t.id===id&&t.provider===provider);
   if(!target || !status.available)throw Error("已选大脑不可用，请在回复设置中重新选择");
   return target;
 }
@@ -64,7 +77,7 @@ export function closeReplySettings(){
   dialog.close();
   return true;
 }
-export async function openReplySettings(fromBrain=false, restore?:()=>void){
+export async function openReplySettings(fromBrain=false, restore?:()=>void, preferred?:string){
   if(dialog?.open)return;
   const el=dialog=document.createElement("dialog");
   el.className="wx-reply-settings";
@@ -74,6 +87,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void){
     <header><strong>微信回复与提醒</strong><button type="button" data-dismiss aria-label="关闭">×</button></header>
     <section>
       <label>生成建议时使用<select data-route>
+        <option value="assistant">电脑未回复助手</option>
         <option value="dot">Dot 优先 · 电脑端</option>
         <option value="brain">本机内置大脑 · 账号 / API</option>
         <option value="local">电脑本地模型接口</option>
@@ -111,6 +125,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void){
   const live=get<HTMLInputElement>("live");
   if(live)live.checked=islandEnabled();
   const tips:Record<Route,string>={
+    assistant:"优先显示电脑已有选项，换一组时使用当前联系人的风格和记忆。",
     dot:"仅在生成时把本轮消息和少量前文交给 Dot。失败时使用电脑模型或本地规则。",
     brain:"从内置大脑选一个账号或 API 生成三条建议。账号不可用时不会改用其他账号。",
     local:"调用电脑上已配置的 Magpie 模型网关，服务可能转发给模型提供方。",
@@ -127,7 +142,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void){
     draft.disabled=!!provider&&sharedConversation(provider);
     if(draft.disabled)draft.checked=false;
     get("tip").textContent=draft.disabled?"该账号使用已有会话，每次起草都将单独确认。":
-      provider==="muse"?"每次生成新建一条独立 Muse 旁聊，服务端会保留记录。":tips[select.value as Route];
+      provider==="muse"?"每次用所选 Muse 新建独立旁聊。会附上本轮最多 3 张可用缩略图，服务端会保留记录。":tips[select.value as Route];
     if(chosen())get("model").textContent=(accountMode?"已选模型 · ":"内置大脑可用 · ")+modelLabel(chosen()!);
   };
   chooser.onchange=tip;
@@ -142,7 +157,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void){
   };
   void brainStatus().then(b=>{
     targets=b?.available&&Array.isArray(b.targets)?b.targets:[];
-    const pinned=localStorage.getItem(storage+"brainId");
+    const pinned=preferred||localStorage.getItem(storage+"brainId")||implicitMuse;
     const missing=pinned&&!targets.some(t=>t.id===pinned);
     if(missing)chooser.add(new Option("原账号已移除，请重新选择",""));
     for(const t of targets){
@@ -172,6 +187,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void){
       }catch{get("note").textContent="偏好已保存，实时活动待下次同步时更新";return}
     }
     el.close();
+    document.dispatchEvent(new Event("sharky-reply-changed"));
   };
   let current:Control|undefined;
   const toggle=get<HTMLButtonElement>("toggle"),confirm=get("confirm"),apply=get<HTMLButtonElement>("apply");

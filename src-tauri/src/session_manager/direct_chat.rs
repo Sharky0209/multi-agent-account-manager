@@ -701,6 +701,10 @@ impl SessionManager {
     if !enabled && is_active {
       return self.switch_account_internal(app, key, true).await;
     }
+    #[cfg(mobile)]
+    if enabled && is_active && is_authed && provider_id.is_muse() {
+      self.refresh_opened_muse(app, &key);
+    }
     if enabled && (!is_authed || provider_id.is_dot() || provider_id.is_xiaodou()) {
       let _ = self.refresh_lightweight_account_status(app, key, false).await;
       return Ok(self.get_snapshot().await);

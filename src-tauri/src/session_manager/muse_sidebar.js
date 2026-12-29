@@ -869,24 +869,69 @@
     return -1;
   }
 
-  // While Muse owns a conversation sheet a left swipe belongs to that
-  // sheet, not the native account switcher. Only activate a verified
-  // dismiss control or the sheet's own right-hand backdrop.
+  // The provider's sheet can be a sibling of the backdrop or a child of
+  // it. Never forward a gesture to an unrelated button or message at right.
   function dismissal(panel) {
     const matches=controls().filter(btn => clickable(btn) &&
       (closeLabels.has(label(btn)) || mapped(btn) === panel && btn.getAttribute('aria-expanded') === 'true'));
+    for (const btn of panel.querySelectorAll('button,[role="button"]')) {
+      if (btn.closest('form,article,[data-message-id],[data-testid="hatch-thread-row"],'+idRow)) continue;
+      if (btn.matches('[data-slot="sheet-close"],[data-slot="dialog-close"],[data-testid="hatch-chat-switcher-close"]') ||
+          (panel.matches('[role="dialog"]') && /^(close|关闭)$/.test(label(btn)))) {
+        if (clickable(btn) && !matches.includes(btn)) matches.push(btn);
+      }
+    }
     if (matches.length) return matches.length === 1 ? matches[0] : null;
-    const right=innerWidth-5, mid=innerHeight*.5;
+    const right=innerWidth-5;
     if (panel.getBoundingClientRect().right >= right) return null;
-    const el=hitAt(right,mid);
-    if (!(el instanceof HTMLElement) || within(panel,el) || el.contains(panel) ||
-        el.closest('button,a,input,textarea,select,form,article,[role=button],[contenteditable],[data-message-id]')) return null;
-    const rect=el.getBoundingClientRect();
-    const marked=el.matches('[data-slot="sheet-overlay"],[data-slot="dialog-overlay"],[data-vaul-overlay],' +
+    const hit=hitAt(right,innerHeight*.5);
+    if (!(hit instanceof HTMLElement) || within(panel,hit) ||
+        hit.closest('button,a,input,textarea,select,form,article,[role=button],[contenteditable],[data-message-id]')) return null;
+    const marked=hit.closest('[data-slot="sheet-overlay"],[data-slot="dialog-overlay"],[data-vaul-overlay],' +
       '[data-testid="sidebar-backdrop"],[data-testid="hatch-chat-switcher-overlay"]');
-    const sibling=el.parentElement===panel.parentElement && el.childElementCount===0 &&
-      !el.textContent.trim() && ['absolute','fixed'].includes(getComputedStyle(el).position);
-    return (marked || sibling) && rect.height>=innerHeight*.8 && rect.right>=innerWidth-5 ? el : null;
+    const el=marked || hit;
+    if (el===document.body || el===document.documentElement) return null;
+    const rect=el.getBoundingClientRect();
+    const sibling=el.parentElement===panel.parentElement && el.childElementCount===0 && !el.textContent.trim();
+    const wrapper=panel.parentElement===el && el.childElementCount===1;
+    const shade=marked || ((sibling || wrapper) && ['absolute','fixed'].includes(getComputedStyle(el).position));
+    return shade && rect.height>=innerHeight*.8 && rect.right>=right ? el : null;
+  }
+  function canDismissFrom(target,panel) {
+    if (!(target instanceof Element) || target.closest('input:focus,textarea:focus,select,[contenteditable]:not([contenteditable="false"]),audio,video,[role=slider]') ||
+        document.getSelection()?.type==='Range' || Math.abs((visualViewport?.scale??1)-1)>.02) return false;
+    if (within(panel,target)) return true;
+    const shade=dismissal(panel);
+    return shade && within(shade,target);
+  }
+  function dismiss(d) {
+    if (!d || d.url!==location.href || !d.panel.isConnected || d.panel!==identify() || !officialVisible(d.panel)) return false;
+    const close=dismissal(d.panel);
+    if (!close) return false;
+    close.click();
+    return true;
+  }
+  // A UIKit pan can cancel DOM touches on the sheet's scroll view. Reserve
+  // the original panel in the isolated WK world before testing account swipe.
+  // Only a completed pan can consume it, once, in the same document.
+  let nativeDismiss;
+  if (window.__sharkyNativeSidebarPan) {
+    Object.defineProperty(window,'__sharkySidebarCapture',{value:(x,y)=>{
+      nativeDismiss=undefined;
+      if (!documentNonce) return false;
+      const panel=identify();
+      if (!panel || !officialVisible(panel)) return null;
+      if (!canDismissFrom(hitAt(x*innerWidth,y*innerHeight),panel)) return false;
+      const id=newDocumentNonce();
+      nativeDismiss={id,panel,url:location.href};
+      return id;
+    }});
+    Object.defineProperty(window,'__sharkySidebarDismiss',{value:id=>{
+      if (!documentNonce || !nativeDismiss || nativeDismiss.id!==id) return false;
+      const captured=nativeDismiss;
+      nativeDismiss=undefined;
+      return dismiss(captured);
+    }});
   }
   let dismissDrag;
   function clearDismiss() {
@@ -896,15 +941,9 @@
   document.addEventListener('touchstart', e=>{
     clearDismiss();
     const target=e.target;
-    if (!e.isTrusted || !documentNonce || e.touches.length!==1 || !(target instanceof Element) ||
-        target.closest('article,[data-message-id],form,input,textarea,select,[contenteditable],audio,video,pre,table,[role=slider]') ||
-        document.getSelection()?.type==='Range' || Math.abs((visualViewport?.scale??1)-1)>.02) return;
+    if (window.__sharkyNativeSidebarPan || !e.isTrusted || !documentNonce || e.touches.length!==1) return;
     const panel=identify();
-    if (!panel || !officialVisible(panel)) return;
-    const outside=!within(panel,target);
-    if (outside && dismissal(panel)!==target) return;
-    for (let node=target; node && node!==panel; node=node.parentElement)
-      if (node.scrollWidth>node.clientWidth+2 && /auto|scroll/.test(getComputedStyle(node).overflowX)) return;
+    if (!panel || !officialVisible(panel) || !canDismissFrom(target,panel)) return;
     const t=e.touches[0];
     dismissDrag={panel,url:location.href,id:t.identifier,x:t.clientX,y:t.clientY,armed:false};
     document.documentElement.setAttribute('data-sharky-sidebar-drag','');
@@ -926,9 +965,8 @@
     clearDismiss();
     if (!d?.armed || !e.isTrusted || e.touches.length || t?.identifier!==d.id) return;
     if (e.cancelable) e.preventDefault();
-    if (d.x-t.clientX<Math.max(44,Math.abs(d.y-t.clientY)*.65) || d.url!==location.href ||
-        !d.panel.isConnected || d.panel!==identify() || !officialVisible(d.panel)) return;
-    dismissal(d.panel)?.click();
+    const threshold=Math.min(44,Math.max(24,d.x*.52));
+    if (d.x-t.clientX>=Math.max(threshold,Math.abs(d.y-t.clientY)*.65)) dismiss(d);
   },{capture:true,passive:false});
   document.addEventListener('touchcancel',clearDismiss,true);
   addEventListener('pagehide',clearDismiss);
@@ -940,6 +978,7 @@
   }, true);
   addEventListener('pagehide', () => {
     cancelRowWait?.();
+    nativeDismiss = undefined;
     documentNonce = null;
     learned = tap = null;
     stopPreview(); pending = iconScope = undefined; if (nativeAuthority) nativeAuthority.phase='closed';
@@ -949,7 +988,7 @@
   addEventListener('pageshow', event => {
     if (event.persisted && documentNonce === null) documentNonce = newDocumentNonce();
   });
-  function routeChanged() { iconScope = undefined; if (nativeAuthority) nativeAuthority.phase='closed'; stopPreview(); }
+  function routeChanged() { nativeDismiss = undefined; clearDismiss(); iconScope = undefined; if (nativeAuthority) nativeAuthority.phase='closed'; stopPreview(); }
   addEventListener('popstate', routeChanged);
   addEventListener('hashchange', routeChanged);
 

@@ -2206,12 +2206,19 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     if (!hasComposer && (!window.__maamAuthCheck || window.__maamAuthCheck.status !== 'ok')) {
       return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, typed, email: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null });
     }
+    const muse = host === 'muse.ai' || host.endsWith('.muse.ai');
     let detail = window.__maamQuotaDetail || null;
-    if (!detail) {
+    // A periodic identity check must not overwrite the native account probe
+    // with the previous page's cached quota. Consume each live result once.
+    if (!muse && !detail) {
       try { detail = JSON.parse(localStorage.getItem('__maam_cached_quota_detail_v2__') || 'null'); } catch (_) {}
     }
     let quotaText = (detail && (detail.planValue || detail.planLabel)) || (window.__maamQuota && window.__maamQuota.text) || '';
     let quotaPct = detail && typeof detail.planUsedPercent === 'number' ? Math.max(0, 100 - detail.planUsedPercent) : (window.__maamQuota ? window.__maamQuota.pct : null);
+    if (muse) {
+      window.__maamQuotaDetail = null;
+      window.__maamQuota = null;
+    }
     const cands = [];
     if (window.__maamApiEmail) cands.push(window.__maamApiEmail);
     const bm = bodyText.match(re);

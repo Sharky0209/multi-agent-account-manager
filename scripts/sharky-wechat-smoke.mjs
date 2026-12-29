@@ -41,6 +41,11 @@ function setup(brainTest){
  window.SpeechRecognition=class{processLocally=false;start(){setTimeout(()=>{this.onresult({results:[[{transcript:"本机听写"}]]});this.onend()},10)}abort(){}};
  ipc.invoke=async(cmd,args={})=>{
   const {action,payload}=args;
+  if(brainTest==="solo"&&cmd==="get_manager_state"){
+    const state=await stub(cmd,args);
+    state.settings.computerUse={...state.settings.computerUse,localBrainAgentKeys:["muse:muse-1"]};
+    return state;
+  }
   if(brainTest&&(cmd==="upsert_external_agent"||cmd==="update_computer_use_settings")){
     const state=await stub("get_manager_state",{});
     if(cmd==="upsert_external_agent")window.savedAgent=structuredClone(args);
@@ -159,6 +164,66 @@ async function openWork(width,platform,brainTest=false){
  await p.evaluate(()=>document.fonts.ready);
  return {p,d,summary,ctl,tap,shot};
 }
+async function partialCoverage(){
+ const {p,d,summary,ctl,tap}=await openWork(390,"ios","solo");
+ await p.evaluate(()=>{
+   const s=window.s;
+   Object.assign(s,{completeness:"partial",actionScope:"row-v1",countsComplete:false,isCurrent:false});
+   s.accounts[1].online=false;
+   s.items[0].enabledActions=["ignore","regenerate"];
+   s.items[0].options=[];s.items[0].optionsVersion=null;s.items[0].suggestionSource="none";
+   s.items[0].messages=[{text:"[图片]",kind:"image",direction:"in",atMs:Date.now(),preview:s.accounts[0].avatar}];
+   s.items[1].enabledActions=[];
+   s.sourceAtMs=Date.now();
+   if(localStorage.getItem("sharky.wechat.route"))throw Error("expected initial setup");
+ });
+ await summary.locator("[data-todo=refresh]").tap();
+ await summary.getByText(/青岸 离线/).waitFor();
+ await summary.locator(".wx-account").first().tap();
+ await tap("quick");
+ await ctl("copy-reply").waitFor();
+ assert.equal(await ctl("choose").first().getAttribute("aria-pressed"),"true");
+ assert.equal(await p.evaluate(()=>window.brainCalls[0].includeImages),true);
+ assert.equal(await p.evaluate(()=>window.calls[0].action),"regenerate");
+ assert.equal(await p.evaluate(()=>window.calls[0].includeImages),undefined);
+ await tap("back");await ctl("account").nth(1).tap();await tap("item");
+ assert.equal(await ctl("model").isDisabled(),true);
+ assert.equal(await p.evaluate(()=>window.calls.length),1);
+ await p.close();
+ console.log("Partial coverage: scoped draft, photo, first choice, no cross-account action passed");
+}
+async function assistantReplies(){
+ const {p,d,summary,ctl,tap}=await openWork(390,"ios",true);
+ await p.evaluate(()=>{
+    const s=window.s;
+    const row=s.items[0];
+    row.options=row.options.slice(0,2);
+    row.suggestionSource="assistant";row.optionsVersion="assistant-original";
+    s.sourceAtMs=Date.now();
+    localStorage.setItem("sharky.wechat.route","brain");
+    localStorage.setItem("sharky.wechat.provider","muse");
+    localStorage.setItem("sharky.wechat.brainId","muse:muse-1");
+ });
+ await summary.locator("[data-todo=refresh]").tap();
+ await summary.locator(".wx-account").first().tap();
+ await tap("item");
+ assert.equal(await ctl("choose").count(),2);
+ assert.match(await ctl("settings").innerText(),/电脑助手/);
+ await tap("again");await ctl("source").first().tap();await tap("direction");
+ await d.locator("[data-field=instruction]").fill("约定下一步");
+ await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
+ const req=await p.evaluate(()=>window.calls.at(-1));
+ assert.equal(req.route,"assistant");assert.equal(req.instruction,"约定下一步");
+ assert.equal(req.directions.length,1);
+ assert.equal(await p.evaluate(()=>localStorage.getItem("sharky.wechat.route")),"brain");
+ await tap("previous");await tap("choose");await tap("send");
+ assert.equal(await d.getAttribute("data-pane"),"confirm");
+ await tap("cancel");await tap("again");await ctl("source").last().tap();
+ await tap("generate");await d.getByText("Muse · Demo · 答复",{exact:true}).waitFor();
+ assert.deepEqual(await p.evaluate(()=>window.calls.map(c=>c.route)),["assistant","brain"]);
+ await p.close();
+ console.log("Existing A/B, per-turn assistant and brain, original confirmation, no actual send passed");
+}
 async function brainRoutes(){
  const {p,d,summary,ctl,tap,shot}=await openWork(390,"ios",true);
  await summary.locator(".wx-account").first().tap();
@@ -273,6 +338,19 @@ async function test(width,platform){
  await summary.locator(".wx-account").first().tap();
  assert.equal(await d.locator(".wx-open img").count(),2);
  await shot("list");
+ assert.equal(await ctl("row-ignore").count(),1);
+ assert.equal(await ctl("quick").count(),1);
+ assert.equal(await ctl("row-resume").count(),1);
+ await tap("quick");
+ assert.equal(await d.getAttribute("data-pane"),"confirm");
+ assert.match(await d.innerText(),/下午先看方案/);
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
+ await tap("cancel");await tap("back");
+ await tap("row-ignore");
+ assert.equal(await d.getAttribute("data-pane"),"confirm");
+ assert.match(await d.innerText(),/只结束本轮提醒/);
+ await tap("cancel");await tap("back");
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
  await gestures(p,d,summary,tap,ctl,width);
  await tap("item");
  assert.equal(await d.locator(".wx-title img").count(),1);
@@ -330,6 +408,7 @@ async function test(width,platform){
  assert.ok(await ctl("send").isDisabled());await tap("log");await tap("lookup");
  const calls=await p.evaluate(()=>window.calls);
  assert.equal(calls.length,3);assert.equal(calls[2].action,"send");assert.equal(calls[2].choice,"C");
+ assert.equal(calls[2].confirmedAccount,"小舟");assert.equal(calls[2].confirmedRecipient,"小河");
  assert.equal(calls[2].stickerId,"safe");assert.deepEqual(calls[2].bubbles,["新版C"]);assert.equal(calls[2].optionsVersion,"V2");
  await tap("close");await d.waitFor({state:"detached"});
  await p.evaluate(()=>{window.mode="offline"});await summary.locator("[data-todo=refresh]").tap();
@@ -341,5 +420,5 @@ async function test(width,platform){
  await p.close();
  console.log(JSON.stringify({platform,width,metrics,commands:calls.map(c=>c.action),realSends:0}));
 }
-try{await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+try{await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

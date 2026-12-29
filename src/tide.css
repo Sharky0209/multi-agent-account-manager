@@ -138,19 +138,30 @@
 @media(prefers-reduced-motion:no-preference){
   :root[data-sharky-style="tidal-album"]:not([data-reduce-motion="true"],[data-perf-mode="true"]) #app .mobile-im-shell[data-skin]{
     & .mobile-bottom-nav::after{animation:sharky-rolling-tide 12s steps(160,end) infinite}
-    & .mobile-im-title>img{animation:sharky-dive 4s ease-in-out infinite}
-    & .mobile-im-title .tide-word:after{
-      background-size:100% 180%;
-      animation:sharky-sunlight 4s ease-in-out infinite alternate;
+    & .mobile-im-title .tide-word[data-logo="Sharky"]{
+      animation:sharky-sign-flicker 11s steps(1,end) infinite;
     }
   }
   @keyframes sharky-rolling-tide{to{background-position:center top,-320px bottom}}
-  @keyframes sharky-dive{
-    0%,100%{transform:translateY(1px) rotate(-3deg)}
-    46%{transform:translateY(-3px) rotate(4deg)}
-    68%{transform:translateY(-1px) rotate(1deg)}
+  /* Most of the loop is a steady lamp. The two contacts briefly lose
+     brightness at uneven intervals, never flashing off. */
+  @keyframes sharky-sign-flicker{
+    0%,31%,34%,79%,82%,100%{opacity:1}
+    31.6%{opacity:.62}
+    32.6%{opacity:.89}
+    33.3%{opacity:.72}
+    79.7%{opacity:.7}
+    81.2%{opacity:.92}
   }
-  @keyframes sharky-sunlight{to{background-position-y:100%}}
+}
+:root[data-sharky-style="tidal-album"] #app .mobile-im-title>img{
+  animation:none;transform:none;
+}
+:root[data-theme="dark"][data-sharky-style="tidal-album"] #app .mobile-im-title .tide-word[data-logo="Sharky"]{
+  text-shadow:0 0 7px #ffae2759,0 0 14px #f6782430;
+}
+:root[data-theme="light"] #app .mobile-im-title .tide-word[data-logo="Sharky"]{
+  text-shadow:0 0 7px #07c8b135;
 }
 :root[data-theme="light"] #app .tide-card{
   background:linear-gradient(145deg,#e8f7f4,#cfecef);

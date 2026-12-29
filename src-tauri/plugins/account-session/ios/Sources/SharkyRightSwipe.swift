@@ -1,8 +1,8 @@
 import UIKit
 import WebKit
 
-/// Recognition, tracking and completion are UIKit's. A single read of the
-/// original hit point vetoes web controls. No page listeners or touchend IPC.
+/// UIKit resolves one left pan to either the current Muse conversation
+/// sheet or the account switcher, even if a WK scroller cancels DOM touches.
 @MainActor
 final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   private let edge = UIScreenEdgePanGestureRecognizer()
@@ -17,6 +17,9 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   private var opened = false
   private var released = false
   private var commit = false
+  private var sidebarToken: String?
+  private var closeSidebar = false
+  private var downY: CGFloat = 0
 
   var currentPage: (() -> WKWebView?)?
   var begin: ((Bool) -> Bool)?
@@ -48,6 +51,8 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     opened = false
     released = false
     commit = false
+    sidebarToken = nil
+    closeSidebar = false
     distance = 0
   }
 
@@ -63,6 +68,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     guard web.bounds.contains(point), host.bounds.width > 0,
           web.bounds.width > 0, web.bounds.height > 0 else { return false }
     downX = touch.location(in: host).x
+    downY = touch.location(in: host).y
     origin = CGPoint(x: (point.x - web.bounds.minX) / web.bounds.width,
                      y: (point.y - web.bounds.minY) / web.bounds.height)
     return true
@@ -92,6 +98,15 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
   }
 
   private func paint() {
+    if let token = sidebarToken {
+      guard released else { return }
+      if closeSidebar, let web = trackingPage, currentPage?() === web {
+        web.callAsyncJavaScript("return window.__sharkySidebarDismiss?.(token) ?? false",
+                                arguments: ["token":token], in: nil, in: SharkyDrawer.sidebarWorld) { _ in }
+      }
+      invalidate()
+      return
+    }
     guard opened else { return }
     move?(distance)
     if released {
@@ -111,14 +126,24 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
       serial &+= 1
       let id = serial, url = page.url, size = page.bounds.size
       let start = origin
-      page.callAsyncJavaScript(Self.hitTest, arguments: ["x": Double(start.x), "y": Double(start.y)],
-                               in: nil, in: .defaultClient) { [weak self, weak page] result in
+      let route = """
+        const sheet = window.__sharkySidebarCapture?.(x,y);
+        if (sheet != null) return sheet;
+        """ + "\n" + Self.hitTest
+      page.callAsyncJavaScript(route, arguments: ["x": Double(start.x), "y": Double(start.y)],
+                               in: nil, in: SharkyDrawer.sidebarWorld) { [weak self, weak page] result in
         guard let self = self, self.serial == id else { return }
         guard let page = page, self.currentPage?() === page, page.url == url,
               page.bounds.size == size else { self.invalidate(); return }
         let allowed: Bool
         switch result {
-        case .success(let value): allowed = (value as? Bool) == true
+        case .success(let value):
+          if let token = value as? String {
+            self.sidebarToken = token
+            self.paint()
+            return
+          }
+          allowed = (value as? Bool) == true
         case .failure:
           // Keep the physical edge usable if the web process itself is
           // unavailable. Never broaden that fallback to the full-screen pan.
@@ -131,7 +156,7 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
       }
       // A hung process cannot open a drawer after the user has moved on.
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
-        if let self = self, self.serial == id, !self.opened { self.invalidate() }
+        if let self = self, self.serial == id, !self.opened, self.sidebarToken == nil { self.invalidate() }
       }
     }
     guard owner === pan else { return }
@@ -144,6 +169,8 @@ final class SharkyRightSwipe: NSObject, UIGestureRecognizerDelegate {
     let travel = max(40, downX)
     distance = min(1, dx / max(1, host.bounds.width))
     released = pan.state == .ended
+    let dy = abs(pan.location(in: host).y - downY)
+    closeSidebar = released && dx >= max(min(44, max(24, downX * 0.52)), dy * 0.65)
     let threshold = min(76, host.bounds.width * 0.19, max(24, travel * 0.45))
     commit = released && (dx >= threshold || (dx >= 48 && -pan.velocity(in: host).x >= 320))
     paint()

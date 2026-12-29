@@ -88,9 +88,9 @@ try {
       document.body.appendChild(portal);
     });
     assert.equal(await command("visible"),1,"unlabelled Chinese portal");
-    const swipeDismiss=async(dx,dy,abort=false)=>{
+    const swipeDismiss=async(dx,dy,abort=false,x=225,y=498)=>{
       const touch=(type,t)=>cdp.send("Input.dispatchTouchEvent",{type,
-        touchPoints:t===undefined?[]:[{x:225+dx*t,y:498+dy*t}]});
+        touchPoints:t===undefined?[]:[{x:x+dx*t,y:y+dy*t}]});
       await touch("touchStart",0);
       assert.equal(await hit(.5,.6),false,"open sidebar must reserve its left swipe");
       for(const t of [.25,.5,.75,1])await touch("touchMove",t);
@@ -120,6 +120,29 @@ try {
     assert.equal(await page.evaluate(()=>closes),1);
     assert.equal(await command("visible"),0);
     assert.equal(await hit(.5,.6),true,"native account switcher restored");
+    // A real mobile portal can wrap both the sheet and the exposed shade.
+    // Its history rows may be links, with an independent vertical scroller.
+    await page.evaluate(()=>{
+      window.mountSheet=()=>{
+        const shade=document.createElement("div");
+        shade.setAttribute("data-testid","hatch-chat-switcher-overlay");
+        shade.style="position:fixed;inset:0;background:#0009";
+        shade.innerHTML='<section role="dialog" style="width:305px;height:100%;background:white">'+
+          '<header data-testid="hatch-chat-search-toolbar" style="height:82px">聊天列表</header>'+
+          '<div style="height:430px;overflow-y:auto">'+
+          Array.from({length:20},(_,i)=>'<div role="button" data-testid="hatch-thread-row" style="height:56px">话题'+i+'</div>').join("")+
+          '</div></section>';
+        shade.querySelectorAll('[role=button]').forEach(el=>el.onclick=()=>wrong++);
+        shade.onclick=e=>{if(e.target===shade){closes++;shade.remove()}};
+        document.body.replaceChildren(shade);
+      };
+    });
+    for(const [x,y,dx] of [[123,42,-73],[90,112,-62],[63,652,-38],[242,228,-98],[363,394,-86]]){
+      await page.evaluate(()=>mountSheet());
+      const before=await page.evaluate(()=>closes);
+      await swipeDismiss(dx,32,false,x,y);
+      assert.deepEqual(await page.evaluate(()=>[closes,wrong]),[before+1,0],"full screen at "+x+","+y);
+    }
     const report=await run("window.__sharkySidebarReport()");
     assert.ok(!report.includes('"sample"') && !report.includes("https:") && !report.includes("主聊天"));
     await page.evaluate(()=>document.body.replaceChildren());

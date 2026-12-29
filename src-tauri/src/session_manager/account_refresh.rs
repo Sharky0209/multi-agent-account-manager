@@ -89,6 +89,30 @@ fn should_refresh(provider: &ProviderId, auth: AuthState, lightweight: bool, mob
   auth != AuthState::LoggedOut && (provider.is_dot() || provider.is_xiaodou() || provider.is_cue() || provider.is_gemini())
 }
 
+// Opening an account is an explicit refresh, independent of periodic checks.
+// Never try another brain if the configured first target is unavailable.
+#[cfg(any(mobile, test))]
+fn opened_muse_target(locked: &InnerState, channel: &AccountKey) -> Option<AccountKey> {
+  if !locked.conflicts.is_empty() {
+    return None;
+  }
+  let key = if channel.provider_id.is_muse() {
+    channel.clone()
+  } else if crate::storage::is_local_brain_channel_key(channel) {
+    let first = locked.store.settings.computer_use.local_brain_agent_keys.first()?;
+    let uuid = normalize_uuid(first.strip_prefix("muse:")?)?;
+    AccountKey { provider_id: ProviderId::muse(), uuid }
+  } else {
+    return None;
+  };
+  if locked.store.pending_cleanup.contains(&key) || locked.refreshing_accounts.contains_key(&key) {
+    return None;
+  }
+  locked.store.accounts.iter().any(|a| {
+    a.provider_id == key.provider_id && a.uuid == key.uuid && a.auth_state == AuthState::Authenticated
+  }).then_some(key)
+}
+
 /// Focus and visibility often arrive on the same tick. Claim the interval
 /// once before queueing any accounts, even when the clock has not advanced.
 pub(super) fn claim_quota_refresh(
@@ -163,17 +187,48 @@ impl SessionManager {
     });
   }
 
+  #[cfg(mobile)]
+  pub(super) fn refresh_opened_muse(self: &Arc<Self>, app: &AppHandle, channel: &AccountKey) {
+    if !channel.provider_id.is_muse() && !crate::storage::is_local_brain_channel_key(channel) {
+      return;
+    }
+    let (mgr, app, channel) = (Arc::clone(self), app.clone(), channel.clone());
+    tauri::async_runtime::spawn(async move {
+      let key = {
+        let locked = mgr.inner.lock().await;
+        let Some(key) = opened_muse_target(&locked, &channel) else { return };
+        key
+      };
+      let Ok(_slot) = mgr.background_refresh_slots.acquire().await else { return };
+      let _ = mgr.refresh_status(&app, key, false, true).await;
+    });
+  }
+
   pub async fn refresh_lightweight_account_status(
     self: &Arc<Self>,
     app: &AppHandle,
     key: AccountKey,
     emit_notice: bool,
   ) -> Result<ManagerSnapshot, String> {
+    self.refresh_status(app, key, emit_notice, false).await
+  }
+
+  async fn refresh_status(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    key: AccountKey,
+    emit_notice: bool,
+    opened_muse: bool,
+  ) -> Result<ManagerSnapshot, String> {
     if key.provider_id.is_cue() {
       return self.refresh_cue_account_status(app, &key.uuid).await;
     }
     let generation = {
       let mut locked = self.inner.lock().await;
+      #[cfg(mobile)]
+      if opened_muse && opened_muse_target(&locked, &key).is_none() {
+        return Ok(Self::snapshot_from_locked(&locked));
+      }
       let Some(generation) = RefreshTicket::start(&mut locked, &key)? else {
         return Ok(Self::snapshot_from_locked(&locked));
       };
@@ -183,7 +238,7 @@ impl SessionManager {
     };
     let result = tokio::time::timeout(
       Duration::from_secs(75),
-      self.fetch_protocol_status(app, &key),
+      self.fetch_protocol_status(app, &key, opened_muse),
     )
     .await
     .unwrap_or_else(|_| {
@@ -219,7 +274,7 @@ impl SessionManager {
           )
           .await;
         #[cfg(mobile)]
-        if probe {
+        if probe && !opened_muse {
           self.schedule_portrait_probe(app, key.clone());
         }
         #[cfg(target_os = "macos")]
@@ -228,6 +283,9 @@ impl SessionManager {
           .await;
         st.quota_error
       }
+      // Opening a view is not a sign-out operation. A failed quota lookup
+      // must not evict an active session or erase its previous reading.
+      Err(RefreshError::Login(reason)) if opened_muse => Some(reason),
       Err(RefreshError::Login(reason)) => {
         self
           .apply_logged_out_state_guarded(Some(generation), app, key.clone(), 0)
@@ -272,7 +330,7 @@ impl SessionManager {
       );
     }
     self
-      .fetch_protocol_status(app, key)
+      .fetch_protocol_status(app, key, false)
       .await
       .is_ok_and(|s| s.quota_error.is_none())
   }
@@ -281,6 +339,7 @@ impl SessionManager {
     &self,
     app: &AppHandle,
     key: &AccountKey,
+    opened_muse: bool,
   ) -> Result<Status, RefreshError> {
     let (proxy, profile, thread) = {
       let locked = self.inner.lock().await;
@@ -329,10 +388,14 @@ impl SessionManager {
     }
     let (name, avatar, text, percent, detail) = if key.provider_id.is_muse() {
       let profile = checked(crate::protocol_muse::checked_profile(p, &cookie).await)?;
-      let (avatar, quota) = tokio::join!(
-        crate::protocol_muse::profile_image(p, &cookie, &profile),
-        crate::protocol_muse::fetch_account_status(p, &cookie),
-      );
+      let (avatar, quota) = if opened_muse {
+        (None, crate::protocol_muse::fetch_account_status(p, &cookie).await)
+      } else {
+        tokio::join!(
+          crate::protocol_muse::profile_image(p, &cookie, &profile),
+          crate::protocol_muse::fetch_account_status(p, &cookie),
+        )
+      };
       return match checked(quota) {
         Ok(s) => Ok(Status {
           name: None,
@@ -408,6 +471,44 @@ impl SessionManager {
 #[cfg(test)]
 mod tests {
   use super::*;
+  #[tokio::test]
+  async fn opened_muse_refresh_targets_only_this_account_even_with_prior_quota() {
+    let dir = std::env::temp_dir().join(format!("sharky-open-quota-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).unwrap();
+    {
+      let mgr = SessionManager::new(dir.clone());
+      let mut locked = mgr.inner.lock().await;
+      let account = AccountKey { provider_id: ProviderId::muse(), uuid: Uuid::new_v4().to_string() };
+      let brain = AccountKey { provider_id: ProviderId::api(), uuid: crate::storage::local_brain_channel_uuid().into() };
+      let other = AccountKey { provider_id: ProviderId::muse(), uuid: Uuid::new_v4().to_string() };
+      for key in [&account, &other] {
+        locked.store.accounts.push(serde_json::from_value(serde_json::json!({
+          "providerId":"muse","uuid":key.uuid,"alias":"Same","createdAtMs":1,
+          "authState":"authenticated","quotaText":"old","quotaPercent":15
+        })).unwrap());
+      }
+      locked.store.settings.silent_sync_interval_mins = 15;
+      for native in [false, true] {
+        locked.store.accounts[0].lightweight_chat = native;
+        assert_eq!(opened_muse_target(&locked, &account), Some(account.clone()));
+      }
+      assert_eq!(opened_muse_target(&locked, &brain), None);
+      let candidates = vec![format!("muse:{}",account.uuid),format!("muse:{}",other.uuid)];
+      locked.store.settings.computer_use.local_brain_agent_keys = candidates;
+      assert_eq!(opened_muse_target(&locked, &brain), Some(account.clone()));
+      let ticket = RefreshTicket::start(&mut locked, &account).unwrap().unwrap();
+      assert_eq!(opened_muse_target(&locked, &brain), None);
+      assert_eq!(opened_muse_target(&locked, &other), Some(other.clone()));
+      assert!(ticket.finish(&mut locked, &account));
+      locked.store.accounts[0].auth_state = AuthState::LoggedOut;
+      assert_eq!(opened_muse_target(&locked, &brain), None);
+      locked.store.settings.silent_sync_interval_mins = 0;
+      // Opening the account is an explicit refresh even when background timers are disabled.
+      assert_eq!(opened_muse_target(&locked, &other), Some(other.clone()));
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+  }
+
   #[test]
   fn quota_timer_and_app_resume_share_the_manual_only_setting_and_cooldown() {
     let last = AtomicU64::new(0);

@@ -852,6 +852,8 @@ export interface ManagerSnapshot {
 }
 
 export interface WechatTodoAccount {
+  online?: boolean;
+  lastScanMs?: number | null;
   accountRole: WechatRole;
   displayName: string | null;
   nameComplete: boolean;
@@ -885,10 +887,12 @@ export interface WechatTodoOption {
   key: "A" | "B" | "C";
   bubbles: string[];
   action?: string;
-  sticker?: { id: string; preview?: string } | null;
+  sticker?: { id: string; preview?: string; sendVerified?: boolean } | null;
+  stickerSuggestion?: {preview:string; label:string};
 }
 
 export interface WechatTodoItem {
+  enabledActions?: TodoAction[];
   rowKey: string;
   avatar?: string;
   p?: number | null;
@@ -899,7 +903,9 @@ export interface WechatTodoItem {
   state: "open" | "deferred";
   itemVersion: string;
   optionsVersion?: string;
-  suggestionSource?: "dot" | "api" | "brain" | "local" | "rules" | "none" | "unknown";
+  assistantOptions?: WechatTodoOption[];
+  assistantOptionsVersion?: string;
+  suggestionSource?: "assistant" | "dot" | "api" | "brain" | "local" | "rules" | "none" | "unknown";
   promotion?: boolean;
   context?: WechatTodoMessage[];
   contextComplete?: boolean;
@@ -914,6 +920,7 @@ export interface WechatTodoItem {
 }
 
 export interface WechatTodoSnapshot {
+  actionScope?: "row-v1";
   contract: string;
   completeness: "complete" | "partial" | "stale" | "read_failed";
   sourceAtMs: number;

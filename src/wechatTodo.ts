@@ -7,8 +7,8 @@ export const presets=["更简短","更热情","更冷淡克制","更幽默","更
 export function imageData(v?:string) {
   return typeof v==="string" && v.length<=240000 && /^data:image\/(?:png|jpeg|jpg|gif|webp);base64,[a-z0-9+/]+=*$/i.test(v)?v:"";
 }
-export function validOptions(values:Choice[]) {
-  return Array.isArray(values) && values.length===3 && values.every((c,i)=>c?.key==="ABC"[i] &&
+export function validOptions(values:Choice[], assistant=false) {
+  return Array.isArray(values) && values.length<4 && values.length>=(assistant?1:3) && values.every((c,i)=>c?.key==="ABC"[i] &&
     Array.isArray(c.bubbles) && c.bubbles.length>0 && c.bubbles.length<=5 &&
     c.bubbles.every((s:string)=>typeof s==="string" && s.trim() && [...s].length<=180) &&
     (!c.sticker || typeof c.sticker.id==="string" && !!c.sticker.id && !!imageData(c.sticker.preview)));
@@ -37,7 +37,8 @@ export function checkedSnapshot(raw:Snapshot):Snapshot {
          typeof row.profile.style!=="string" || typeof row.profile.intimacy!=="string" ||
          row.profile.evidence!=null&&!Array.isArray(row.profile.evidence))) invalid();
     keys.add(row.rowKey);
-    if(row.options && !validOptions(row.options))row.options=[];
+    if(row.options && !validOptions(row.options,row.suggestionSource==="assistant"))row.options=[];
+    if(row.assistantOptions&&!validOptions(row.assistantOptions,true))row.assistantOptions=[];
   }
   return {...raw,accounts,enabledActions:Array.isArray(raw.enabledActions)?raw.enabledActions:[]};
 }
@@ -65,15 +66,20 @@ export function itemsFor(s:Snapshot,role:WechatRole) {
     Number(a.priority?.code??5)-Number(b.priority?.code??5)||(a.waitingSinceMs??0)-(b.waitingSinceMs??0));
 }
 export function ready(s:Snapshot,r:Item,action:TodoAction){
-  return quality(s)==="complete" && s.contract==="wechat-todo/v3" &&
+  const state=quality(s);
+  const scoped=s.actionScope==="row-v1";
+  const rowSafe=state==="complete" || state==="partial" && scoped && s.completeness==="partial";
+  return rowSafe && s.contract==="wechat-todo/v3" &&
     s.enabledActions?.includes(action) && roles.includes(r.accountRole) && r.bindingComplete===true && !!r.displayName?.trim() &&
     s.items.some(x=>keyOf(x)===keyOf(r)) &&
     (action==="profile" || (action==="resume"?r.state==="deferred":r.state==="open")) &&
+    (!scoped || (Date.now()-s.sourceAtMs<60000 && Array.isArray(r.enabledActions) && r.enabledActions.includes(action))) &&
     (!["send","regenerate"].includes(action)||r.messagesComplete===true && !!r.messages?.length &&
       !r.messages.some(m=>m.truncated || m.masked) && r.messages.at(-1)?.direction==="in");
 }
 export interface Operation {
   operationId:string;action:TodoAction;accountRole:WechatRole;rowKey:string;itemVersion:string;
+  partialDelivery?:boolean;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
 }
 export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};

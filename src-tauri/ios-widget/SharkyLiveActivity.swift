@@ -104,6 +104,8 @@ private struct Board {
   var counts: some View {
     if stale {
       Text("数据已过期").font(.subheadline).foregroundStyle(mist)
+    } else if draft != nil && context.state.total == 0 {
+      Text("微信回复建议").font(.headline).foregroundStyle(foam)
     } else {
       HStack(alignment: .firstTextBaseline, spacing: 6) {
         Tally(value: context.state.total).foregroundStyle(foam)

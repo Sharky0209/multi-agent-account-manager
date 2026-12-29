@@ -26,10 +26,7 @@
   --ui-rule:var(--arcade-rule);
   --ui-selected:#ff8b3224;
   --ui-signal:linear-gradient(135deg,#ffb04d,#f46c24);
-  background:
-    linear-gradient(90deg,#51e9f508 1px,transparent 1px) 0 0/18px 18px,
-    linear-gradient(#51e9f508 1px,transparent 1px) 0 0/18px 18px,
-    var(--ui-bg);
+  background:var(--ui-bg);
   color:var(--arcade-foam);
 }
 
@@ -39,17 +36,6 @@
   border:1px solid #51e9f566;
   border-radius:10px;
   box-shadow:inset 0 1px #d8fdff19, inset 0 -3px #020b1426, 0 10px 26px #02091470;
-}
-
-:root[data-sharky-style="tidal-album"] #app .tide-work .wechat-todo-section::before,
-:root[data-sharky-style="tidal-album"] dialog.wx-todo::before {
-  content:"";
-  position:absolute;
-  inset:0 0 auto;
-  height:3px;
-  pointer-events:none;
-  background:repeating-linear-gradient(90deg,var(--arcade-orange) 0 12px,var(--arcade-cyan) 12px 20px,transparent 20px 26px);
-  opacity:.9;
 }
 
 :root[data-sharky-style="tidal-album"] #app .wechat-todo-section .wx-top h3,
@@ -87,10 +73,10 @@
 }
 
 :root[data-sharky-style="tidal-album"] dialog.wx-todo[open] {
-  border:1px solid #51e9f575;
-  border-top:3px solid var(--arcade-orange);
-  border-radius:12px 12px 0 0;
-  box-shadow:inset 0 1px #d8fdff1f,inset 0 -4px #020b1450,0 -12px 38px #010b1680;
+  border:0;
+  border-radius:0;
+  box-shadow:none;
+  background:var(--ui-bg);
 }
 :root[data-sharky-style="tidal-album"] dialog.wx-todo header {
   border-bottom:1px solid #51e9f53a;
@@ -110,9 +96,37 @@
 :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-scroll {
   scrollbar-color:#3ccdd6 #061827;
 }
+/* Anchor the horizon to the conversation, independent of reply-tray height.
+   A graduated tint keeps the left column quiet without dimming the beacon. */
 :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages {
-  padding-inline:2px;
-  background:linear-gradient(180deg,#05182733,#0a2b3e25);
+  --harbor-shade:linear-gradient(90deg,#061827ea 0%,#061827af 30%,#06182755 58%,#06182730 88%),
+                 linear-gradient(0deg,#051825b0,transparent 22%);
+  --harbor-time:#061928d9;
+  --harbor-base:linear-gradient(165deg,#081928 15%,#14344f 74%,#0b253b);
+  margin-inline:-14px;
+  padding:12px 16px;
+  background:var(--harbor-shade),
+    url("/sharky-ui-five/tidal-harbor.svg") right bottom / auto min(100%, 86vw) no-repeat,
+    var(--harbor-base);
+  background-attachment:scroll;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages :is(.wx-gap,.wx-round,.wx-msg time) {
+  width:fit-content;
+  max-width:100%;
+  background:var(--harbor-time);
+  padding:2px 6px;
+  border-radius:6px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages :is(.wx-gap,.wx-round) {
+  padding:4px 10px;
+  margin-inline:auto;
+  border-radius:12px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages .wx-photo {padding:0}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages .wx-photo img {
+  max-width:min(186px,52vw);
+  max-height:min(185px,23vh);
+  border-radius:9px;
 }
 :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg {
   margin-bottom:13px;
@@ -217,6 +231,7 @@
 
 @media(max-width:365px){
   :root[data-sharky-style="tidal-album"] dialog.wx-todo[open]{padding-inline:10px}
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages{margin-inline:-10px;padding-inline:12px}
   :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-choice{min-height:50px;padding-inline:9px}
   :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg>div{max-width:96%}
 }
@@ -275,9 +290,6 @@
   border:0;
   box-shadow:none;
 }
-:root[data-theme="light"][data-sharky-style="tidal-album"] :is(dialog.wx-todo,#app .tide-work .wechat-todo-section)::before {
-  content:none;
-}
 :root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(header,.wx-replies,.wx-replies .wx-line:first-child) {
   border-color:var(--ui-rule);
 }
@@ -287,7 +299,13 @@
 :root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-scroll {
   scrollbar-color:#87bec0 transparent;
 }
-:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(.wx-messages,.wx-replies) {
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-messages {
+  --harbor-shade:linear-gradient(90deg,#eff9f9f0,#eff9f9a8 35%,#e9f9fa52 74%,#e3f4f645),
+                 linear-gradient(0deg,#b7ebf093,transparent 26%);
+  --harbor-time:#f7fffee8;
+  --harbor-base:linear-gradient(#e1f5fc,#9ed8ee 65%,#9eddda);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies {
   background:transparent;
 }
 :root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(.wx-msg>div,.wx-preview,.wx-choice,footer button,.wx-form input,.wx-form select,.wx-form textarea) {

@@ -98,9 +98,13 @@ private let museSidebarProbe = #"""
   private(set) var officialEvidence: [String: Any] = [:]
   static let sidebarWorld = WKContentWorld.world(name: "Sharky.MuseSidebar")
 
+  private static func nativeSidebar(_ source: String) -> String {
+    "window.__sharkyNativeSidebarPan = true;\n" + source
+  }
+
   static func installSidebar(_ source: String, into controller: WKUserContentController) {
     controller.addUserScript(WKUserScript(
-      source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: sidebarWorld))
+      source: nativeSidebar(source), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: sidebarWorld))
   }
 
   static func evaluate(_ source: String, on web: WKWebView, done: @escaping (Any?, Error?) -> Void) {
@@ -160,7 +164,8 @@ private let museSidebarProbe = #"""
     right.end = { [weak self] in self?.animate(to: $0 ? 1 : 0) }
     closePan = UIPanGestureRecognizer(target: self, action: #selector(drag(_:)))
     closePan.delegate = self
-    sheet.addGestureRecognizer(closePan)
+    closePan.maximumNumberOfTouches = 1
+    overlay.addGestureRecognizer(closePan)
     overlay.isHidden = true
     overlay.accessibilityViewIsModal = true
     overlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -227,6 +232,9 @@ private let museSidebarProbe = #"""
 
   func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer,
                          shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer) -> Bool {
+    if gestureRecognizer === closePan, mode == "sessions", let view = otherGestureRecognizer.view {
+      return view === sheet || view.isDescendant(of: sheet)
+    }
     guard gestureRecognizer === left, let web = page?(), let view = otherGestureRecognizer.view else { return false }
     return view === web || view.isDescendant(of: web)
   }
@@ -289,7 +297,7 @@ private let museSidebarProbe = #"""
     // have the receiver. Reinstall only our own idempotent script, without
     // executing the timezone, identity, approval or desktop scripts again.
     let read = "typeof window.__sharkySidebar === 'function' && typeof window.__sharkySidebarReport === 'function' ? window.__sharkySidebarDocumentNonce : null"
-    let source = officialSource ?? ""
+    let source = Self.nativeSidebar(officialSource ?? "")
     let bootstrap = """
       (() => {
         const existing = \(read);

@@ -6164,6 +6164,7 @@ pub(crate) async fn send_wechat_draft(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
   prompt: &str,
+  images: &[DirectUploadAttachment],
 ) -> ProtocolOutcome<ProtocolReply> {
   let _guard = side_chat_account_lock(account_uuid).lock_owned().await;
   let client = match build_protocol_http_client(proxy_url, 30) {
@@ -6186,7 +6187,7 @@ pub(crate) async fn send_wechat_draft(
   // receipt stays in memory and is never bound to a group or normal chat.
   conn.group_turn = Some(GroupReceipt { session_id: sid.clone(), node_id: Uuid::new_v4().to_string() });
   send_on_connected_muse(&mut conn, proxy_url, cookie_header, Some(&sid), prompt,
-    &[], None, None, None).await
+    images, None, None, None).await
 }
 
 pub async fn send_side_chat_prompt(

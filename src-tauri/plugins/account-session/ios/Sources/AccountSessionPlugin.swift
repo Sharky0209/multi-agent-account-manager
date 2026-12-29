@@ -254,7 +254,7 @@ public class AccountSessionPlugin: Plugin {
         let activities = Activity<SharkyTodoAttributes>.activities
         let refreshed = Date(timeIntervalSince1970: Double(p.updatedAtMs) / 1000)
         let staleDate = refreshed.addingTimeInterval(300)
-        guard p.live, p.total > 0, allowed, staleDate > Date() else {
+        guard p.live, (p.total > 0 || p.drafting?.isEmpty == false), allowed, staleDate > Date() else {
           for activity in activities { await activity.end(nil, dismissalPolicy: .immediate) }
           invoke.resolve(["enabled": false, "authorized": allowed])
           return
