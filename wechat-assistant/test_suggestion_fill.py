@@ -21,6 +21,8 @@ class FillTests(unittest.TestCase):
         self.db = fill.profiles.connect(self.home/"profile.sqlite")
         self.addCleanup(self.db.close)
         self.enterContext(patch.object(fill.ds,"HOME",self.home))
+        self.permission=self.home/"automatic-drafts.json"
+        self.permission.write_text('{"route":"magpie","policy":"private-text-v1","enabled":true}')
         self.launch = self.enterContext(patch.object(fill,"_launch"))
         self.latest = self.enterContext(patch.object(fill,"_latest",return_value=True))
         self.enterContext(patch.object(fill,"_assistant_style",return_value={"voice":"自然"}))
@@ -105,6 +107,24 @@ class FillTests(unittest.TestCase):
             ops.execute("UPDATE operations SET receipt=?", (json.dumps(dict(action="regenerate",status="verified")),))
         self.assertEqual(self.schedule()["status"],"current")
         self.launch.assert_not_called()
+
+    def test_no_automatic_remote_call_without_opt_in_or_after_revoke(self):
+        self.assertEqual(self.schedule()["status"],"queued")
+        self.permission.unlink()
+        self.assertEqual(fill.run(self.db,self.launch.call_args.args[0])["stored"],0)
+        for content in [None,'{}','bad json','{"route":"magpie","policy":"private-text-v1","enabled":false}']:
+            if content:
+                self.permission.write_text(content)
+            self.assertEqual(self.schedule()["status"],"disabled")
+        self.model.assert_not_called()
+        self.launch.assert_called_once()
+
+    def test_sensitive_history_and_memory_never_sent(self):
+        self.item["context"][0]["text"]="这是病历信息"
+        self.item["profile"]["memory"]=["支付密码","之前讨论行程"]
+        self.assertEqual(self.run_once()["stored"],1)
+        self.assertEqual(self.model.call_args.kwargs["context"],[])
+        self.assertEqual(self.model.call_args.kwargs["profile"]["memory"],["之前讨论行程"])
 
     def test_busy_and_batch_limit(self):
         for n in range(2,9):

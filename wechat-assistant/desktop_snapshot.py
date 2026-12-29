@@ -254,9 +254,16 @@ def _request_preview(root,msg):
         import image_media_provider
         attrs=vision._image_attrs(msg["content"])
         digest=attrs.get("md5") or attrs.get("originsourcemd5") or ""
-        image_media_provider.get_image(root.name,target,msg["local_id"],
+        result=image_media_provider.get_image(root.name,target,msg["local_id"],
             md5=digest if re.fullmatch("[a-fA-F0-9]{32}",digest) else None,
             data_root=str(vision.WEIXIN_ROOT),min_variant="thumb")
+        if digest and not (isinstance(result,dict) and result.get("ok") is True):
+            # The same message may use a distinct local filename. Use only
+            # the account- and chat-bound match from the desktop reader.
+            alias=vision._local_media_basename(root,target,msg["create_time"],attrs)
+            if alias and alias!=digest and re.fullmatch("[a-fA-F0-9]{32}",alias):
+                image_media_provider.get_image(root.name,target,msg["local_id"],md5=alias,
+                    data_root=str(vision.WEIXIN_ROOT),min_variant="thumb")
 
 
 def fill_previews(index,conversations,*,resolve_missing=False,budget=.6):
@@ -286,7 +293,14 @@ def fill_previews(index,conversations,*,resolve_missing=False,budget=.6):
             GROUP BY local_id HAVING count(*)=1""",(account,target,*ids)))
         for msg,edge in media:
             if unique.get(msg["local_id"])!=msg["create_time"]:
-                continue
+                # A sticker is cached by its exact asset, never by local_id.
+                # Require a unique matching source record before reading it.
+                if msg["type"]!="47" or index.execute("""SELECT count(*) FROM messages
+                        INDEXED BY ix_messages_account_chat_head WHERE account_wxid=? AND chat_wxid=?
+                        AND create_time=? AND local_id=? AND (local_type & 4294967295)=47
+                        AND message_text=?""",(account,target,msg["create_time"],msg["local_id"],
+                                              msg["content"])).fetchone()[0]!=1:
+                    continue
             paths=tuple(_preview_paths(root,target,msg))
             for path in paths:
                 if path.is_file() and (preview:=_image(path,edge=edge)):
@@ -312,6 +326,45 @@ def fill_previews(index,conversations,*,resolve_missing=False,budget=.6):
                 break
 
 
+# Some hourly reports carry only the Reader label, without the numeric type.
+_TURN_TYPES={"文本":1,"图片":3,"语音":34,"视频":43,"动画表情":47,"表情":47,"文件/链接/卡片":49}
+
+
+def _bound_turn(rows,anchor,*,limit=None):
+    """Reject the whole fallback turn on a bad entry. Never omit a bubble or guess it is text."""
+    if not isinstance(rows,list):
+        return []
+    target=anchor["target"]
+    turn=[]
+    seen=set()
+    for m in rows:
+        if not isinstance(m,dict) or type(m.get("create_time")) is not int or m["create_time"]<=0:
+            return []
+        if m["create_time"]<anchor["first_at"]:
+            continue
+        mid=m.get("local_id")
+        if (m.get("sender_username")!=target or m.get("is_self") is not False
+                or m.get("direction_known") is not True or type(mid) is not int or mid<=0 or mid in seen
+                or type(m.get("sort_seq")) is not int or not isinstance(m.get("content"),str)):
+            return []
+        seen.add(mid)
+        label=m.get("type")
+        named=_TURN_TYPES.get(label) if isinstance(label,str) else None
+        code=m.get("type_code",named)
+        if isinstance(code,str) and re.fullmatch(r"[0-9]{1,20}",code):
+            code=int(code)
+        if type(code) is not int or code<=0 or (named and code & 0xffffffff != named):
+            return []
+        turn.append(dict(m,sender_wxid=target,local_type=code,message_text=m["content"]))
+    if not turn or (limit and len(turn)>=limit):
+        return []
+    turn.sort(key=lambda m:(m["create_time"],m["sort_seq"],m["local_id"]))
+    if (turn[0]["create_time"]!=anchor["first_at"] or turn[-1]["create_time"]!=anchor["stamp"]
+            or str(turn[-1]["local_id"])!=str(anchor["mid"])):
+        return []
+    return turn
+
+
 def published_turn(state,anchor):
     """Resolve only an already-published hourly read for this exact missing head."""
     a,t=anchor["account"],anchor["target"]
@@ -329,12 +382,7 @@ def published_turn(state,anchor):
         matches=[co for co in snapshot.get("conversations",[]) if co.get("target_id")==t]
         if len(matches)!=1:
             continue
-        msgs=[m for m in matches[0].get("messages",[]) if m.get("create_time",0)>=anchor["first_at"]]
-        if not msgs or not all(m.get("is_self") is False and m.get("direction_known") is True and
-                           m.get("sender_username")==t for m in msgs):
-            return []
-        return [dict(m,sender_wxid=t,local_type=int(m["type_code"]),message_text=m.get("content"))
-                for m in sorted(msgs,key=lambda x:(x["create_time"],x["sort_seq"],x["local_id"]))]
+        return _bound_turn(matches[0].get("messages"),anchor)
     return []
 
 
@@ -377,16 +425,7 @@ def fresh_turn(anchor,reader):
         return []
     if (result.get("ok") is not True or result.get("account_wxid")!=a or result.get("user")!=t):
         return []
-    rows=result.get("messages") or []
-    turn=[m for m in rows if m["create_time"]>=anchor["first_at"]]
-    if (not turn or len(turn)>=request["limit"] or any(m.get("sender_username")!=t
-            or m.get("is_self") is not False or m.get("direction_known") is not True for m in turn)):
-        return []
-    turn.sort(key=lambda m:(m["create_time"],m["sort_seq"],m["local_id"]))
-    if (turn[0]["create_time"]!=anchor["first_at"] or turn[-1]["create_time"]!=anchor["stamp"]
-            or str(turn[-1]["local_id"])!=str(anchor["mid"])):
-        return []
-    return [dict(m,sender_wxid=t,local_type=int(m["type_code"]),message_text=m.get("content")) for m in turn]
+    return _bound_turn(result.get("messages"),anchor,limit=request["limit"])
 
 
 def conversation(db,row,anchor,state,reader=None):
@@ -401,8 +440,7 @@ def conversation(db,row,anchor,state,reader=None):
     if not raw or raw[-1]["create_time"]<anchor["stamp"]:
         newer=published_turn(state,anchor)
         origin="published"
-        if reader and (not newer or str(newer[-1]["local_id"])!=str(anchor["mid"])
-                       or newer[-1]["create_time"]!=anchor["stamp"]):
+        if reader and not newer:
             newer=fresh_turn(anchor,reader)
             origin="account_reader"
         if newer and all(any(m["local_id"]==r["local_id"] and m["create_time"]==r["create_time"]

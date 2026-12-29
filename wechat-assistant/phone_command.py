@@ -14,7 +14,7 @@ import phone_actions
 import phone_delivery
 from sticker_preview import suggest_pairing
 from dialogue_model import routes
-from wechat_todo_v3 import build_options, version_of, receipt, validate_command
+from wechat_todo_v3 import MUTATIONS, build_options, version_of, receipt, validate_command
 from wechat_todo_v3_producer import CommandGate
 
 
@@ -34,9 +34,21 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             return phone_stickers.reconcile(path,result)
         return {"operationId":operation,"status":"unknown","reason":"not_found"}
 
+    projection=None
+
+    def reload_snapshot():
+        nonlocal projection
+        projection=refresh(db)
+        return projection[0]
+
     def execute(cmd,snapshot):
         key=cmd["rowKey"]
-        latest,scopes,raw=refresh(db)
+        # CommandGate has just read and validated a second projection after
+        # claiming a mutation. Use its exact scopes and messages together.
+        if cmd["action"] in MUTATIONS and projection is not None and projection[0] is snapshot:
+            latest,scopes,raw=projection
+        else:
+            latest,scopes,raw=refresh(db)
         check=validate_command(command,latest)
         if not check["ok"]:
             return check
@@ -118,7 +130,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                 refresh(db)
             return ok
         return phone_actions.verify(cmd,value)
-    gate=CommandGate(path=path,executor=execute,reload_snapshot=lambda:refresh(db)[0],verify=verify)
+    gate=CommandGate(path=path,executor=execute,reload_snapshot=reload_snapshot,verify=verify)
     return gate.apply(command)["receipt"]
 
 

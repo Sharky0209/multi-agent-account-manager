@@ -66,6 +66,53 @@ class DesktopSnapshotTests(unittest.TestCase):
             source.weixin_read_messages_head.return_value=dict(result,**change)
             self.assertEqual(ds.fresh_turn(anchor,reader),[])
 
+    def test_published_turn_accepts_verified_labels_and_exact_head_only(self):
+        anchor=dict(account="me",target="peer",mid=42,first_at=120,stamp=121)
+        state={"runtime_snapshot_bindings":{"one":dict(account_wxid="me",lane="hourly",
+                                                      snapshot_epoch=122,created_at=123)}}
+        first=dict(local_id=41,create_time=120,sender_username="peer",type="文本",
+                   sort_seq=0,is_self=False,direction_known=True,content="fixture")
+        last=dict(first,local_id=42,create_time=121,sort_seq=1)
+        chat=dict(target_id="peer",messages=[last,first])
+        snapshot=dict(account_wxid="me",ok=True,collected_at_epoch=122,conversations=[chat])
+        with patch.object(Path,"is_file",return_value=True),patch.object(ds,"read_json",return_value=snapshot):
+            for label,code in (("文本",1),("图片",3),("动画表情",47),("文件/链接/卡片",49)):
+                last["type"]=label
+                turn=ds.published_turn(state,anchor)
+                self.assertEqual([m["local_type"] for m in turn],[1,code])
+                self.assertEqual([m["local_id"] for m in turn],[41,42])
+            last.update(type="文本",type_code=1)
+            for bad in ([],[last],[first],[first,last,last],[None,last],
+                        [dict(first,sender_username="other"),last],[first,dict(last,is_self=True)],
+                        [first,dict(last,local_id=44)],[first,dict(last,type_code=3)]):
+                chat["messages"]=bad
+                self.assertEqual(ds.published_turn(state,anchor),[])
+
+    def test_bad_published_message_falls_back_to_bound_reader_or_stays_unbound(self):
+        from unittest.mock import Mock
+        anchor=dict(account="me",target="peer",mid=42,first_at=120,stamp=120)
+        row=dict(row_key="primary:P1",account_role="primary",item_version="v1")
+        state={"runtime_snapshot_bindings":{"one":dict(account_wxid="me",lane="hourly",
+                                                      snapshot_epoch=122,created_at=123)}}
+        msg=dict(local_id=42,create_time=120,sender_username="peer",type="文本",
+                 sort_seq=1,is_self=False,direction_known=True,content="fixture")
+        chat=dict(target_id="peer")
+        snapshot=dict(account_wxid="me",ok=True,collected_at_epoch=122,conversations=[chat])
+        reader,db=Mock(),Mock()
+        db.execute.return_value.fetchall.return_value=[]
+        db.execute.return_value.__iter__=Mock(return_value=iter(()))
+        cached=reader.return_value.weixin_read_messages_cached
+        with patch.object(Path,"is_file",return_value=True),patch.object(ds,"read_json",return_value=snapshot):
+            for change in (dict(type="unknown"),dict(type=None),dict(local_id=None),dict(type_code=False),
+                           dict(sort_seq="x"),dict(create_time=None),dict(content=None)):
+                chat["messages"]=[dict(msg,**change)]
+                cached.return_value=dict(ok=True,account_wxid="me",user="peer",messages=[msg])
+                turn=ds.conversation(db,row,anchor,state,reader)
+                self.assertEqual(turn["fallback"],"account_reader")
+                self.assertEqual(turn["messages"][0]["type"],"1")
+                cached.return_value["messages"]=chat["messages"]
+                self.assertIsNone(ds.conversation(db,row,anchor,state,reader))
+
     def test_avatar_scope_rotation_and_only_known_cdn(self):
         url="https://wx.qlogo.cn/mmhead/demo/photo/132"
         def opened(request,timeout):
@@ -169,6 +216,29 @@ class DesktopSnapshotTests(unittest.TestCase):
                 self.assertNotIn("preview",msg)
             finally:
                 ds.BASE=previous
+    def test_sticker_cache_uses_exact_message_when_local_id_repeats(self):
+        db=sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.executescript("""
+            CREATE TABLE messages(account_wxid,chat_wxid,local_id,create_time,local_type,sort_seq,message_text);
+            CREATE INDEX ix_messages_account_chat_head
+                ON messages(account_wxid,chat_wxid,create_time,sort_seq,local_id);
+            INSERT INTO messages VALUES ('me','peer',11,100,47,1,'this');
+            INSERT INTO messages VALUES ('me','peer',11,101,47,2,'other');
+        """)
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"example.jpg"
+            Image.new("RGB",(8,8)).save(path)
+            msg=dict(account="me",target="peer",type="47",local_id=11,create_time=100,content="this")
+            chats={"one":dict(account="me",target="peer",messages=[msg],context=[])}
+            with patch.object(ds,"directory_for",return_value=Path("acct")),patch.object(ds,"_preview_paths",return_value=[path]):
+                ds.fill_previews(db,chats)
+                self.assertIn("preview",msg)
+                msg.pop("preview")
+                msg["content"]="other"
+                ds.fill_previews(db,chats)
+                self.assertNotIn("preview",msg)
+
     def test_budget_sheds_oldest_history_before_current_round(self):
         current=[{"atMs":999,"text":"keep"}]
         row={"context":[{"atMs":1,"text":"a"*300},{"atMs":2,"text":"b"}],

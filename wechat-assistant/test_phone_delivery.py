@@ -68,6 +68,27 @@ class PrivateDelivery(unittest.TestCase):
     def process(self,cmd):
         return phone_command.process(cmd,None,home=self.home,refresh=self.refresh)
 
+    def test_post_claim_projection_is_bound_once_and_rechecked(self):
+        count=0
+        def changed_after_claim(db):
+            nonlocal count
+            count+=1
+            snapshot,scopes,raw=self.refresh(db)
+            if count==2:
+                snapshot["items"][0]["displayName"]="已变化"
+            return snapshot,scopes,raw
+        result=phone_command.process(self.cmd,None,home=self.home,refresh=changed_after_claim)
+        self.assertEqual(result["status"],"stale")
+        self.assertEqual(count,2)
+        self.assertFalse(self.calls)
+
+    def test_no_duplicate_full_board_read_at_dispatch(self):
+        refresh=Mock(side_effect=self.refresh)
+        result=phone_command.process(self.cmd,None,home=self.home,refresh=refresh)
+        self.assertEqual(result["status"],"verified")
+        # Before claim, after claim, and final readback only.
+        self.assertEqual(refresh.call_count,3)
+
     def test_original_a_exact_binding_and_readback(self):
         r=self.process(self.cmd)
         self.assertEqual(r["status"],"verified",r.get("reason"))

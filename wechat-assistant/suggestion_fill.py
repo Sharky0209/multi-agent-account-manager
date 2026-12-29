@@ -1,4 +1,4 @@
-"""Fill missing, bound text suggestions with one local-only pass per pending turn.
+"""Fill missing, bound text suggestions with one opt-in gateway pass per pending turn.
 
 No write to the follow-up ledger, no message dispatch, and no reuse of a phone
 operation. The next normal projection reads results from the suggestions store.
@@ -26,6 +26,16 @@ BATCH_SIZE = 3
 LEASE_SECONDS = 180
 ERRORS = (OSError, sqlite3.Error, RuntimeError, ValueError, TypeError, KeyError, ImportError)
 SENSITIVE = re.compile(r"转账|收款|支付|借钱|隐私|病情|诊断|病历|术后|处方|过敏|出血|未成年|投诉|退款|密码|含私密信息")
+
+
+def _enabled():
+    # A loopback gateway may forward requests to a cloud provider.
+    try:
+        config=ds.read_json(ds.HOME/"automatic-drafts.json")
+    except (OSError,ValueError):
+        return False
+    return (isinstance(config,dict) and config.get("enabled") is True
+            and config.get("route")=="magpie" and config.get("policy")=="private-text-v1")
 
 
 def _eligible(snapshot, now_ms):
@@ -76,6 +86,8 @@ def _launch(token):
 
 def schedule(db, snapshot):
     """Non-blocking handoff; the worker gets a random claim token, never a transcript."""
+    if not _enabled():
+        return {"status":"disabled"}
     now = int(time.time())
     try:
         db.execute("""CREATE TABLE IF NOT EXISTS suggestion_fill(
@@ -135,12 +147,22 @@ def _fill(db, key, version, token):
     if not current:
         return "skipped","not_current"
     card, scope, turn = current
-    profile = card["profile"]
-    # Bind only the loopback route. Assistant fallback lanes never run here.
+    if not _enabled():
+        return "skipped","disabled"
+    def permitted(text):
+        return isinstance(text,str) and not PRIVATE.search(text) and not SENSITIVE.search(text)
+    source = card["profile"]
+    profile = dict(source,memory=[m for m in source.get("memory",[]) if permitted(m)][:4])
+    if not all(permitted(profile.get(k,"")) for k in ("style","intimacy")):
+        return "skipped","sensitive_style"
+    context = [m for m in card.get("context",[])[-6:] if m.get("kind")=="text"
+               and not m.get("masked") and not m.get("truncated") and permitted(m.get("text"))]
+    hints = {k:v for k,v in _assistant_style(turn).items() if permitted(v)}
+    # No fallback to another provider when the chosen gateway fails.
     local = routes(ds.RT, "local").local
-    generator = ReplyGenerator(local=partial(local, contact_style=_assistant_style(turn)))
+    generator = ReplyGenerator(local=partial(local, contact_style=hints))
     options, error = build_options(generator=generator, account_role=card["accountRole"], target_key=key,
-        messages=card["messages"], context=card.get("context",[]), profile=profile,
+        messages=card["messages"], context=context, profile=profile,
         previous_text=card["messages"][-1]["text"], previous_own=turn.get("previous_own",[]))
     if error:
         return "unavailable",generator.attempts[0][1] if generator.attempts else error
