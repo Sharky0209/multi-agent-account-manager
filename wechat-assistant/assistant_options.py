@@ -87,14 +87,14 @@ def project(ledger, db, state, accounts, items, raw_messages, scopes, now):
     for item in items:
         key = item["rowKey"]
         raw = raw_messages.get(key)
-        if (not raw or item["state"] != "open" or not item.get("bindingComplete")
+        if (not raw or item["state"] not in ("open","continuous","live") or not item.get("bindingComplete")
                 or not item.get("messagesComplete") or "regenerate" not in item.get("enabledActions", [])):
             continue
-        anchor = _open_item(ledger, raw["id"])
-        if not _matches(anchor, raw, dict(item, action="regenerate"), accounts, now):
+        independent=item["state"] in ("continuous","live")
+        if not independent and not _matches(_open_item(ledger,raw["id"]), raw, dict(item, action="regenerate"), accounts, now):
             item.update(options=[], optionsVersion=None, suggestionSource="none", enabledActions=[])
             continue
-        original = _original(ledger, state, item, raw, now)
+        original = [] if independent else _original(ledger, state, item, raw, now)
         if original:
             # Decorative previews do not change the bound text or invalidate it.
             version = version_of("assistant", item["itemVersion"], [(o["key"], o["bubbles"]) for o in original])

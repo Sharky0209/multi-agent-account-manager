@@ -50,7 +50,10 @@ def compose_snapshot(v2: Mapping, *, accounts=None, anchors=None, conversation_f
                 and supplied["messages"][-1].get("create_time")==anchor["stamp"]):
             item["item_version"]=scoped_version(anchor,item)
             item.update(_bound=True,messages=supplied["messages"],previous_own=supplied.get("previous_own",[]),
-                        manual_priority=anchor.get("manual_priority"),avatar=supplied.get("avatar"))
+                        manual_priority=anchor.get("manual_priority"),avatar=supplied.get("avatar"),
+                        contactKey=version_of(anchor["account"],anchor["target"]),
+                        pinned=bool(anchor.get("pinned")),continuousChat=bool(anchor.get("continuousChat")),
+                        continuityOnly=False)
             history=supplied.get("context",[])
             # Prior messages are display context, never part of the pending turn.
             if isinstance(history,list) and all(isinstance(m,Mapping) and
@@ -135,7 +138,8 @@ class CommandGate:
         with closing(sqlite3.connect(self.path)) as db,db:
             db.execute("UPDATE operations SET receipt=?,guarded=? WHERE id=?",
                 (json.dumps(result["receipt"],ensure_ascii=False),
-                 int(guarded and result["receipt"]["status"] in ("verified","unknown")),op))
+                 int(guarded and checked["action"] not in ("pin","continuous")
+                     and result["receipt"]["status"] in ("verified","unknown")),op))
         return result
 
     def execute_once(self, checked, current, reply, now, guarded):

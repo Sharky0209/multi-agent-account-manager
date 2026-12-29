@@ -18,7 +18,7 @@ _ACTIONS = ("ignore", "defer", "resume")
 
 def capabilities():
     from phone_delivery import available
-    return list(_ACTIONS)+(["send"] if available() else [])
+    return list(_ACTIONS)+["pin", "continuous"]+(["send"] if available() else [])
 
 
 def _latest(raw):

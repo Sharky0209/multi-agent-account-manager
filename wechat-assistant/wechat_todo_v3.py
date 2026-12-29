@@ -29,9 +29,9 @@ VALID_DIRECTIONS = (
     "更简短", "更热情", "更冷淡克制", "更幽默", "更正式", "更亲昵",
     "追问推进", "答应下来", "委婉拒绝", "拖延一下", "换个话题", "带表情包感",
 )
-ACTIONS = {"send", "ignore", "defer", "resume", "regenerate", "profile"}
+ACTIONS = {"send", "ignore", "defer", "resume", "regenerate", "profile", "pin", "continuous", "proactive"}
 ROLES = ("primary", "secondary")
-MUTATIONS = {"send", "ignore", "defer", "resume"}
+MUTATIONS = {"send", "ignore", "defer", "resume", "pin", "continuous", "proactive"}
 MEDIA_LABELS = {"image": "[图片]", "voice": "[语音·未转写]", "video": "[视频·未解析]",
                 "sticker": "[表情包]", "file": "[文件/链接/卡片]"}
 
@@ -170,7 +170,7 @@ def _repeat_ratio(candidate: str, previous: str) -> float:
     return SequenceMatcher(None, a, b, autojunk=False).ratio() if max(len(a),len(b)) < 1500 else 0
 
 
-def _quality(options: Any, *, previous: Sequence[str] = ()) -> tuple[list[dict[str, Any]], str | None]:
+def _quality(options: Any, *, previous: Sequence[str] = (), bubble_count: int | None = None) -> tuple[list[dict[str, Any]], str | None]:
     if not isinstance(options, (list, tuple)) or len(options) != 3:
         return [], "three_options_required"
     result, bodies = [], []
@@ -183,6 +183,8 @@ def _quality(options: Any, *, previous: Sequence[str] = ()) -> tuple[list[dict[s
         clean = _command_bubbles(bubbles)
         if not clean:
             return [], "invalid_bubbles"
+        if bubble_count is not None and len(clean) != bubble_count:
+            return [], "bubble_count_mismatch"
         joined = " ".join(clean)
         if not _semantic(joined) or PRIVATE.search(joined) or re.search(
                 r"还没想好怎么(说|回答)|不知道怎么(说|回答)|哈哈哈.*哈哈哈|作为.*AI|请提供更多信息",joined):
@@ -213,12 +215,17 @@ def build_options(*, generator: Callable[..., Any] | None, account_role: str, ta
                   messages: Sequence[Mapping[str, Any]], profile: Mapping[str, Any] | None = None,
                   context: Sequence[Mapping[str, Any]] = (),
                   directions: Sequence[str] = (), instruction: str = "",
-                  previous_text: str = "", previous_own: Sequence[str] = ()) -> tuple[list[dict[str, Any]], str | None]:
+                  previous_text: str = "", previous_own: Sequence[str] = (),
+                  bubble_count: int | None = None, chat_intent: str = "reply") -> tuple[list[dict[str, Any]], str | None]:
     if generator is None:
         return [], "generator_unavailable"
     args = dict(account_role=account_role, target_key=target_key,
                 messages=list(messages), profile=dict(profile or {}),
                 directions=[d for d in directions if d in VALID_DIRECTIONS], instruction=instruction)
+    if chat_intent!="reply":
+        args["chatIntent"]=chat_intent
+    if bubble_count is not None:
+        args["bubbleCount"] = bubble_count
     previous = [previous_text, *previous_own, *(m.get("text","") for m in messages)]
     if isinstance(generator, ReplyGenerator):
         args["context"]=list(context)
@@ -227,7 +234,7 @@ def build_options(*, generator: Callable[..., Any] | None, account_role: str, ta
         raw = generator(**args)
     except (ValueError, RuntimeError, OSError, TimeoutError):
         return [], "generator_failed"
-    return _quality(raw, previous=previous)
+    return _quality(raw, previous=previous, bubble_count=bubble_count)
 
 
 class ReplyGenerator:
@@ -244,7 +251,8 @@ class ReplyGenerator:
             if route is None:
                 continue
             try:
-                options, error = _quality(route(**args), previous=previous)
+                options, error = _quality(route(**args), previous=previous,
+                                          bubble_count=args.get("bubbleCount"))
             except (OSError, RuntimeError, subprocess.SubprocessError, ValueError, KeyError, IndexError, TypeError):
                 error = "failed"
             self.attempts.append((name,error))
@@ -345,7 +353,10 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
                 "promotion":promotion,
                 "suggestionSource":(generator.selected if isinstance(generator,ReplyGenerator) else "rules") if opts else "none",
                 "options":opts,"optionsVersion":version_of(row.get("item_version"),opts) if opts else None,
-                "profile":profile,"directions":[d for d in row.get("directions",[]) if d in VALID_DIRECTIONS]}
+                "profile":profile,"directions":[d for d in row.get("directions",[]) if d in VALID_DIRECTIONS],
+                "contactKey":row.get("contactKey"),"pinned":bool(row.get("pinned")),
+                "continuousChat":bool(row.get("continuousChat")),
+                "continuityOnly":bool(row.get("continuityOnly"))}
         avatar=_preview(row.get("avatar")) if row.get("_bound") else None
         if avatar:
             item["avatar"]=avatar
@@ -396,7 +407,8 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
     if not item.get("bindingComplete") or not item.get("itemVersion") or item["itemVersion"]!=command.get("itemVersion"):
         return fail("item_version_mismatch","stale")
     if (action=="resume" and item.get("state")!="deferred") or (
-            action in ("send","ignore","defer","regenerate") and item.get("state")!="open"):
+            action in ("send","ignore","defer") and item.get("state")!="open") or (
+            action=="regenerate" and item.get("state") not in ("open","continuous","live")):
         return fail("invalid_state","stale")
     if scoped and (action not in item.get("enabledActions",[]) or
                    now_ms - snapshot["sourceAtMs"] >= 60_000):
@@ -405,7 +417,33 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
         return fail("confirmation_required")
     result = dict(operationId=op,action=action,rowKey=key,itemVersion=item["itemVersion"],
                   accountRole=role,createdAtMs=created,checkedAtMs=now_ms,confirmed=command.get("confirmed") is True)
-    if action=="send":
+    if action in ("pin","continuous","proactive") or "contactKey" in command or item.get("state") in ("live","continuous"):
+        contact=command.get("contactKey")
+        if (not scoped or not isinstance(contact,str) or not re.fullmatch(r"[a-f0-9]{32}",contact)
+                or contact!=item.get("contactKey")):
+            return fail("contact_binding_changed","stale")
+        result["contactKey"]=contact
+    if item.get("state") in ("live","continuous"):
+        keep=item["state"]=="continuous"
+        if (keep and (not item.get("continuityOnly") or not item.get("continuousChat") or item.get("liveOnly"))
+                or not keep and (not item.get("liveOnly") or item.get("continuityOnly"))):
+            return fail("invalid_state","stale")
+        messages=item.get("messages") or []
+        if action in ("proactive","regenerate") and (item.get("currentHead") is not True or not messages
+                or not keep and messages[-1].get("direction")!="in"
+                or any(m.get("truncated") or m.get("masked") for m in messages)):
+            return fail("message_content_incomplete","stale")
+    if action in ("pin", "continuous"):
+        if type(command.get("enabled")) is not bool:
+            return fail("flag_value_required")
+        result["enabled"] = command["enabled"]
+    elif action in ("send","proactive"):
+        if action=="proactive":
+            if item.get("state") not in ("live","continuous") or command.get("proactiveConfirmed") is not True:
+                return fail("proactive_confirmation_required")
+            result["proactiveConfirmed"]=True
+        elif item.get("continuityOnly") or item.get("liveOnly"):
+            return fail("invalid_state","stale")
         if not item.get("messagesComplete"):
             return fail("message_content_incomplete","stale")
         if scoped:
@@ -455,6 +493,18 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
         if (not isinstance(dirs,list) or not all(d in VALID_DIRECTIONS for d in dirs)
                 or not isinstance(note,str) or len(note)>240):
             return fail("invalid_direction_or_instruction")
+        if "bubbleCount" in command:
+            count=command["bubbleCount"]
+            if type(count) is not int or not 1<=count<=MAX_BUBBLES:
+                return fail("invalid_bubble_count")
+            result["bubbleCount"]=count
+        if item.get("state")=="continuous":
+            intent=command.get("chatIntent")
+            if intent not in ("start","followup"):
+                return fail("chat_intent_required")
+            result["chatIntent"]=intent
+        elif command.get("chatIntent") not in (None,"reply"):
+            return fail("invalid_chat_intent")
         result.update(directions=list(dict.fromkeys(dirs)),instruction=note)
         route=command.get("route","dot")
         if route not in ("assistant","brain","local","dot","rules") or (route=="brain") != ("brainOptions" in command):

@@ -11,10 +11,14 @@ const python=path.join(os.homedir(),'AppData/Local/Programs/Python/Python312/pyt
 function failure(status=503) {
   return Object.assign(Error('待办服务暂不可用'),{status});
 }
-function run(script, payload) {
+function run(script, payload, options={}) {
   return new Promise((resolve,reject)=>{
     const args=['-B','-X','utf8',path.join(dir,script)];
     if(payload)args.push('--stdio');
+    if(script==='desktop_snapshot.py'&&options.v===36){
+      args.push('--live');
+      if(options.focus && /^[a-f0-9]{32}$/.test(options.focus))args.push('--focus',options.focus);
+    }
     const child=execFile(python,args,{cwd:dir,windowsHide:true,encoding:'utf8',maxBuffer:2*1024*1024},
       (err,stdout)=>{
         if(err)return reject(failure());
@@ -26,9 +30,8 @@ function run(script, payload) {
   });
 }
 function createAdapter({folder=data,execute=run,now=Date.now}={}) {
-  const file=path.join(folder,'sharky-wechat-todo-snapshot.json');
-  let refreshing;
-  async function read() {
+  const pending=new Map();
+  async function read(file) {
     const raw=await fs.readFile(file,'utf8');
     if(Buffer.byteLength(raw)>1450000)throw failure(413);
     const s=JSON.parse(raw);
@@ -37,13 +40,16 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
         !['complete','partial','read_failed','stale'].includes(s.completeness))throw failure();
     return s;
   }
-  async function snapshot() {
+  async function snapshot(deviceId,options={}) {
+    const threads=options.v===36;
+    const file=path.join(folder,threads?'sharky-wechat-live-snapshot.json':'sharky-wechat-todo-snapshot.json');
     let s;
-    try{s=await read()}catch(e){if(e.code!=='ENOENT')throw e}
-    if(!s||now()-s.sourceAtMs>=30000){
-      refreshing??=execute('desktop_snapshot.py').finally(()=>{refreshing=undefined});
-      await refreshing;
-      s=await read();
+    try{s=await read(file)}catch(e){if(e.code!=='ENOENT')throw e}
+    const age=threads && options.live ? 3500 : 30000;
+    if(!s||now()-s.sourceAtMs>=age){
+      if(!pending.has(file))pending.set(file,execute('desktop_snapshot.py',undefined,options).finally(()=>pending.delete(file)));
+      await pending.get(file);
+      s=await read(file);
     }
     const expired = now()-s.sourceAtMs>=60000 || !Number.isSafeInteger(s.expiresAtMs)||now()>=s.expiresAtMs;
     const scoped=s.completeness==='partial'&&s.actionScope==='row-v1';
@@ -74,15 +80,27 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
     },
     receipt:operationId=>request({action:'receipt',operationId}),
     async command(cmd,deviceId) {
-      if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume'].includes(cmd.action))throw failure(400);
+      if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume','pin','continuous','proactive'].includes(cmd.action))throw failure(400);
       if(!Number.isSafeInteger(cmd.createdAtMs)||Math.abs(cmd.createdAtMs-now())>120000)throw failure(409);
-      const s=await snapshot();
+      const bound=typeof cmd.contactKey==='string'&&/^[a-f0-9]{32}$/.test(cmd.contactKey);
+      if(['pin','continuous','proactive'].includes(cmd.action)&&!bound)throw failure(400);
+      const s=await snapshot(deviceId,bound?{v:36,focus:cmd.contactKey}:{});
       if(!Array.isArray(s.enabledActions)||!s.enabledActions.includes(cmd.action))throw failure(403);
       const rows=s.items.filter(x=>x.rowKey===cmd.rowKey);
       if(rows.length!==1||!cmd.itemVersion||rows[0].itemVersion!==cmd.itemVersion||
          !['primary','secondary'].includes(cmd.accountRole)||rows[0].accountRole!==cmd.accountRole)throw failure(409);
       if(s.actionScope==='row-v1' && !rows[0].enabledActions?.includes(cmd.action))throw failure(403);
-      if(cmd.action==='send'){
+      if(bound&&rows[0].contactKey!==cmd.contactKey)throw failure(409);
+      if(cmd.action==='pin'||cmd.action==='continuous'){
+        if(typeof cmd.enabled!=='boolean'||cmd.confirmed!==true||s.actionScope!=='row-v1')throw failure(400);
+      }
+      if(cmd.action==='send'||cmd.action==='proactive'){
+        const row=rows[0];
+        if(cmd.action==='proactive'){
+          if(cmd.proactiveConfirmed!==true||row.currentHead!==true||
+            !(row.state==='continuous'&&row.continuityOnly===true&&row.continuousChat===true||
+              row.state==='live'&&row.liveOnly===true))throw failure(403);
+        }else if(row.state==='continuous'||row.state==='live'||row.liveOnly||row.continuityOnly)throw failure(403);
         if(typeof deviceId!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId)||
           cmd.confirmed!==true||s.actionScope!=='row-v1')throw failure(403);
         const account=s.accounts.find(a=>a.accountRole===cmd.accountRole);

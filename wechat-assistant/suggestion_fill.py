@@ -50,7 +50,8 @@ def _eligible(snapshot, now_ms):
             and 0 <= now_ms-(a.get("lastScanMs") or 0) < ds.TTL*1000}
     for item in snapshot["items"]:
         messages = item.get("messages") or []
-        if (item.get("accountRole") not in live or item.get("state") != "open" or item.get("promotion")
+        if (item.get("accountRole") not in live or item.get("state") not in ("open","live") or item.get("promotion")
+                or item.get("state")=="live" and not (item.get("liveOnly") and item.get("currentHead"))
                 or item.get("bindingComplete") is not True or item.get("messagesComplete") is not True
                 or not item.get("itemVersion") or not item.get("rowKey") or not item.get("profile")
                 or "regenerate" not in item.get("enabledActions", [])
@@ -131,7 +132,9 @@ def schedule(db, snapshot):
 
 
 def _current(db, key, version):
-    snapshot, scopes, raw = ds.collect(db)
+    match=re.fullmatch(r"(?:primary|secondary):C([a-f0-9]{32})",key)
+    snapshot, scopes, raw = (ds.collect(db,live=True,focus=match[1],check_only=True)
+                             if match else ds.collect(db))
     card = next((i for i in _eligible(snapshot, int(time.time()*1000))
                  if i["rowKey"] == key and i["itemVersion"] == version), None)
     turn = raw.get(key)

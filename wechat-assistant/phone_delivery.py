@@ -15,7 +15,7 @@ import desktop_snapshot as ds
 import dialogue_profiles as profiles
 import phone_actions as actions
 from ledger_actions import _open_item
-from wechat_todo_v3 import MAX_BUBBLES, _command_bubbles
+from wechat_todo_v3 import MAX_BUBBLES, _command_bubbles, version_of
 
 MOBILE = Path.home()/".devspace"/"var"/"sharkydesk-mobile"
 UUID = re.compile(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}")
@@ -72,6 +72,53 @@ def _unchanged(raw,parts):
                     for m,proof in zip(rows[-len(parts):],parts)))
 
 
+def _retained_card(cmd,raw,item):
+    continuous=(item.get("state")=="continuous" and item.get("continuousChat") is True
+                and item.get("continuityOnly") is True and raw.get("continuousOnly") is True
+                and not raw.get("liveOnly") and not item.get("liveOnly"))
+    live=(item.get("state")=="live" and item.get("liveOnly") is True
+          and raw.get("liveOnly") is True and raw.get("is_self") is False
+          and not raw.get("continuousOnly") and not item.get("continuityOnly"))
+    return ((continuous or live) and cmd.get("proactiveConfirmed") is True
+            and item.get("bindingComplete") is True and item.get("messagesComplete") is True
+            and raw.get("itemVersion")==cmd["itemVersion"]
+            and type(raw.get("is_self")) is bool and type(raw.get("sort_seq")) is int
+            and type(raw.get("stamp")) is int and raw["stamp"]>0 and bool(raw.get("mid"))
+            and cmd.get("contactKey")==raw.get("contactKey")==item.get("contactKey")
+            ==version_of(raw["account"],raw["target"]))
+
+
+def _proactive_head(raw,parts):
+    """Check both directions against the live account. Only our proven parts may follow the anchor."""
+    from reader_contract import realtime_account_reader
+    account,target=raw["account"],raw["target"]
+    reader=realtime_account_reader(account,lock_timeout_seconds=.5)
+    response=reader.weixin_read_messages(user=target,limit=len(parts)+2,offset=0)
+    if (response.get("ok") is not True or response.get("account_wxid")!=account
+            or response.get("user")!=target or not response.get("messages")):
+        return False
+    rows=sorted(response["messages"],key=lambda r:(r["create_time"],r["sort_seq"],r["local_id"]))
+    if len(rows)<=len(parts):
+        return False
+    anchor=rows[-len(parts)-1]
+    if (anchor.get("direction_known") is not True or anchor.get("is_self") is not raw["is_self"]
+            or anchor.get("sender_username")!=(account if raw["is_self"] else target)
+            or str(anchor["local_id"])!=str(raw["mid"]) or anchor["create_time"]!=raw["stamp"]
+            or anchor["sort_seq"]!=raw["sort_seq"]):
+        return False
+    observed=raw.get("messages") or []
+    if (not observed or str(int(anchor["type_code"]) & 0xffffffff)!=observed[-1]["type"]
+            or (anchor.get("content") or "")!=observed[-1]["content"]):
+        return False
+    for row,proof in zip(rows[-len(parts):],parts):
+        if (row.get("is_self") is not True or row.get("direction_known") is not True
+                or row.get("sender_username")!=account or row.get("content")!=proof["text"]
+                or row["create_time"]!=proof["at"]
+                or f"{row['sort_seq']}:{row['local_id']}"!=proof["messageId"]):
+            return False
+    return True
+
+
 def _admit(cmd,raw,device,number,text,pid):
     """Create a single, short-lived broker authorization outside the public job queue."""
     from direct_delivery_local import _call_direct
@@ -103,14 +150,17 @@ def _original(cmd,raw,accounts):
 
 
 def _finish(cmd,raw,proof,db,item):
-    from followup_ledger import close
-    # Never close a different inbound that arrived during the send.
-    with actions._transaction() as ledger:
-        row=ledger.execute("SELECT account,target,mid,stamp,status FROM items WHERE id=?",(raw["id"],)).fetchone()
-        if not row or any(row[k]!=raw[k] for k in ("account","target","mid","stamp")):
-            return False
-        if row["status"] in ("open","new"):
-            close(ledger,raw["id"],"replied",epoch=int(proof["parts"][0]["at"]))
+    if cmd["action"]=="send":
+        from followup_ledger import close
+        # Never close a different inbound that arrived during the send.
+        with actions._transaction() as ledger:
+            row=ledger.execute("SELECT account,target,mid,stamp,status FROM items WHERE id=?",(raw["id"],)).fetchone()
+            if not row or any(row[k]!=raw[k] for k in ("account","target","mid","stamp")):
+                return False
+            if row["status"] in ("open","new"):
+                close(ledger,raw["id"],"replied",epoch=int(proof["parts"][0]["at"]))
+    elif cmd["action"]!="proactive":
+        return False
     displayed=[*(item.get("options") or []),*(item.get("assistantOptions") or [])]
     if not cmd.get("stickerId"):
         profiles.record_delivery(db,raw,{**cmd,"displayedOptions":displayed},proof)
@@ -130,6 +180,9 @@ def _remember_pending(log_path,cmd,raw,item,attempted):
     texts=cmd["bubbles"]
     binding={k:raw[k] for k in ("account","target","id","mid","stamp")}
     binding.update({k:cmd[k] for k in ("operationId","accountRole","rowKey","itemVersion","choice")})
+    binding["action"]=cmd["action"]
+    if cmd["action"]=="proactive":
+        binding.update(contactKey=cmd["contactKey"],proactiveConfirmed=True,createdAtMs=cmd["createdAtMs"])
     binding.update(attempted=attempted,withSticker=bool(cmd.get("stickerId")),
                    payloads=[_payload(s) for s in texts],
                    copied=[i for i,s in enumerate(texts) if "".join(s.split()) in proposed],
@@ -157,6 +210,13 @@ def _late_result(binding,db):
     _,accounts=ds.bindings()
     if accounts.get(binding["accountRole"])!=account:
         return None
+    action=binding.get("action","send")
+    earliest=binding["stamp"]
+    if action=="proactive":
+        if (binding.get("proactiveConfirmed") is not True
+                or binding.get("contactKey")!=version_of(account,target)):
+            return None
+        earliest=max(earliest,binding["createdAtMs"]//1000-30)
     total=len(binding["payloads"])
     if not 1<=binding["attempted"]<=total<=MAX_BUBBLES:
         return None
@@ -181,7 +241,7 @@ def _late_result(binding,db):
             return None
         if (not re.fullmatch(r"[0-9]+:[1-9][0-9]*",str(evidence.get("message_id")))
                 or any(p["messageId"]==evidence["message_id"] for p in parts)
-                or not binding["stamp"]-2<=int(evidence["create_time"])<=int(time.time())+30):
+                or not earliest-2<=int(evidence["create_time"])<=int(time.time())+30):
             return None
         parts.append({"text":text,"messageId":evidence["message_id"],"at":evidence["create_time"]})
     if len(parts)!=total or binding["withSticker"]:
@@ -192,9 +252,11 @@ def _late_result(binding,db):
     displayed=[{"bubbles":[texts[i]]} for i in binding["copied"]]
     if binding["copiedAll"]:
         displayed.append({"bubbles":texts})
-    cmd=dict(binding,action="send",confirmed=True,bubbles=texts)
+    cmd=dict(binding,action=action,confirmed=True,bubbles=texts)
     if not _finish(cmd,binding,proof,db,{"options":displayed}):
         return None
+    if action=="proactive":
+        return "verified","delivery_verified"
     with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
         row=ledger.execute("SELECT status FROM items WHERE id=? AND account=? AND target=? AND mid=? AND stamp=?",
                            tuple(binding[k] for k in ("id","account","target","mid","stamp"))).fetchone()
@@ -205,7 +267,7 @@ def _late_result(binding,db):
 
 def reconcile(path,receipt,db):
     """Reconcile only the original operation. No authorization, model call or send."""
-    if (receipt.get("action")!="send" or receipt.get("status")!="unknown"
+    if (receipt.get("action") not in ("send","proactive") or receipt.get("status")!="unknown"
             or receipt.get("reason")!="text_pending" or not UUID.fullmatch(str(receipt.get("operationId") or ""))):
         return receipt
     op=receipt["operationId"]
@@ -218,6 +280,8 @@ def reconcile(path,receipt,db):
             if not current or json.loads(current[0])!=receipt:
                 return receipt
             binding=json.loads(current[1])
+            if binding.get("action","send")!=receipt["action"]:
+                return receipt
             if any(receipt[k]!=binding[k] for k in ("operationId","rowKey","itemVersion","accountRole")):
                 return receipt
             state=_late_result(binding,db)
@@ -238,10 +302,12 @@ def deliver(cmd,raw,db,item,device_id,log_path):
         return result("unknown","partial_delivery") if parts else result("unavailable",reason)
 
     parts=[]
-    if (cmd.get("action")!="send" or cmd.get("confirmed") is not True or not raw or not device_id
+    action=cmd.get("action")
+    proactive=action=="proactive"
+    if (action not in ("send","proactive") or cmd.get("confirmed") is not True or not raw or not device_id
             or not UUID.fullmatch(str(cmd.get("operationId") or ""))
             or not _command_bubbles(cmd.get("bubbles")) or not cmd.get("confirmedRecipient")
-            or not cmd.get("confirmedAccount") or "send" not in item.get("enabledActions",[])
+            or not cmd.get("confirmedAccount") or action not in item.get("enabledActions",[])
             or item.get("displayName")!=cmd["confirmedRecipient"]
             or any(item.get(k)!=cmd.get(k) for k in ("accountRole","rowKey","itemVersion"))):
         return result("rejected","confirmation_required")
@@ -255,17 +321,34 @@ def deliver(cmd,raw,db,item,device_id,log_path):
             or not _safe_private_target(target,account) or raw.get("accountRole")!=cmd["accountRole"]
             or raw.get("rowKey")!=cmd["rowKey"]):
         return result("rejected","not_private_contact")
+    if proactive and not _retained_card(cmd,raw,item):
+        return result("rejected","confirmation_required")
+    if not proactive and (raw.get("liveOnly") or raw.get("continuousOnly")):
+        return result("rejected","confirmation_required")
     device=_device()
     if device.get("device_id")!=device_id or not device.get("claimed_at"):
         return result("rejected","device_changed")
     try:
         with contact_send_lock(account,target,timeout_seconds=5,stale_seconds=240):
             _,accounts=ds.bindings()
-            if accounts.get(cmd["accountRole"])!=account or not _original(cmd,raw,accounts):
+            if accounts.get(cmd["accountRole"])!=account:
                 return result("stale","ledger_identity_changed")
+            if proactive:
+                from contact_flags import authorized
+                def unchanged():
+                    try:
+                        return authorized(raw,cmd,db) is True and _proactive_head(raw,parts)
+                    except (ImportError,OSError,RuntimeError,KeyError,ValueError,TypeError,sqlite3.Error):
+                        # No dispatch is attempted on incomplete or unavailable head data.
+                        return False
+            else:
+                if not _original(cmd,raw,accounts):
+                    return result("stale","ledger_identity_changed")
+                def unchanged():
+                    return _unchanged(raw,parts)
             prepared=None
             if cmd.get("stickerId"):
-                if cmd.get("stickerConfirmed") is not True or not _unchanged(raw,[]):
+                if cmd.get("stickerConfirmed") is not True or not unchanged():
                     return result("stale","current_head_mismatch")
                 try:
                     prepared,reason=stickers.prepare(cmd,raw,item)
@@ -278,7 +361,7 @@ def deliver(cmd,raw,db,item,device_id,log_path):
                 if (route.get("ok") is not True or route.get("account_wxid")!=account
                         or int(route.get("pid") or 0)<=0):
                     return stopped("account_offline")
-                if (not _unchanged(raw,parts) or _device()!=device or
+                if (not unchanged() or _device()!=device or
                         not -30000<=time.time()*1000-cmd["createdAtMs"]<=120000):
                     return stopped("current_head_mismatch") if parts else result("stale","current_head_mismatch")
                 try:
@@ -295,13 +378,15 @@ def deliver(cmd,raw,db,item,device_id,log_path):
                 if not proof:
                     _remember_pending(log_path,cmd,raw,item,number)
                     return result("unknown","text_pending")
+                if proactive and any(p["messageId"]==proof["messageId"] for p in parts):
+                    return result("unknown","partial_delivery")
                 parts.append(proof)
             receipt={"verified":True,"operationId":cmd["operationId"],"account":account,"target":target,"parts":parts}
             if prepared:
                 # All text parts have already been independently verified. Register
                 # their authorship even when media reconciliation will finish later.
                 profiles.record_delivery(db,raw,{**cmd,"displayedOptions":[*(item.get("options") or []),*(item.get("assistantOptions") or [])]},receipt)
-                if _device()!=device or not _unchanged(raw,parts) or time.time()*1000-cmd["createdAtMs"]>120000:
+                if _device()!=device or not unchanged() or time.time()*1000-cmd["createdAtMs"]>120000:
                     return result("unknown","sticker_failed")
                 try:
                     sticker=stickers.submit(prepared,log_path)
@@ -313,6 +398,8 @@ def deliver(cmd,raw,db,item,device_id,log_path):
                 receipt["mediaRecord"]=prepared[2]
             if not _finish(cmd,raw,receipt,db,item):
                 return result("unknown","readback_required")
+            if proactive:
+                return {"status":"verified","reason":"delivery_verified","evidence":receipt}
             return {"status":"verified","reason":"delivery_verified","evidence":receipt,"ledgerId":raw["id"]}
     except (OSError,RuntimeError,ValueError,KeyError,sqlite3.Error):
         return result("unknown","partial_delivery" if parts else "readback_required")
@@ -323,10 +410,19 @@ def verify(cmd,value):
     if (value.get("status")!="verified" or proof.get("verified") is not True
             or proof.get("operationId")!=cmd["operationId"] or not proof.get("parts")):
         return False
-    with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
-        row=ledger.execute("SELECT account,target,status FROM items WHERE id=?",(value["ledgerId"],)).fetchone()
-    if (not row or row["status"] in ("open","new") or row["account"]!=proof["account"]
-            or row["target"]!=proof["target"]):
+    if cmd.get("action")=="proactive":
+        _,accounts=ds.bindings()
+        if (cmd.get("proactiveConfirmed") is not True or cmd.get("confirmed") is not True
+                or accounts.get(cmd["accountRole"])!=proof["account"]
+                or cmd.get("contactKey")!=version_of(proof["account"],proof["target"])):
+            return False
+    elif cmd.get("action")=="send":
+        with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
+            row=ledger.execute("SELECT account,target,status FROM items WHERE id=?",(value["ledgerId"],)).fetchone()
+        if (not row or row["status"] in ("open","new") or row["account"]!=proof["account"]
+                or row["target"]!=proof["target"]):
+            return False
+    else:
         return False
     readback=[_proof(cmd,proof,n,text) for n,text in enumerate(cmd["bubbles"],1)]
     if readback!=proof["parts"]:

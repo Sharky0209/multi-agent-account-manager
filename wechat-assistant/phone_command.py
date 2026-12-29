@@ -12,6 +12,7 @@ import desktop_snapshot as ds
 import dialogue_profiles as profiles
 import phone_actions
 import phone_delivery
+import contact_flags
 from sticker_preview import suggest_pairing
 from dialogue_model import routes
 from wechat_todo_v3 import MUTATIONS, build_options, version_of, receipt, validate_command
@@ -34,11 +35,19 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             return phone_stickers.reconcile(path,result)
         return {"operationId":operation,"status":"unknown","reason":"not_found"}
 
+    inspect=refresh
+    if refresh is ds.refresh and command.get("contactKey"):
+        focus=command["contactKey"]
+        if not isinstance(focus,str) or not re.fullmatch(r"[a-f0-9]{32}",focus):
+            return receipt(operation,command,status="rejected",reason="invalid_contact")["receipt"]
+        inspect=lambda current_db:ds.collect(current_db,live=True,focus=focus,check_only=True,
+                                            check_sticker=bool(command.get("stickerId")))
+        refresh=lambda current_db:ds.refresh(current_db,live=True,focus=focus)
     projection=None
 
     def reload_snapshot():
         nonlocal projection
-        projection=refresh(db)
+        projection=inspect(db)
         return projection[0]
 
     def execute(cmd,snapshot):
@@ -48,16 +57,21 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if cmd["action"] in MUTATIONS and projection is not None and projection[0] is snapshot:
             latest,scopes,raw=projection
         else:
-            latest,scopes,raw=refresh(db)
+            latest,scopes,raw=inspect(db)
         check=validate_command(command,latest)
         if not check["ok"]:
             return check
         item=next(i for i in latest["items"] if i["rowKey"]==key)
         scope=scopes[key]
-        if cmd["action"]=="send":
+        if cmd["action"] in ("send","proactive"):
             if not latest.get("actionScope")=="row-v1":
                 return {"status":"unavailable","reason":"dispatch_unavailable"}
             return phone_delivery.deliver(cmd,raw.get(key),db,item,command.get("_confirmedDevice"),path)
+        if cmd["action"] in contact_flags.ACTIONS:
+            result=contact_flags.execute(cmd, raw.get(key), db)
+            if result["status"]=="verified":
+                refresh(db)
+            return result
         if cmd["action"] in phone_actions.capabilities():
             result=phone_actions.execute(cmd, raw.get(key), db)
             if result["status"]=="verified":
@@ -85,8 +99,11 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         options,err=build_options(generator=generator,account_role=cmd["accountRole"],target_key=key,
                     messages=item["messages"],context=item.get("context",[]),profile=profile,directions=cmd["directions"],
                     instruction=cmd["instruction"],previous_text=item["messages"][-1]["text"],
-                    previous_own=raw[key]["previous_own"])
+                    previous_own=raw[key]["previous_own"],bubble_count=cmd.get("bubbleCount"),
+                    chat_intent=cmd.get("chatIntent","reply"))
         if err:
+            if any(code=="bubble_count_mismatch" for _,code in getattr(generator,"attempts",[])):
+                err="bubble_count_mismatch"
             return {"status":"unavailable","reason":err,
                     "attemptedRoutes":[name for name,_ in getattr(generator,"attempts",[])],
                     "routeErrors":[code for _,code in getattr(generator,"attempts",[]) if code]}
@@ -96,7 +113,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             suggest_pairing(options,raw.get(key),profile,requested="带表情包感" in cmd["directions"])
         if options==item["options"]:
             return {"status":"unavailable","reason":"no_new_safe_options"}
-        latest=refresh(db)[0]
+        latest=inspect(db)[0]
         check=validate_command(command,latest)
         if not check["ok"]:
             return check
@@ -124,11 +141,13 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                 "suggestionSource":source,"attemptedRoutes":attempted}
 
     def verify(cmd,value):
-        if cmd["action"]=="send":
+        if cmd["action"] in ("send","proactive"):
             ok=phone_delivery.verify(cmd,value)
             if ok:
                 refresh(db)
             return ok
+        if cmd["action"] in contact_flags.ACTIONS:
+            return contact_flags.verify(cmd,value,db)
         return phone_actions.verify(cmd,value)
     gate=CommandGate(path=path,executor=execute,reload_snapshot=reload_snapshot,verify=verify)
     return gate.apply(command)["receipt"]

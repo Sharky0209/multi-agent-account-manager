@@ -124,6 +124,16 @@ class FillTests(unittest.TestCase):
         self.assertEqual(self.model.call_args.kwargs["context"],[])
         self.assertEqual(self.model.call_args.kwargs["profile"]["memory"],["之前讨论行程"])
 
+    def test_live_inbound_uses_assistant_but_retained_thread_is_manual(self):
+        self.item.update(state="live",liveOnly=True,currentHead=True)
+        self.assertEqual(self.run_once()["stored"],1)
+        self.assertEqual(self.routes.call_args.args[1],"assistant")
+        self.item.update(itemVersion="new",state="continuous",continuityOnly=True,continuousChat=True)
+        self.assertEqual(self.schedule()["status"],"current")
+        self.item.update(state="live",currentHead=False)
+        self.assertEqual(self.schedule()["status"],"current")
+        self.assertEqual(self.model.call_count,1)
+
     def test_busy_and_batch_limit(self):
         for n in range(2,9):
             self.add(n)

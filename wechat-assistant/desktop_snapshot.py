@@ -21,6 +21,8 @@ from pathlib import Path
 from queue import Empty, SimpleQueue
 
 import dialogue_profiles as profiles
+import contact_flags
+import live_threads
 from dialogue_model import offline_drafts
 from wechat_todo_readonly import _ledger_rows, build_snapshot, failure_snapshot
 from wechat_todo_v3 import (PRIVATE, ROLES, _preview, build_options, to_phone_snapshot, version_of)
@@ -31,6 +33,7 @@ BASE=Path("C:/ProgramData/WeChatUnansweredAssistant")
 CAN=Path("D:/WeixinGroupRelayData/weixin-message-canonical-v2.sqlite")
 HOME=Path("D:/SharkyLocalData-20261228")
 STORE=HOME/"dialogue.sqlite"
+LIVE_SNAPSHOT=HOME/"sharky-wechat-live-snapshot.json"
 SNAPSHOT=HOME/"sharky-wechat-todo-snapshot.json"
 TTL=4500  # one hourly scan, with 15 minutes for index publication
 BUDGET=1_200_000
@@ -447,12 +450,19 @@ def conversation(db,row,anchor,state,reader=None):
                       and m["sender_wxid"]==r["sender_wxid"] for m in newer) for r in raw):
             raw=newer
             fallback=origin
+    # A trailing Weixin service notice is not a reply. Keep the original
+    # message visible, but never infer permission to send past that notice.
+    notice=False
     current=[]
     seen=set()
     for m in raw:
         tcode=str(m["local_type"] & 0xffffffff)
-        if tcode in ("10000","10002") and "拍了拍" in (m["message_text"] or ""):
-            continue
+        if tcode in ("10000","10002"):
+            if m["create_time"]>=anchor["stamp"]:
+                notice=True
+                continue
+            if "拍了拍" in (m["message_text"] or ""):
+                continue
         if m["sender_wxid"]!=t or not m["local_id"] or m["local_id"] in seen:
             return None
         seen.add(m["local_id"])
@@ -468,7 +478,7 @@ def conversation(db,row,anchor,state,reader=None):
         AND create_time<? AND sender_wxid=? AND local_type=1 ORDER BY create_time DESC, sort_seq DESC LIMIT 2""",
         (a,t,anchor["first_at"],a))
     return {**anchor,"rowKey":row["row_key"],"accountRole":row["account_role"],"fallback":fallback,
-            "itemVersion":row["item_version"],"messages":current,
+            "itemVersion":row["item_version"],"messages":current,"noticeAfter":notice,
             "previous_own":[r[0] for r in previous if r[0]],
             "context":context,"contextComplete":context_complete}
 
@@ -537,10 +547,18 @@ def mark_actions(result, online, scans, now, controls):
         if not row["bindingComplete"] or role not in valid or not row.get("displayName"):
             continue
         allowed=["profile"]
+        allowed.extend(("pin", "continuous"))
         pending=row["state"]=="open"
         safe=bool(row["messagesComplete"] and row["messages"] and row["messages"][-1]["direction"]=="in")
+        independent=row["state"] in ("live","continuous")
         if pending and safe:
             allowed.append("regenerate")
+        if (independent and row.get("currentHead") and row["messagesComplete"] and row["messages"]
+                and (row["state"]=="continuous" or safe) and role in online
+                and 0<=now-scans.get(role,0)<TTL and row["displayName"]!="微信联系人"):
+            allowed.append("regenerate")
+            if "send" in controls:
+                allowed.append("proactive")
         if pending:
             allowed.extend(a for a in ("ignore","defer") if a in controls)
             if ("send" in controls and safe and role in online and
@@ -552,7 +570,39 @@ def mark_actions(result, online, scans, now, controls):
     result["enabledActions"]=sorted({a for row in result["items"] for a in row["enabledActions"]})
 
 
-def collect(db, *, resolve_missing=False):
+def _palette(bound,online):
+    from phone_stickers import populate
+    # Get previews independently while reading conversations, by account only.
+    result={"accounts":[dict(accountRole=role,nameComplete=True,online=role in online) for role in bound]}
+    populate(result,bound)
+    return {a["accountRole"]:{k:a[k] for k in ("stickerChoices","stickerStatus") if k in a}
+            for a in result["accounts"]}
+
+
+def _live_revision(db,rows,raw,scans,online,accounts,warnings):
+    # Compare conversation identities and generation counters before doing
+    # thumbnail work. Never advance a snapshot timestamp on an unchanged read.
+    profiles_stamp=tuple(db.execute("SELECT count(*),sum(version),max(updated) FROM profiles").fetchone())
+    drafts_stamp=tuple(db.execute("SELECT count(*),max(created) FROM suggestions").fetchone())
+    heads=[(key,r["account"],r["target"],r["mid"],r["stamp"],r["itemVersion"],r.get("current"),
+            r.get("noticeAfter"),r.get("continuousChat"),r.get("pinned"),r.get("displayName"),
+            [(m["local_id"],m["create_time"],m["is_self"]) for m in r["context"]])
+           for key,r in sorted(raw.items()) if r]
+    return version_of(heads,rows,scans,sorted(online),accounts,warnings,profiles_stamp,drafts_stamp)
+
+
+def _unchanged_live(revision,now_ms):
+    try:
+        saved=read_json(LIVE_SNAPSHOT)
+        if (saved.get("liveRevision")==revision and saved.get("completeness")=="complete"
+                and 0<=now_ms-saved["sourceAtMs"]<23000 and saved["expiresAtMs"]>now_ms
+                and all(i["bindingComplete"] for i in saved["items"])):
+            return saved
+    except (OSError,ValueError,KeyError,TypeError,AttributeError):
+        return None
+
+
+def collect(db, *, resolve_missing=False, live=False, focus="", check_only=False, check_sticker=False):
     state,bound=bindings()
     source_ms=time.time_ns()//1_000_000
     now=source_ms//1000
@@ -560,6 +610,16 @@ def collect(db, *, resolve_missing=False):
     scans={}
     accounts=[]
     rows,details=_ledger_rows(BASE/"followup.sqlite",bound=True)
+    flags=contact_flags.read(db)
+    if check_only:
+        # Never publish a partial projection. It exists only to validate a single command.
+        if not focus or not live or resolve_missing:
+            raise ValueError("missing_contact_scope")
+        rows=[r for r in rows if version_of(r["account"],r["target"])==focus]
+        flags={k:v for k,v in flags.items() if version_of(*k)==focus}
+    rosters={}
+    extras={}
+    warnings=[]
     urls={}
     for role,a in bound.items():
         report=state.get("lane_reports",{}).get(a,{}).get("hourly",{})
@@ -567,7 +627,11 @@ def collect(db, *, resolve_missing=False):
         if type(stamp) is int and 0<stamp<=now and report.get("last_report_account_wxid")==a:
             scans[role]=stamp
         peers={row["target"] for row in rows if row["account"]==a}
-        name,_,urls[a]=contacts(a,peers=peers)
+        peers.update(target for (account,target), flag in flags.items()
+                     if account==a and flag.get("continuous"))
+        name,rosters[role],urls[a]=contacts(a,peers=peers,roster=live)
+        if check_only:
+            rosters[role]={t for t in rosters[role] if version_of(a,t)==focus}
         accounts.append({"accountRole":role,"account":a,"displayName":name})
     complete=(details and len(scans)==2 and coverage.get("all_accounts_available") is True
         and not coverage.get("offline_accounts") and all(sorted(coverage.get(k,[]))==sorted(bound.values())
@@ -587,23 +651,62 @@ def collect(db, *, resolve_missing=False):
     anchors={}
     raw_messages={}
     # Keep a delayed reader from stalling the whole board.
-    reader_deadline=time.monotonic()+3
-    with closing(canonical()) as index:
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=1) as media, closing(canonical()) as index:
+        palette=None
+        revision=None
         index.execute("BEGIN")
+        if live:
+            with closing(readonly(BASE/"followup.sqlite")) as ledger:
+                ledger.execute("BEGIN")
+                dropped,extras,warnings=live_threads.reconcile(index,ledger,bound,rows,flags,scans,online,
+                    focus,rosters,realtime_account_reader,now,check_only=check_only)
+            if dropped:
+                data["items"]=[i for i in data["items"] if int(i["display_id"][1:]) not in dropped]
+                data["counts"]["total"]=len(data["items"])
+            for account in (() if check_only else set(m["account"] for m in extras.values())):
+                missing={m["target"] for m in extras.values() if m["account"]==account and m["target"] not in urls[account]}
+                if missing:
+                    urls[account].update(contacts(account,peers=missing)[2])
+            raw_messages.update(extras)
+        reader_deadline=time.monotonic()+3
         for item in data["items"]:
             anchor=row_map[int(item["display_id"][1:])]
             if bound.get(item["account_role"])!=anchor["account"]:
                 continue
+            flag=flags.get((anchor["account"],anchor["target"]),{})
+            anchor=dict(anchor,pinned=bool(flag.get("pinned")),
+                        continuousChat=bool(flag.get("continuous")))
             key=item["row_key"]
             anchors[key]=anchor
             raw_messages[key]=conversation(index,item,anchor,state,realtime_account_reader if time.monotonic()<reader_deadline else None)
-        fill_previews(index,raw_messages,resolve_missing=resolve_missing)
-    fill_avatars(accounts,raw_messages,urls)
+        if live and not check_only:
+            revision=_live_revision(db,rows,raw_messages,scans,online,accounts,warnings)
+            if (resolve_missing and complete and len(fresh)==2 and "live_sessions_unavailable" not in warnings
+                    and (previous:=_unchanged_live(revision,source_ms))):
+                return previous,None,None
+            palette=media.submit(_palette,bound,online)
+        if not check_only:
+            fill_previews(index,raw_messages,resolve_missing=resolve_missing)
+    if not check_only:
+        fill_avatars(accounts,raw_messages,urls)
     scopes={k:version_of(x["account"],x["target"]) for k,x in anchors.items()}
+    scopes.update({key:raw["contactKey"] for key,raw in extras.items()})
     if resolve_missing:
         profiles.refresh_active(db, raw_messages)
     result=compose_snapshot(data,accounts=accounts,anchors=anchors,conversation_for=raw_messages.get,
         profile_for=lambda k:profiles.load_profile(db,scopes[k]),generator=offline_drafts,now=now)
+    if live:
+        result["liveThreads"]=True
+        if revision:
+            result["liveRevision"]=revision
+        result["issues"].extend(warnings)
+    for key,raw in extras.items():
+        result["items"].append(live_threads.project(raw,profiles.load_profile(db,scopes[key])))
+    if result["counts"] is not None and live:
+        result["counts"]={"total":len(result["items"]),
+            "by_role":dict(Counter(i["accountRole"] for i in result["items"])),
+            "by_state":dict(Counter(i["state"] for i in result["items"]))}
     result["sourceAtMs"]=source_ms
     if result.get("lastSuccessfulReadAtMs")==now*1000:
         result["lastSuccessfulReadAtMs"]=source_ms
@@ -614,13 +717,24 @@ def collect(db, *, resolve_missing=False):
             and not (set(data.get("issues",[]))-{"coverage_incomplete","scan_incomplete"})):
         from phone_actions import capabilities
         mark_actions(result,online,scans,now,capabilities())
+        for item in result["items"]:
+            turn=raw_messages.get(item["rowKey"])
+            if turn and turn.get("noticeAfter"):
+                item.update(currentHead=False,enabledActions=["profile","pin","continuous"],
+                            topic="有后续系统消息，请到微信核对")
         import assistant_options
         with closing(readonly(BASE/"followup.sqlite")) as ledger:
             ledger.execute("BEGIN")
             assistant_options.project(ledger,db,state,bound,result["items"],raw_messages,scopes,now)
-        if "send" in result["enabledActions"]:
-            from phone_stickers import populate
-            populate(result,bound)
+        if (not check_only or check_sticker) and set(result["enabledActions"]) & {"send","proactive"}:
+            if palette:
+                palettes=palette.result()
+                for card in result["accounts"]:
+                    if card["nameComplete"] and card["online"]:
+                        card.update(palettes[card["accountRole"]])
+            else:
+                from phone_stickers import populate
+                populate(result,bound)
     return result,scopes,raw_messages
 
 
@@ -668,10 +782,12 @@ def _fit_snapshot(result):
         raise ValueError("payload_too_large")
 
 
-def refresh(db, *, resolve_missing=False):
-    result,scopes,raw=collect(db,resolve_missing=resolve_missing)
+def refresh(db, *, resolve_missing=False, live=False, focus=""):
+    result,scopes,raw=collect(db,resolve_missing=resolve_missing,live=live,focus=focus)
+    if raw is None:
+        return result,scopes,raw
     _fit_snapshot(result)
-    atomic_json(SNAPSHOT,result)
+    atomic_json(LIVE_SNAPSHOT if live else SNAPSHOT,result)
     if resolve_missing:
         import suggestion_fill
         suggestion_fill.schedule(db,result)
@@ -682,26 +798,31 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--learn",action="store_true")
     parser.add_argument("--evaluate",action="store_true")
+    parser.add_argument("--live",action="store_true")
+    parser.add_argument("--focus",default="")
     args=parser.parse_args()
+    if args.focus and not re.fullmatch(r"[a-f0-9]{32}",args.focus):
+        parser.error("invalid contact key")
     start=time.monotonic()
     HOME.mkdir(exist_ok=True,parents=True)
     with closing(profiles.connect(STORE)) as db:
         if args.learn or args.evaluate:
             print(json.dumps(learn(db,replay=args.evaluate)),flush=True)
         try:
-            result,_,_=refresh(db,resolve_missing=True)
+            result,_,_=refresh(db,resolve_missing=True,live=args.live,focus=args.focus)
         except (sqlite3.Error,ValueError,OSError,KeyError) as exc:
             result=to_phone_snapshot(failure_snapshot(last_source_at=int(time.time())))
             result["issues"].append(type(exc).__name__)
-            atomic_json(SNAPSHOT,result)
-        saved=read_json(SNAPSHOT)
+            atomic_json(LIVE_SNAPSHOT if args.live else SNAPSHOT,result)
+        published=LIVE_SNAPSHOT if args.live else SNAPSHOT
+        saved=read_json(published)
         print(json.dumps({"readback":saved==result,"state":result["completeness"],"counts":result["counts"],
                "accounts":sum(a["nameComplete"] for a in saved["accounts"]),
                "issues":saved["issues"],"messages":sum(len(i["messages"]) for i in saved["items"]),
                "bound":sum(bool(i["messages"]) for i in saved["items"]),
                "previews":sum(bool(m.get("preview")) for i in saved["items"] for m in i["messages"]),
                "suggestions":sum(bool(i["options"]) for i in saved["items"]),
-               "bytes":SNAPSHOT.stat().st_size,"elapsed":round(time.monotonic()-start,3)}))
+               "bytes":published.stat().st_size,"elapsed":round(time.monotonic()-start,3)}))
 
 
 if __name__=="__main__":

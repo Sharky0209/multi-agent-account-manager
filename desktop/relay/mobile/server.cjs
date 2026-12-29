@@ -223,7 +223,9 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
       const url=new URL(req.url,'http://localhost');
       let route=url.pathname;
       if(route.startsWith('/sharkydesk-mobile/'))route=route.slice('/sharkydesk-mobile'.length);
-      if(url.search)throw new ApiError(400,'QUERY_NOT_SUPPORTED');
+      const threads=req.method==='GET' && route==='/v1/wechat-todo/snapshot' &&
+        /^\?v=36(?:&live=1)?(?:&focus=[a-f0-9]{32})?$/.test(url.search);
+      if(url.search&&!threads)throw new ApiError(400,'QUERY_NOT_SUPPORTED');
       const method=req.method;
       if(method==='POST' && route==='/v1/device-claims'){
         const minute=Math.floor(Date.now()/60000);
@@ -255,7 +257,7 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
             return respond(200,await wechatTodo.settings(body));
           }
           if(method==='GET'&&route==='/v1/wechat-todo/snapshot')
-            return respond(200,await wechatTodo.snapshot(deviceId));
+            return respond(200,await wechatTodo.snapshot(deviceId,threads?{v:36,live:url.searchParams.has("live"),focus:url.searchParams.get("focus")||""}:{}));
           const receiptRoute=/^\/v1\/wechat-todo\/receipts\/([A-Za-z0-9_-]{1,100})$/.exec(route);
           if(method==='GET'&&receiptRoute)
             return respond(200,await wechatTodo.receipt(receiptRoute[1],deviceId));

@@ -170,6 +170,119 @@ test('private confirmation requires paired identity, exact account, recipient an
   assert.equal(calls.length,2);
 });
 
+test('only the paired phone can request v36 snapshots and a validated focus',async t=>{
+  const focus='a'.repeat(32), route='wechat-todo/snapshot';
+  const calls=[];
+  const {call}=await gateway(t,{work:false,wechatTodo:{
+    snapshot:(id,options)=>{calls.push([id,options]);return {ok:true}}
+  }});
+  const query=route+'?v=36&live=1&focus='+focus;
+  for(const token of ['fixture','review'])assert.equal((await call(query,null,token)).status,403);
+  assert.equal((await call(query,null,undefined,'other-device')).status,401);
+  for(const path of [route+'?live=1',route+'?v=37',route+'?v=36&live=0',query+'&live=1',
+      route+'?v=36&focus='+focus.toUpperCase(),route+'?v=36&focus=bad','wechat-todo/command?v=36'])
+    assert.equal((await call(path)).status,400);
+  assert.equal((await call(query,{operationId:randomUUID()})).status,400);
+  assert.deepEqual(calls,[]);
+  for(const suffix of ['', '?v=36','?v=36&live=1','?v=36&focus='+focus,'?v=36&live=1&focus='+focus])
+    assert.equal((await call(route+suffix)).status,200);
+  assert.deepEqual(calls,[[device,{}],[device,{v:36,live:false,focus:''}],[device,{v:36,live:true,focus:''}],
+    [device,{v:36,live:false,focus}],[device,{v:36,live:true,focus}]]);
+});
+
+function threadFixture(t){
+  const folder=workspace(t),now=Date.now(),calls=[],refreshes=[],contactKey='a'.repeat(32);
+  const item={rowKey:'primary:C'+contactKey,accountRole:'primary',contactKey,itemVersion:'rev-1',displayName:'示例联系人',
+    state:'continuous',continuityOnly:true,continuousChat:true,currentHead:true,enabledActions:['pin','continuous','proactive']};
+  const board={contract:'wechat-todo/v3',actionScope:'row-v1',completeness:'complete',isCurrent:true,
+    countsComplete:true,sourceAtMs:now,expiresAtMs:now+120000,enabledActions:['pin','continuous','proactive','send'],
+    accounts:[{accountRole:'primary',nameComplete:true,online:true,displayName:'示例号'}],items:[item]};
+  const write=()=>fs.writeFileSync(path.join(folder,'sharky-wechat-live-snapshot.json'),JSON.stringify(board));
+  write();
+  fs.writeFileSync(path.join(folder,'sharky-wechat-todo-snapshot.json'),JSON.stringify({...board,items:[]}));
+  const wechatTodo=require('./wechat-todo.cjs').createAdapter({folder,now:()=>now,execute:async(script,cmd,options)=>{
+    if(script==='desktop_snapshot.py'){
+      refreshes.push(options);
+      board.sourceAtMs=now;
+      write();
+      return;
+    }
+    assert.equal(script,'phone_command.py');
+    calls.push(cmd);
+    return {...cmd,status:'verified'};
+  }});
+  const request=(action,fields={})=>({operationId:randomUUID(),action,createdAtMs:now,accountRole:item.accountRole,
+    rowKey:item.rowKey,itemVersion:item.itemVersion,contactKey,confirmed:true,...fields});
+  const reply=fields=>request('proactive',{choice:'D',bubbles:['测试消息'],proactiveConfirmed:true,
+    confirmedAccount:board.accounts[0].displayName,confirmedRecipient:item.displayName,...fields});
+  return {calls,refreshes,item,board,write,wechatTodo,request,reply};
+}
+
+test('v36 live refresh does not replace the legacy pending list',async t=>{
+  const f=threadFixture(t),route='wechat-todo/snapshot';
+  const {call}=await gateway(t,{work:false,wechatTodo:f.wechatTodo});
+  f.board.sourceAtMs-=5000;
+  f.write();
+  assert.deepEqual((await call(route)).body.items,[]);
+  assert.deepEqual((await call(route+'?v=36')).body.items,[f.item]);
+  assert.deepEqual(f.refreshes,[]);
+  const focus=f.item.contactKey;
+  assert.deepEqual((await call(route+'?v=36&live=1&focus='+focus)).body.items,[f.item]);
+  assert.deepEqual(f.refreshes,[{v:36,live:true,focus}]);
+  assert.deepEqual((await call(route)).body.items,[]);
+  assert.deepEqual(f.calls,[]);
+});
+
+test('pin and continuous flags require a current contact, row permission and explicit boolean',async t=>{
+  const f=threadFixture(t),route='wechat-todo/command';
+  const {call}=await gateway(t,{work:false,wechatTodo:f.wechatTodo});
+  for(const action of ['pin','continuous']){
+    for(const [fields,status] of [[{contactKey:undefined},400],[{contactKey:'b'.repeat(32)},409],
+        [{confirmed:false},400],[{enabled:1},400]])
+      assert.equal((await call(route,f.request(action,{enabled:true,...fields}))).status,status);
+    for(const enabled of [true,false])
+      assert.equal((await call(route,f.request(action,{enabled}))).body.status,'verified');
+  }
+  assert.deepEqual(f.calls.map(c=>[c.action,c.enabled]),[['pin',true],['pin',false],['continuous',true],['continuous',false]]);
+  f.item.enabledActions=[];
+  f.write();
+  await assert.rejects(f.wechatTodo.command(f.request('pin',{enabled:true}),device),{status:403});
+  assert.equal(f.calls.length,4);
+});
+
+test('proactive replies require fresh confirmation, device and exact recipient on both thread types',async t=>{
+  const f=threadFixture(t),route='wechat-todo/command';
+  const {call}=await gateway(t,{work:false,wechatTodo:f.wechatTodo});
+  assert.equal((await call(route,f.reply(),'fixture')).status,403);
+  assert.equal((await call(route,f.reply(),undefined,'other-device')).status,401);
+  for(const [fields,status] of [[{confirmed:false},403],[{proactiveConfirmed:undefined},403],
+      [{contactKey:'b'.repeat(32)},409],[{itemVersion:'rev-0'},409],[{accountRole:'secondary'},409],
+      [{confirmedAccount:'其他账号'},409],[{confirmedRecipient:'其他联系人'},409]])
+    assert.equal((await call(route,f.reply(fields))).status,status);
+  assert.equal(f.calls.length,0);
+  assert.equal((await call(route,f.reply({_confirmedDevice:'forged'}))).body.status,'verified');
+  Object.assign(f.item,{state:'live',liveOnly:true,continuityOnly:false,continuousChat:false});
+  f.write();
+  assert.equal((await call(route,f.reply())).body.status,'verified');
+  assert.deepEqual(f.calls.map(c=>c._confirmedDevice),[device,device]);
+});
+
+test('a retained row cannot use ordinary send or bypass proactive head and permission checks',async t=>{
+  const f=threadFixture(t);
+  const original={...f.item};
+  for(const patch of [{currentHead:false},{state:'open'},{continuousChat:false},{continuityOnly:false},
+                      {state:'live',liveOnly:false},{enabledActions:[]}]){
+    Object.assign(f.item,original,patch);
+    f.write();
+    await assert.rejects(f.wechatTodo.command(f.reply(),device),{status:403});
+  }
+  Object.assign(f.item,original,{enabledActions:['send','proactive']});
+  f.write();
+  await assert.rejects(f.wechatTodo.command(f.reply({action:'send'}),device),{status:403});
+  await assert.rejects(f.wechatTodo.command(f.reply({stickerId:'b'.repeat(32),stickerConfirmed:true}),device),{status:409});
+  assert.equal(f.calls.length,0);
+});
+
 test('unsupported workbench and relay revisions fail closed',()=>{
   for(const wire of [wireWorkbench,wireRelay])assert.throws(()=>wire('unexpected'));
 });

@@ -12,6 +12,7 @@ import uuid
 
 import desktop_snapshot as ds
 from sticker_preview import _asset_root, _last_used, MIN_GAP_SECONDS
+from wechat_todo_v3 import version_of
 
 SCENES={"affection":"喜欢","shy":"害羞","curious":"好奇","bedtime":"晚安","comfort":"安慰",
         "tease":"逗趣","laugh":"开心","celebrate":"庆祝","surprised":"惊讶","gentle":"可爱","pout":"委屈"}
@@ -142,6 +143,7 @@ def prepare(cmd,raw,item):
         items[0].get("kind")!="sticker" or items[0].get("nativeSubmitted") is True):
         return None,"sticker_unavailable"
     return (path,token,{"operationId":cmd["operationId"],"account":account,"target":target,
+        "action":cmd["action"],"contactKey":cmd.get("contactKey"),
         "asset_id":key,"draft_id":draft_id,"plan_id":plan,"inbound_id":str(raw["mid"]),
         "state":"submit_requested_unknown","source":"phone_confirmed",
         "id":raw["id"],"mid":raw["mid"],"stamp":raw["stamp"],"rowKey":cmd["rowKey"],
@@ -186,15 +188,24 @@ def readback(record):
 
 def reconcile(path,receipt):
     """Look up a late media receipt only. Never call the submit route twice."""
-    if receipt.get("action")!="send" or receipt.get("status")!="unknown" or receipt.get("reason")!="sticker_pending":
+    if receipt.get("action") not in ("send","proactive") or receipt.get("status")!="unknown" or receipt.get("reason")!="sticker_pending":
         return receipt
     op=receipt["operationId"]
     try:
         with closing(ds.readonly(path)) as log:
-            found=log.execute("SELECT binding FROM sticker_checks WHERE operation=?",(op,)).fetchone()
-        if not found:
+            found=log.execute("""SELECT c.binding,o.receipt FROM sticker_checks c
+                JOIN operations o ON o.id=c.operation WHERE o.id=? AND o.guarded=1
+                AND o.row_key=? AND o.version=?""",(op,receipt["rowKey"],receipt["itemVersion"])).fetchone()
+        if not found or json.loads(found[1])!=receipt:
             return receipt
         record=json.loads(found[0])
+        if record.get("action","send")!=receipt["action"]:
+            return receipt
+        if receipt["action"]=="proactive":
+            _,accounts=ds.bindings()
+            if (accounts.get(record["accountRole"])!=record["account"] or
+                    record.get("contactKey")!=version_of(record["account"],record["target"])):
+                return receipt
         if any(record.get(k)!=receipt.get(k) for k in ("operationId","rowKey","accountRole","itemVersion")):
             return receipt
         proof=readback(record)
@@ -202,19 +213,20 @@ def reconcile(path,receipt):
             return receipt
         if proof is False:
             return dict(receipt,reason="sticker_failed")
-        import phone_actions as actions
-        from followup_ledger import close
-        with actions._transaction() as ledger:
-            row=ledger.execute("SELECT account,target,mid,stamp,status FROM items WHERE id=?",(record["id"],)).fetchone()
-            if not row or any(row[k]!=record[k] for k in ("account","target","mid","stamp")):
-                return receipt
-            if row["status"] in ("open","new"):
-                close(ledger,record["id"],"replied",epoch=proof["at"])
-        with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
-            row=ledger.execute("SELECT status FROM items WHERE id=? AND account=? AND target=? AND mid=? AND stamp=?",
-                tuple(record[k] for k in ("id","account","target","mid","stamp"))).fetchone()
-            if not row or row[0] in ("open","new"):
-                return receipt
+        if receipt["action"]=="send":
+            import phone_actions as actions
+            from followup_ledger import close
+            with actions._transaction() as ledger:
+                row=ledger.execute("SELECT account,target,mid,stamp,status FROM items WHERE id=?",(record["id"],)).fetchone()
+                if not row or any(row[k]!=record[k] for k in ("account","target","mid","stamp")):
+                    return receipt
+                if row["status"] in ("open","new"):
+                    close(ledger,record["id"],"replied",epoch=proof["at"])
+            with closing(ds.readonly(actions._LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
+                row=ledger.execute("SELECT status FROM items WHERE id=? AND account=? AND target=? AND mid=? AND stamp=?",
+                    tuple(record[k] for k in ("id","account","target","mid","stamp"))).fetchone()
+                if not row or row[0] in ("open","new"):
+                    return receipt
         verified=dict(receipt,status="verified",reason="delivery_verified")
         with closing(sqlite3.connect(path)) as log,log:
             log.execute("UPDATE operations SET receipt=? WHERE id=? AND guarded=1 AND row_key=? AND version=?",

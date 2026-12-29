@@ -295,7 +295,9 @@ def record_delivery(db,raw,cmd,proof):
     """
     try:
         if (not raw or not isinstance(proof,dict) or proof.get("verified") is not True
-                or cmd.get("action")!="send" or cmd.get("confirmed") is not True
+                or cmd.get("action") not in ("send","proactive") or cmd.get("confirmed") is not True
+                or cmd.get("action")=="proactive" and (cmd.get("proactiveConfirmed") is not True
+                    or cmd.get("contactKey")!=version_of(raw.get("account"),raw.get("target")))
                 or not cmd.get("operationId") or proof.get("operationId")!=cmd["operationId"]
                 or raw.get("accountRole")!=cmd.get("accountRole") or raw.get("rowKey")!=cmd.get("rowKey")
                 or not raw.get("account") or not raw.get("target") or raw["account"]==raw["target"]

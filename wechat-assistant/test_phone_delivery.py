@@ -354,6 +354,166 @@ class PrivateDelivery(unittest.TestCase):
         self.learn.assert_not_called()
         self.assertNotIn("/api/media/send",self.events)
 
+    def retained(self,*,live=False,sticker=False):
+        from wechat_todo_v3_producer import CommandGate
+        import live_threads
+        a,t="account-one","same-peer"
+        messages=[dict(account=a,target=t,local_id=7,sort_seq=6,create_time=self.f.now-2,
+                       type="1",is_self=not live,content="聊天记录")]
+        raw=live_threads.special("primary",a,t,"重名",{"continuous":not live},messages,True,live)
+        item=live_threads.project(raw,{})
+        item["enabledActions"]=["proactive"]
+        cmd=dict(self.combo() if sticker else self.cmd,action="proactive",contactKey=raw["contactKey"],
+                 rowKey=raw["rowKey"],itemVersion=raw["itemVersion"],
+                 proactiveConfirmed=True,choice="D",bubbles=["我再补一句"])
+        self.auth=Mock(return_value=True)
+        self.head=dict(is_self=not live,direction_known=True,sort_seq=6,local_id=7,create_time=raw["stamp"],
+                       content="聊天记录",type_code=1,sender_username=raw["target"] if live else raw["account"])
+        def read(**kw):
+            return dict(ok=True,user=raw["target"],account_wxid=raw["account"],messages=[
+                *[dict(is_self=True,direction_known=True,sender_username=raw["account"],content=text,
+                       sort_seq=12,local_id=n,create_time=self.f.now) for n,(_,_,text) in enumerate(self.calls,1)],
+                self.head])
+        self.reader=Mock(side_effect=read)
+        self.enterContext(patch.dict(sys.modules,{"contact_flags":SimpleNamespace(authorized=self.auth),
+              "reader_contract":SimpleNamespace(realtime_account_reader=lambda *a,**kw:
+                                                  SimpleNamespace(weixin_read_messages=self.reader))}))
+        self.enterContext(patch.object(sender.actions,"_transaction",side_effect=AssertionError("ledger write")))
+        self.enterContext(patch.object(sender,"_original",side_effect=AssertionError("ledger check")))
+        self.journal=self.home/"phone-operations.sqlite"
+        CommandGate(path=self.journal)
+        return cmd,raw,item
+
+    def deliver_retained(self,cmd,raw,item):
+        return sender.deliver(cmd,raw,None,item,"test-paired",self.journal)
+
+    def remember_retained(self,cmd,result):
+        receipt={k:cmd[k] for k in ("action","operationId","rowKey","itemVersion","accountRole")}
+        receipt.update(status=result["status"],reason=result["reason"])
+        with closing(sender.sqlite3.connect(self.journal)) as db,db:
+            db.execute("INSERT INTO operations VALUES(?,?,?,?,1,?)",
+                       (cmd["operationId"],"intent",cmd["rowKey"],cmd["itemVersion"],json.dumps(receipt)))
+        return receipt
+
+    def test_proactive_confirmed_self_head_and_multiple_bubbles(self):
+        cmd,raw,item=self.retained()
+        cmd["bubbles"].append("还有，下周再讨论")
+        def emit(*args,**kwargs):
+            result=self.dispatch(*args,**kwargs)
+            result["delivery_proof"]["message_id"]=f"12:{len(self.calls)}"
+            return result
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=emit):
+            result=self.deliver_retained(cmd,raw,item)
+        self.assertEqual(result["status"],"verified",result)
+        self.assertTrue(sender.verify(cmd,result))
+        self.assertFalse(sender.verify(dict(cmd,contactKey="changed"),result))
+        self.assertEqual(self.reader.call_count,2)
+        self.assertEqual(self.auth.call_count,2)
+        self.assertEqual(self.learn.call_count,1)
+        self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def test_retained_phone_command_rechecks_contact_then_fences_duplicates(self):
+        import contact_flags as real_flags
+        cmd,raw,item=self.retained()
+        snapshot=self.refresh(None)[0]
+        snapshot.update(enabledActions=["proactive"],items=[item])
+        db=sender.profiles.connect(self.home/"dialogue.sqlite")
+        self.addCleanup(db.close)
+        real_flags.execute(dict(cmd,action="continuous",enabled=False),raw,db)
+        key=cmd["rowKey"]
+        def run(command):
+            return phone_command.process(command,db,home=self.home,
+                refresh=lambda _: (snapshot,{key:cmd["contactKey"]},{key:raw}))
+        with patch.dict(sys.modules,{"contact_flags":real_flags}):
+            self.assertEqual(run(dict(cmd,operationId=str(uuid.uuid4())))["status"],"stale")
+            self.assertFalse(self.calls)
+            self.assertEqual(real_flags.execute(dict(cmd,action="continuous",enabled=True),raw,db)["status"],"verified")
+            for invalid in [dict(confirmedAccount="account-two"),dict(confirmedRecipient="wrong"),
+                            dict(_confirmedDevice="other"),dict(proactiveConfirmed=False)]:
+                denied=run(dict(cmd,operationId=str(uuid.uuid4()),**invalid))
+                self.assertIn(denied["status"],["stale","rejected"])
+            self.assertFalse(self.calls)
+            result=run(cmd)
+            self.assertEqual(result["status"],"verified",result)
+            self.assertEqual(run(cmd),result)
+            self.assertEqual(run(dict(cmd,operationId=str(uuid.uuid4())))["reason"],"prior_operation_requires_readback")
+            self.assertEqual(len(self.calls),1)
+            self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def test_proactive_live_inbound_and_changed_head(self):
+        cmd,raw,item=self.retained(live=True)
+        for field,value in [("is_self",True),("sender_username","someone"),("direction_known",False),
+                            ("local_id",8),("sort_seq",2),("create_time",1),("type_code",3),("content","changed")]:
+            with patch.dict(self.head,{field:value}):
+                self.assertEqual(self.deliver_retained(cmd,raw,item)["status"],"stale")
+        self.assertFalse(self.calls)
+        result=self.deliver_retained(cmd,raw,item)
+        self.assertTrue(sender.verify(cmd,result))
+        self.learn.assert_called_once()
+
+    def test_proactive_requires_binding_and_separate_confirmation(self):
+        cmd,raw,item=self.retained()
+        for field,change in [(cmd,dict(contactKey="other")),(cmd,dict(proactiveConfirmed=False)),
+                            (item,dict(state="open")),(item,dict(continuousChat=False)),
+                            (item,dict(continuityOnly=False)),(item,dict(liveOnly=True)),
+                            (raw,dict(itemVersion="changed")),(raw,dict(continuousOnly=False)),
+                            (raw,dict(is_self=None))]:
+            with patch.dict(field,change):
+                self.assertEqual(self.deliver_retained(cmd,raw,item)["status"],"rejected")
+        self.auth.return_value=False
+        self.assertEqual(self.deliver_retained(cmd,raw,item)["status"],"stale")
+        self.assertFalse(self.calls)
+        self.learn.assert_not_called()
+
+    def test_proactive_stops_on_intervening_message(self):
+        cmd,raw,item=self.retained()
+        cmd["bubbles"].append("一会说")
+        read=self.reader.side_effect
+        def changed(**kwargs):
+            response=read(**kwargs)
+            if self.calls:
+                response["messages"].append(dict(self.head,create_time=self.f.now+2,local_id=909))
+            return response
+        self.reader.side_effect=changed
+        self.assertEqual(self.deliver_retained(cmd,raw,item)["reason"],"partial_delivery")
+        self.assertEqual(len(self.calls),1)
+
+    def test_proactive_late_text_never_closes_followup(self):
+        cmd,raw,item=self.retained()
+        with patch.object(self.modules["direct_delivery_local"],"_call_direct",side_effect=TimeoutError()) as send:
+            pending=self.remember_retained(cmd,self.deliver_retained(cmd,raw,item))
+            self.assertEqual(pending["reason"],"text_pending")
+            self.durable(cmd,target="other")
+            self.assertEqual(self.poll(),pending)
+            self.durable(cmd)
+            resolved=self.poll()
+            self.assertEqual(resolved["status"],"verified")
+            self.assertEqual(self.poll(),resolved)
+            send.assert_called_once()
+        self.learn.assert_called_once()
+        self.assertEqual(self.learn.call_args.args[2]["action"],"proactive")
+        self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def test_proactive_late_sticker_no_resubmit(self):
+        self.media(pending=True)
+        cmd,raw,item=self.retained(sticker=True)
+        pending=self.remember_retained(cmd,self.deliver_retained(cmd,raw,item))
+        self.assertEqual(pending["reason"],"sticker_pending")
+        self.assertEqual(self.poll()["status"],"verified")
+        self.assertEqual(self.poll()["status"],"verified")
+        self.assertEqual(self.events.count("/api/media/send"),1)
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(self.f.query("SELECT status FROM items WHERE id=1"),[("open",)])
+
+    def test_proactive_verified_sticker(self):
+        self.media()
+        cmd,raw,item=self.retained(sticker=True)
+        result=self.deliver_retained(cmd,raw,item)
+        self.assertEqual(result["status"],"verified",result)
+        self.assertTrue(sender.verify(cmd,result))
+        self.assertEqual(self.events.count("/api/media/send"),1)
+        self.learn.assert_called_once()
+
     def test_changed_head_or_unbound_pid(self):
         self.base.head["is_self"]=True
         self.assertEqual(self.process(self.cmd)["status"],"stale")
