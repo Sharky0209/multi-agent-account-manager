@@ -97,7 +97,11 @@ pub async fn desk_request(
             };
             // A regeneration can outlive the foreground request. The caller
             // reconciles the original operation id, it never repeats a POST.
-            let res = request.send().await.map_err(|_| "电脑未响应，请核对原操作")?;
+            let res = request.send().await.map_err(|e| {
+                if action=="wechat-snapshot" {
+                    if e.is_timeout() {"微信待办刷新超时"} else {"微信待办服务暂不可达"}
+                } else {"电脑未响应，请核对原操作"}
+            })?;
             if !res.status().is_success() {
                 return Err(format!("微信待办接口 HTTP {}",res.status().as_u16()));
             }

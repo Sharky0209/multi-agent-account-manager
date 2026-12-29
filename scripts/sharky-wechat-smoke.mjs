@@ -88,6 +88,7 @@ function setup(brainTest){
      return structuredClone(window.s)
    }
    if(action==="wechat-receipt"){
+    if(window.mode==="late-ignore"){window.queries.push(payload.operationId);return {...window.calls[0],status:"verified"}}
     if(window.mode==="late-sticker"){
       window.queries.push(payload.operationId);
       return {...window.calls.at(-1),status:"verified",reason:"delivery_verified"};
@@ -101,7 +102,9 @@ function setup(brainTest){
    if(action!=="wechat-command")throw Error("unexpected");
    window.calls.push(structuredClone(payload));
    if(window.mode==="late-sticker")return {...payload,status:"unknown",reason:"sticker_pending"};
-   if(window.mode==="timeout")throw Error("timeout");
+   if(window.mode==="timeout"||window.mode==="late-ignore")throw Error("timeout");
+   if(window.mode==="slow-ignore")await new Promise(resolve=>window.releaseIgnore=resolve);
+   if(window.mode==="deny-ignore")throw Error("HTTP 409");
    const r=items.find(i=>i.rowKey===payload.rowKey);
    if(window.mode==="mismatch")return {...payload,status:"verified",itemVersion:"wrong"};
    if(payload.action==="pin"||payload.action==="continuous"){
@@ -215,11 +218,10 @@ async function partialCoverage(){
  await ctl("copy-reply").waitFor();
  assert.equal(await ctl("choose").first().getAttribute("aria-pressed"),"true");
  assert.equal(await p.evaluate(()=>window.brainCalls[0].includeImages),true);
- assert.equal(await p.evaluate(()=>window.calls[0].action),"regenerate");
- assert.equal(await p.evaluate(()=>window.calls[0].includeImages),undefined);
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
  await tap("back");await ctl("account").nth(1).tap();await tap("item");
- assert.equal(await ctl("model").isDisabled(),true);
- assert.equal(await p.evaluate(()=>window.calls.length),1);
+ assert.equal(await ctl("model").isEnabled(),true);
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
  await p.close();
  console.log("Partial coverage: scoped draft, photo, first choice, no cross-account action passed");
 }
@@ -313,7 +315,7 @@ async function assistantReplies(){
  assert.equal(await d.getAttribute("data-pane"),"confirm");
  await tap("cancel");await tap("again");await ctl("source").last().tap();
  await tap("generate");await d.getByText("Muse · Demo · 答复",{exact:true}).waitFor();
- assert.deepEqual(await p.evaluate(()=>window.calls.map(c=>c.route)),["assistant","brain"]);
+ assert.deepEqual(await p.evaluate(()=>window.calls.map(c=>c.route)),["assistant"]);
  await p.close();
  console.log("Existing A/B, per-turn assistant and brain, original confirmation, no actual send passed");
 }
@@ -347,7 +349,7 @@ async function brainRoutes(){
      await sheet.locator("[value=cancel]").tap();
      await sheet.waitFor({state:"hidden"});
      assert.deepEqual(await p.evaluate(()=>[window.brainCalls.length,window.calls.length,
-       window.activities.some(a=>a.drafting)]),[index,index,false]);
+       window.activities.some(a=>a.drafting)]),[index,0,false]);
      await tap("generate");
      await sheet.locator("[value=yes]").tap();
    }
@@ -357,19 +359,15 @@ async function brainRoutes(){
    assert.deepEqual(activities.filter(a=>a.drafting).map(a=>a.drafting),[target.family??target.provider]);
    assert.equal(activities.at(-1).drafting,"");
    assert.doesNotMatch(JSON.stringify(activities),/brainId|apiKey|第一版|下午讨论|小河|Demo/);
-   const {local,remote}=await p.evaluate(()=>({local:window.brainCalls.at(-1),remote:window.calls.at(-1)}));
+   const local=await p.evaluate(()=>window.brainCalls.at(-1));
    assert.equal(local.brainId,target.id);
    assert.equal(local.brainProvider,target.provider);
    assert.equal(!!local.dotConfirmed,dot);
    assert.equal(local.instruction,"提议下午讨论");assert.equal(local.bubbleCount,undefined);
    assert.equal(local.directions.length,1);
-   assert.equal(remote.action,"regenerate");
-   assert.equal(remote.route,"brain");
-   assert.equal(remote.brainOptions.length,3);
-   assert.equal(remote.rowKey,"primary:P2");
-   for(const k of ["operationId","accountRole","rowKey","itemVersion","instruction","directions","contactKey"])
-     assert.deepEqual(remote[k],local[k]);
-   assert.doesNotMatch(JSON.stringify(remote),/brainId|apiKey|baseUrl|dotConfirmed|brainProvider/);
+   assert.equal(local.action,"regenerate");assert.equal(local.manualDraft,true);
+   assert.equal(local.route,"brain");assert.equal(local.rowKey,"primary:P2");
+   assert.equal(await p.evaluate(()=>window.calls.length),0);
  }
  for(const mode of ["wrong-provider","wrong-id"]){
    await p.evaluate(mode=>{window.mode=mode;window.activities=[]},mode);
@@ -381,7 +379,7 @@ async function brainRoutes(){
  await p.evaluate(()=>{window.mode="online";window.targets.pop()});
  await tap("again");await tap("generate");
  await d.getByText(/已选大脑不可用/).waitFor();
- assert.deepEqual(await p.evaluate(()=>[window.brainCalls.length,window.calls.length]),[targets.length+2,targets.length]);
+ assert.deepEqual(await p.evaluate(()=>[window.brainCalls.length,window.calls.length]),[targets.length+2,0]);
  await tap("back");await tap("settings");
  assert.equal(await select.inputValue(),"");
  await sheet.locator("[data-save]").tap();
@@ -440,11 +438,6 @@ async function test(width,platform){
  assert.match(await ctl("confirm").evaluate(el=>getComputedStyle(el).backgroundImage),/linear-gradient/);
  assert.equal(await p.evaluate(()=>window.calls.length),0);
  await tap("cancel");await tap("back");
- await tap("row-ignore");
- assert.equal(await d.getAttribute("data-pane"),"confirm");
- assert.match(await d.innerText(),/只结束本轮提醒/);
- await tap("cancel");await tap("back");
- assert.equal(await p.evaluate(()=>window.calls.length),0);
  await gestures(p,d,summary,tap,ctl,width);
  await tap("item");
  assert.equal(await d.locator(".wx-title img").count(),1);
@@ -510,7 +503,7 @@ async function test(width,platform){
  await d.getByText("档案已保存").waitFor();
  await tap("follow");await tap("follow-save");await tap("log");assert.match(await d.innerText(),/交流方案/);
  await tap("back");await tap("defer");await tap("delay");await tap("cancel");
- await tap("ignore");await tap("cancel");assert.equal(await p.evaluate(()=>window.calls.length),2);
+ assert.ok(await ctl("ignore").isEnabled());assert.equal(await p.evaluate(()=>window.calls.length),2);
  await tap("fold");await tap("next");await ctl("choose").nth(2).tap();await tap("send");
  await p.evaluate(()=>{window.mode="timeout"});await tap("confirm");
  await d.getByText(/结果未知/).first().waitFor();
@@ -521,7 +514,7 @@ async function test(width,platform){
  assert.equal(calls[2].stickerId,"safe");assert.deepEqual(calls[2].bubbles,["新版C","补充1","补充2","补充3","补充4"]);assert.equal(calls[2].optionsVersion,"V2");
  await tap("close");await d.waitFor({state:"detached"});
  await p.evaluate(()=>{window.mode="offline"});await summary.locator("[data-todo=refresh]").tap();
- await summary.getByText(/离线缓存/).first().waitFor();
+ await summary.getByText(/暂未更新|暂时无法同步|离线缓存/).first().waitFor();
  await p.evaluate(()=>{window.mode="online";Object.assign(window.s,{completeness:"read_failed",counts:null,items:[],sourceAtMs:Date.now()})});
  await summary.locator("[data-todo=refresh]").tap();
  await summary.getByText(/读取失败/).waitFor();
@@ -651,5 +644,68 @@ async function liveInbox(){
  await p.close();
  console.log("Foreground live list/detail refresh, protected input, same-contact rollover, stale confirmation and manual live reply passed");
 }
-try{await keepChat();await liveInbox();await lateReceipts();await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+async function independentBrain(){
+ const {p,d,summary,ctl,tap}=await openWork(390,"ios","solo");
+ await p.evaluate(()=>{
+    const r=window.s.items[0];
+    Object.assign(r,{options:[],optionsVersion:null,suggestionSource:"none",state:"live",liveOnly:true,currentHead:true,
+      messages:[{text:"[语音·未转写]",direction:"in",kind:"voice",atMs:Date.now()-3000},
+                {text:"我们下午见面吗",direction:"in",kind:"text",atMs:Date.now()}]});
+    window.s.sourceAtMs=Date.now();
+ });
+ await summary.locator("[data-todo=refresh]").tap();
+ await summary.locator("[data-todo=refresh]:enabled").waitFor();
+ await p.evaluate(()=>{window.mode="offline"});
+ await summary.locator("[data-todo=refresh]").tap();
+ await summary.locator("[data-todo=refresh]:enabled").waitFor();
+ await summary.locator(".wx-account").first().tap();
+ await tap("item");
+ assert.doesNotMatch(await d.innerText(),/未连接电脑|连接电脑后可生成/);
+ assert.ok(await ctl("model").isEnabled());
+ await tap("model");await d.getByText("Muse · Demo · 答复",{exact:true}).waitFor();
+ assert.equal(await ctl("choose").count(),3);
+ assert.deepEqual(await p.evaluate(()=>[window.calls.length,window.brainCalls.length,window.brainCalls[0].manualDraft]),[0,1,true]);
+ await tap("choose");await ctl("copy-reply").waitFor();
+ await tap("back");await tap("item");assert.equal(await ctl("choose").count(),3);
+ await p.evaluate(()=>{window.mode="online";window.s.sourceAtMs=Date.now()});
+ await p.evaluate(()=>{window.s.sourceAtMs=Date.now()});
+ await tap("back");await tap("back");await summary.locator("[data-todo=refresh]").tap();
+ await summary.locator("[data-todo=refresh]:enabled").waitFor();
+ await summary.locator(".wx-account").first().tap();await tap("item");await tap("choose");await tap("send");
+ assert.equal(await d.getAttribute("data-pane"),"confirm");
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
+ await tap("confirm");
+ const sent=await p.evaluate(()=>window.calls[0]);
+ assert.equal(sent.action,"proactive");assert.equal(sent.choice,"D");assert.equal(sent.draftOrigin,"brain");
+ assert.deepEqual(sent.bubbles,["Muse · Demo · 答复"]);assert.ok(sent.proactiveConfirmed);
+ assert.equal(sent.brainId,undefined);
+ await p.close();
+ console.log("Offline Muse + mixed voice/text, local candidate persistence, no draft POST and confirmed send passed");
+}
+async function oneTapIgnore(){
+ for(const mode of ["slow-ignore","late-ignore","deny-ignore","detail-ignore"]){
+  const {p,d,summary,ctl,tap}=await openWork(390,"ios");
+  await summary.locator(".wx-account").first().tap();
+  await p.evaluate(m=>{window.mode=m;window.queries=[]},mode);
+  const targetCard=await ctl("row-ignore").first().getAttribute("data-card");
+  const targetIgnore=()=>d.locator('[data-todo="row-ignore"]').first();
+  const hasTarget=()=>p.evaluate(card=>[...document.querySelectorAll('[data-todo="row-ignore"]')].some(el=>el.getAttribute('data-card')===card),targetCard);
+  if(mode==="detail-ignore"){await tap("item");await tap("ignore")}else await targetIgnore().tap();
+  assert.equal(await d.getAttribute("data-pane"),"list");
+  assert.equal(await ctl("confirm").count(),0);
+  await p.waitForFunction(()=>window.calls.length===1);
+  if(mode==="slow-ignore"){
+    await p.evaluate(()=>window.releaseIgnore());
+  }
+  if(mode==="late-ignore")await p.waitForFunction(()=>window.queries.length===1);
+  if(mode==="deny-ignore")await p.waitForTimeout(100);
+  else await p.waitForTimeout(800);
+  const calls=await p.evaluate(()=>window.calls);
+  assert.equal(calls.length,1);assert.equal(calls[0].action,"ignore");assert.ok(calls[0].confirmed);
+  if(mode==="late-ignore")assert.deepEqual(await p.evaluate(()=>window.queries),[calls[0].operationId]);
+  await p.close();
+ }
+ console.log("One tap ignore: stay in list, optimistic removal, reject restores and late lookup without replay passed");
+}
+try{await independentBrain();await oneTapIgnore();await keepChat();await liveInbox();await lateReceipts();await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

@@ -7,19 +7,20 @@ const browser=await chromium.launch({executablePath:process.env.SHARKY_CHROMIUM,
 const server=await preview({build:{outDir:process.env.SHARKY_DIST||"dist"},preview:{host:"127.0.0.1",port:0},logLevel:'error'});
 const url=server.resolvedUrls.local[0];
 const ids=['aaaaaaaa-1111-4444-aaaa-000000000001','bbbbbbbb-1111-4444-aaaa-000000000002'];
-async function test(width,missing=false){
+async function test(width,missing=false,imported=false){
   const page=await browser.newPage({viewport:{width,height:width===320?668:844},hasTouch:true,isMobile:true,locale:'zh-CN',colorScheme:'dark'});
   page.setDefaultTimeout(3600);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.route('**/*',r=>r.request().url().startsWith(url)?r.continue():r.abort());
   await page.addInitScript(fixture,{platform:'ios',group:false,review:true,version:'0.9.30'});
-  await page.addInitScript(({ids,missing})=>{
+  await page.addInitScript(({ids,missing,imported})=>{
     const ipc=window.__TAURI_INTERNALS__,invoke=ipc.invoke;
     const jobs={},cards={};
     const reqs=window.__desk=[];
     const targets=ids.map((id,i)=>({id,name:i?'海盐':'Sharky',provider:'Muse',sharky:!i,ready:true}));
     const task={id:'computer-card',source:'工作台',title:'电脑待办示例',owner:'测试',status:'needs_attention',updatedAtMs:1,canDelegate:true};
+    if(imported){Object.assign(task,{id:"thread",reviewId:"review-thread",canDelegate:false,status:"failed",title:"昨日工作记录",source:"Codex",updatedAtMs:Date.now()-86400000});targets[0].reviewReady=true;}
     const external=Array.from({length:4},(_,i)=>({...task,id:'timeline-'+i,source:'微信',status:'awaiting_result',
       sourceState:'部分已核对',updatedAtMs:Date.now()+i+.125,canDelegate:false}));
     ipc.invoke=async(cmd,args)=>{
@@ -31,7 +32,7 @@ async function test(width,missing=false){
             observedAt:Date.now(),partial:false,protocol:1,targets,tasks:[{...task},...external],operations:Object.values(jobs)}}};
         if(args.action==='handoff'){
           const p=args.payload;reqs.push(p);
-          if(p.source_kind==='desktop')throw '模拟交接响应丢失';
+          if(p.source_kind==='desktop'&&!imported)throw '模拟交接响应丢失';
           return jobs[p.operation_id]={...p,service:'sharkydesk-mobile',protocol:1,server_task_id:'job-'+reqs.length,status:'queued',updated_at:10};
         }
         if(args.action==='work-status'){
@@ -49,13 +50,36 @@ async function test(width,missing=false){
       }
       return result;
     };
-  },{ids,missing});
+  },{ids,missing,imported});
   await page.goto(url);await page.waitForSelector('.mobile-im-body');
   await page.locator('.mobile-bottom-nav [data-mobile-tab=work]').tap();
   await page.locator('.work-stack').waitFor();await page.evaluate(()=>document.fonts.ready);
   await page.waitForTimeout(360);
   const group=page.locator('.work-chooser[data-work-origin="coast"]').first();
-  if(missing){
+  if(imported){
+    const list=page.locator('[data-desk-list]');
+    assert.match(await page.locator('[data-work-sources]').innerText(),/Codex 1/);
+    const old=list.locator('[data-earlier-work] summary');
+    await old.tap();
+    const give=list.locator('.give-sharky').first();
+    assert.equal(await give.innerText(),"交给 Sharky");
+    await give.tap();
+    const draft=page.locator('dialog.work-review');
+    await draft.waitFor();
+    assert.match(await draft.innerText(),/昨日工作记录/);
+    assert.match(await draft.locator('textarea').inputValue(),/失败/);
+    await draft.locator('[value=cancel]').tap();
+    assert.equal(await page.evaluate(()=>window.__desk.length),0);
+    await give.tap();
+    await draft.locator('textarea').fill('仅核对状态');
+    await draft.locator('[data-submit-review]').tap();
+    await page.waitForFunction(()=>window.__desk.length===1);
+    const op=await page.evaluate(()=>window.__desk[0]);
+    assert.equal(op.task_card_id,'review-thread');assert.equal(op.target_account_id,ids[0]);
+    assert.equal(op.source_kind,'desktop');assert.equal(op.instruction,'仅核对状态');
+    await page.locator('[data-refresh-work]').tap();
+    assert.equal(await page.evaluate(()=>window.__desk.length),1);
+  }else if(missing){
     assert.match(await page.locator('.desk-state').first().innerText(),/尚未开放/);
     assert.ok(await group.locator('button').isDisabled());
     assert.ok(await group.locator("select").isDisabled());
@@ -101,6 +125,6 @@ async function test(width,missing=false){
   await page.close();
 }
 try{
-  await test(320);await test(390);await test(390,true);
+  await test(320);await test(390);await test(390,true);await test(320,false,true);
   console.log("WORK touch, live mock board, target selection, receipt readback, lost response and unavailable capabilities passed, real requests 0");
 }finally{await browser.close();server.httpServer.close()}

@@ -103,7 +103,11 @@ class CommandGate:
     def apply(self, command, snapshot=None, *, now=None):
         op=command.get("operationId")
         def reply(status,reason):
-            return receipt(op,command,status=status,reason=reason,at=now)
+            reply_value=receipt(op,command,status=status,reason=reason,at=now)
+            if command.get("action")=="ignore" and type(command.get("createdAtMs")) is int:
+                # Needed to check the immutable desktop action intent after a late commit.
+                reply_value["receipt"]["createdAtMs"]=command["createdAtMs"]
+            return reply_value
         if not isinstance(op,str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,100}",op):
             return reply("rejected","invalid_operation")
         if self.path is None or self.executor is None or self.reload_snapshot is None:

@@ -10,6 +10,7 @@ from contextlib import closing
 import desktop_snapshot as ds
 from ledger_actions import _identity, _intent, _open_item, _update
 from wechat_todo_readonly import _item
+from wechat_todo_v3 import version_of
 from wechat_todo_v3_producer import scoped_version
 
 _LEDGER_STATE = ds.BASE / "state.json"
@@ -19,6 +20,36 @@ _ACTIONS = ("ignore", "defer", "resume")
 def capabilities():
     from phone_delivery import available
     return list(_ACTIONS)+["pin", "continuous"]+(["send"] if available() else [])
+
+
+def ledger_ignore(command):
+    return (command.get("action")=="ignore" and
+            re.fullmatch(r"(primary|secondary):P[1-9][0-9]{0,11}",str(command.get("rowKey"))) is not None)
+
+
+def inspect_ignore(home, command):
+    """Use the adapter's fresh projection for admission, never for native message identity."""
+    key=command["rowKey"]
+    path=home/(ds.LIVE_SNAPSHOT.name if command.get("contactKey") else ds.SNAPSHOT.name)
+    try:
+        snapshot=ds.read_json(path)
+        if not isinstance(snapshot,dict) or snapshot.get("actionScope")!="row-v1":
+            return {},{},{}
+        with closing(ds.readonly(_LEDGER_STATE.with_name("followup.sqlite"))) as ledger:
+            row=_open_item(ledger,int(key.split(":P")[1]))
+        if not row:
+            return dict(snapshot,items=[]),{},{}
+        _,accounts=ds.bindings()
+        issues=[]
+        item=_item(row,accounts["primary"],list(accounts.values()),int(time.time()),issues)
+        scope=version_of(row["account"],row["target"])
+        if (not item or issues or item["row_key"]!=key or scoped_version(row,item)!=command.get("itemVersion")
+                or ("contactKey" in command and command["contactKey"]!=scope)):
+            return dict(snapshot,items=[]),{},{}
+        raw=dict(row,rowKey=key,accountRole=item["account_role"],itemVersion=item["item_version"])
+        return snapshot,{key:scope},{key:raw}
+    except (ImportError,OSError,KeyError,ValueError,RuntimeError,sqlite3.Error):
+        return {},{},{}
 
 
 def _latest(raw):
@@ -142,8 +173,37 @@ def verify(command, value):
                     row[k] != v for k, v in record["expected"].items()):
                 return False
             if command["action"] == "ignore":
-                return (not row["pending_review"] and not row["alarm"] and not row["options"]
+                return (command["rowKey"]==f"{command['accountRole']}:P{row['id']}"
+                        and row["status"]=="dismissed" and row["closed"]>0
+                        and record["expected"]=={"status":"dismissed","closed":row["closed"]}
+                        and not row["pending_review"] and not row["alarm"] and not row["options"]
                         and row["outcome"] == "dismissed")
             return not row["closed"] and (command["action"] == "resume" or not row["alarm"])
-    except (OSError, ValueError, KeyError, sqlite3.Error):
+    except (OSError, ValueError, KeyError, IndexError, TypeError, sqlite3.Error):
         return False
+
+
+def reconcile_ignore(path, receipt):
+    """Only the exact original action and its committed effects can resolve a late receipt."""
+    if (not ledger_ignore(receipt) or receipt.get("status")!="unknown"
+            or type(receipt.get("createdAtMs")) is not int):
+        return receipt
+    try:
+        with closing(sqlite3.connect(path,timeout=2)) as log,log:
+            log.execute("BEGIN IMMEDIATE")
+            row=log.execute("""SELECT receipt FROM operations
+                WHERE id=? AND row_key=? AND version=? AND guarded=1""",
+                (receipt["operationId"],receipt["rowKey"],receipt["itemVersion"])).fetchone()
+            if not row:
+                return receipt
+            current=json.loads(row[0])
+            if current!=receipt:
+                return current
+            updated=dict(receipt,status="verified",reason="ledger_updated")
+            if not verify(dict(receipt,confirmed=True),updated):
+                return receipt
+            log.execute("UPDATE operations SET receipt=? WHERE id=?",
+                        (json.dumps(updated),receipt["operationId"]))
+            return updated
+    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
+        return receipt

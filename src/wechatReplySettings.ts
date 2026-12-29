@@ -142,7 +142,7 @@ export async function openReplySettings(fromBrain=false, restore?:()=>void, pref
     draft.disabled=!!provider&&sharedConversation(provider);
     if(draft.disabled)draft.checked=false;
     get("tip").textContent=draft.disabled?"该账号使用已有会话，每次起草都将单独确认。":
-      provider==="muse"?"每次用所选 Muse 新建独立旁聊。会附上本轮最多 3 张可用缩略图，服务端会保留记录。":tips[select.value as Route];
+      provider==="muse"?"使用手机已登录的 Muse 新建旁聊，电脑离线时可根据已同步的消息起草。需要手机联网，可附本轮最多 3 张缩略图。服务端会保留记录。":tips[select.value as Route];
     if(chosen())get("model").textContent=(accountMode?"已选模型 · ":"内置大脑可用 · ")+modelLabel(chosen()!);
   };
   chooser.onchange=tip;

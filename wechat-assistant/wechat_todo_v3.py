@@ -479,6 +479,8 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
             result["optionsVersion"]=version
         elif sticker and not scoped:
             return fail("unverified_sticker")
+        if command.get("draftOrigin")=="brain" and choice=="D":
+            result["draftOrigin"]="brain"
         result.update(choice=choice,bubbles=bubbles,stickerId=sticker)
     elif action=="defer":
         minutes=command.get("minutes")

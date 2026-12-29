@@ -83,7 +83,7 @@ async function refresh(){
      const label=next.http===403?'等待电脑端确认':next.http===429?'请求较频繁':next.http===400?'设备信息异常':'等待电脑端响应';
      error=label+' · '+'自动连接中 '+delay/1000+'s · HTTP '+next.http;
    }else{
-     registered=true;delay=60000;
+     registered=true;delay=document.querySelector(".work-stack")?15000:60000;
      if(joined && document.querySelector("#link-sheet[open]"))confirmation("已连接 SharkyDesk");
      if(joined)glint(document.querySelector("#link-sheet[open] output")||document.querySelector(".tide-device strong"));
      if(next.summary)last=next.summary;
@@ -147,6 +147,8 @@ export function bindLink(onChange:()=>void){
  };
 }
 
+export function deskOnline(){return status?.online===true}
+
 export function deskWorkReady(){
  return getDeskAvailability(status,error).ready;
 }
@@ -163,3 +165,10 @@ export function deskBoard(){
 
 export function deskDevice(){return device}
 export function refreshDesk(){return refresh()}
+
+let workActive=false;
+export function workVisibility(active:boolean){
+ const entered=active&&!workActive;
+ workActive=active;
+ if(entered&&!busy)void refresh();
+}

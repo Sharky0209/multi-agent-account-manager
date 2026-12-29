@@ -129,6 +129,16 @@ fn checked_source(s: &Value, now: u64) -> Result<u64, String> {
   Ok(stamp)
 }
 
+// A failed read must not evict the only copy a paired phone can use.
+// A complete empty board, on the other hand, is authoritative.
+fn readable_turns(snapshot: &Value) -> bool {
+  snapshot["items"].as_array().is_some_and(|rows| rows.iter().any(|row| {
+    row["bindingComplete"] == true && row["messagesComplete"] == true
+      && row["contactKey"].as_str().is_some_and(valid_contact_key)
+      && row["messages"].as_array().is_some_and(|m| !m.is_empty())
+  }))
+}
+
 // The data key is derived by the existing sync library. Never persist the
 // unencrypted snapshot, a bearer, device identifier or contact address in SQL.
 struct Cache {
@@ -194,6 +204,12 @@ impl Cache {
       if previous["host"] != host {
         return Err("电脑来源已变更，请重新核对绑定".into());
       }
+      if name == "desk" && host == "paired"
+        && snapshot["completeness"] != "complete" && !readable_turns(snapshot)
+        && readable_turns(&previous["snapshot"])
+      {
+        return Err("电脑快照暂不可用，已保留上次可读会话".into());
+      }
       let old = previous["snapshot"]["sourceAtMs"].as_u64().unwrap_or(0);
       if old > stamp {
         return Ok(false);
@@ -249,7 +265,10 @@ fn private_brain_text(raw: &str) -> bool {
 }
 
 fn brain_message(m: &Value) -> Option<Value> {
-  let kind = m["kind"].as_str().unwrap_or("text");
+  let kind = match m["kind"].as_str().unwrap_or("text") {
+    "emoji" => "sticker",
+    other => other,
+  };
   let raw = m["text"].as_str().unwrap_or("").trim();
   let text = if raw.is_empty() && kind == "image" && m["preview"].as_str().is_some() {
     "[图片]"
@@ -257,11 +276,43 @@ fn brain_message(m: &Value) -> Option<Value> {
   if m["masked"] == true || m["truncated"] == true || text.is_empty() || private_brain_text(text)
     || !matches!(m["direction"].as_str(), Some("in" | "out"))
     || !matches!(kind, "text" | "voice" | "image" | "sticker" | "video" | "file")
-    || text.contains("未转写")
+    || (kind == "voice" && text.contains("未转写"))
   {
     return None;
   }
   Some(json!({"direction":m["direction"], "kind":kind, "text":text}))
+}
+
+// Keep the original message indexes so image attachment N still refers to N.
+fn draft_messages(messages: &[Value], continuous: bool) -> Result<Vec<Value>, String> {
+  if continuous && messages.len() != 1 {
+    return Err("持续聊的最新消息已变化，请重新选择".into());
+  }
+  let mut current = Vec::with_capacity(messages.len());
+  let mut skipped_voice = false;
+  let mut readable_text = false;
+  for m in messages {
+    if !continuous && m["direction"] != "in" {
+      return Err("当前来信方向已变化，请重新核对".into());
+    }
+    let raw = m["text"].as_str().unwrap_or("").trim();
+    if m["kind"] == "voice" && (raw.is_empty() || raw.contains("未转写")
+      || matches!(raw, "[语音]" | "[语音消息]" | "[内容暂不可读]"))
+      && m["masked"] != true && m["truncated"] != true && !private_brain_text(raw)
+      && matches!(m["direction"].as_str(), Some("in" | "out"))
+    {
+      skipped_voice = true;
+      current.push(json!({"direction":m["direction"],"kind":"voice","text":"[语音未转写]"}));
+      continue;
+    }
+    let parsed = brain_message(m).ok_or("本轮包含私密或无法读取的消息")?;
+    readable_text |= matches!(parsed["kind"].as_str(), Some("text" | "voice")) && raw != "[内容暂不可读]";
+    current.push(parsed);
+  }
+  if skipped_voice && !readable_text {
+    return Err("本轮语音尚未转写，缺少可用于起草的文字".into());
+  }
+  Ok(current)
 }
 
 // Only JPEG thumbnails projected by the paired desktop for this exact turn.
@@ -294,25 +345,37 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
   let stamp = checked_source(snapshot, now)?;
   let scoped = snapshot["actionScope"] == "row-v1";
   let partial = scoped && snapshot["completeness"] == "partial";
-  let fresh = data["host"] == "paired" && snapshot["contract"] == "wechat-todo/v3"
-    && (snapshot["completeness"] == "complete" || partial)
+  if data["host"] != "paired" || snapshot["contract"] != "wechat-todo/v3"
+      || snapshot["completeness"] == "read_failed" {
+    return Err("请先在这台手机同步已绑定电脑的微信待办".into());
+  }
+  // Manual drafting on the phone has no Desk side effects. Automatic requests
+  // still need a recently published permission for this exact row.
+  let manual = p["manualDraft"] == true;
+  if manual && (p["action"] != "regenerate" || p["route"] != "brain" || p["automatic"] == true
+      || !p["contactKey"].as_str().is_some_and(valid_contact_key)
+      || !p["brainId"].as_str().is_some_and(|v| !v.trim().is_empty())
+      || !matches!(p["brainProvider"].as_str(), Some("muse" | "gemini" | "dot" | "api"))) {
+    return Err("请核对当前联系人和已选内置大脑".into());
+  }
+  let fresh = (snapshot["completeness"] == "complete" || partial)
     && (snapshot["isCurrent"] == true || partial)
     && (snapshot["countsComplete"] == true || partial) && stamp <= now && now - stamp < 60_000
     && snapshot["expiresAtMs"].as_u64().is_some_and(|v| v > now)
     && snapshot["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate"));
-  if !fresh { return Err("待办已过期或未开放生成，请刷新".into()); }
+  if !manual && !fresh { return Err("待办已过期或未开放生成，请刷新".into()); }
   let role = p["accountRole"].as_str().filter(|r| matches!(*r,"primary"|"secondary")).ok_or("账号归属异常")?;
   let item = snapshot["items"].as_array().and_then(|items| items.iter().find(|r| {
     r["rowKey"] == p["rowKey"] && r["itemVersion"] == p["itemVersion"] && r["accountRole"] == role
   })).ok_or("待办已变化，请刷新后重试")?;
-  if scoped && !item["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate")) {
+  if !manual && scoped && !item["enabledActions"].as_array().is_some_and(|a| a.iter().any(|v| v == "regenerate")) {
     return Err("这条待办暂未核实，请刷新后再试".into());
   }
   let continuous = item["state"] == "continuous";
   let live = item["state"] == "live";
   if (p.get("action").is_some() && p["action"] != "regenerate")
     || (p.get("contactKey").is_some() && p["contactKey"] != item["contactKey"])
-    || ((continuous || live) && (!scoped || item["currentHead"] != true
+    || ((continuous || live) && ((!manual && (!scoped || item["currentHead"] != true))
       || p["action"] != "regenerate" || p["contactKey"] != item["contactKey"]))
     || (!continuous && !live && item["state"] != "open")
     || item["bindingComplete"] != true || item["messagesComplete"] != true
@@ -327,9 +390,7 @@ fn brain_prompt(data: &Value, p: &Value, now: u64) -> Result<String, String> {
     _ => return Err("会话状态已变化，请重新选择起草方式".into()),
   };
   let messages = item["messages"].as_array().filter(|m| !m.is_empty()).ok_or("缺少聊天消息")?;
-  let current = messages.iter().map(brain_message).collect::<Option<Vec<_>>>()
-    .filter(|items| if continuous { items.len() == 1 } else { items.iter().all(|m| m["direction"] == "in") })
-    .ok_or("本轮包含私密或无法读取的消息")?;
+  let current = draft_messages(messages, continuous)?;
   let history = item["context"].as_array().map(Vec::as_slice).unwrap_or_default();
   let recent: Vec<_> = history[history.len().saturating_sub(6)..].iter().filter_map(brain_message).collect();
   let directions = p["directions"].as_array().ok_or("方向格式异常")?;
@@ -459,9 +520,23 @@ pub async fn wechat_todo_local(
       let payload = payload.ok_or("缺少内置大脑请求")?;
       let data = cache.read("desk")?.ok_or(CACHE_ERROR)?;
       let prompt = brain_prompt(&data, &payload, now_ms())?;
+      #[cfg(mobile)]
+      let original_scope = cache.scope.clone();
       drop(cache);
       let images = muse_images(&data, &payload);
-      mgr.generate_local_brain_options(&app, &prompt, &payload, &images).await
+      let result = mgr.generate_local_brain_options(&app, &prompt, &payload, &images).await?;
+      // Reopen through the current phone binding. A changed session, contact,
+      // profile or message must never inherit another turn's late model result.
+      #[cfg(mobile)]
+      {
+        let bound = desk_cache(&app, &dir).await?.ok_or("手机绑定已变化，已放弃本次建议")?;
+        if bound.scope != original_scope { return Err("手机绑定已变化，已放弃本次建议".into()); }
+        let latest = bound.read("desk")?.ok_or(CACHE_ERROR)?;
+        if brain_prompt(&latest, &payload, now_ms())? != prompt {
+          return Err("起草期间会话已更新，请按最新内容重新生成".into());
+        }
+      }
+      Ok(result)
     }
     _ => Err("不支持的本机操作".into()),
   }
@@ -709,6 +784,110 @@ mod tests {
       bad["snapshot"]["items"][0]["contactKey"] = json!("Z".repeat(32));
       assert!(checked_source(&bad["snapshot"],101).is_err());
     }
+  }
+
+  fn manual_muse(continuous: bool) -> (Value, Value) {
+    let (mut data, mut request) = thread_request(continuous);
+    request["manualDraft"] = json!(true);
+    request["route"] = json!("brain");
+    request["brainProvider"] = json!("muse");
+    request["brainId"] = json!("muse:test");
+    let s = &mut data["snapshot"];
+    s["completeness"] = json!("stale");
+    s["isCurrent"] = json!(false);
+    s["countsComplete"] = json!(false);
+    s["enabledActions"] = json!([]);
+    s["items"][0]["enabledActions"] = json!([]);
+    s["items"][0]["currentHead"] = json!(false);
+    (data, request)
+  }
+
+  #[test]
+  fn manual_phone_drafting_uses_only_the_exact_bound_cache() {
+    for continuous in [true,false] {
+      let (mut data, p) = manual_muse(continuous);
+      let late = 5_100_000;
+      let answer = brain_prompt(&data, &p, late).unwrap();
+      assert!(!answer.contains("muse:test"));
+      for field in ["manualDraft", "action", "route", "contactKey", "brainId", "brainProvider"] {
+        let mut invalid = p.clone();
+        invalid.as_object_mut().unwrap().remove(field);
+        assert!(brain_prompt(&data, &invalid, late).is_err(), "missing {field}");
+      }
+      for (field,wrong) in [("accountRole","secondary"),("contactKey","11111111111111111111111111111111"),
+        ("itemVersion","previous"),("rowKey","primary:P5"),("route","assistant"),("action","send")] {
+        let mut invalid = p.clone();
+        invalid[field] = json!(wrong);
+        assert!(brain_prompt(&data, &invalid, late).is_err(), "wrong {field}");
+      }
+      let mut auto = p.clone();
+      auto["automatic"] = json!(true);
+      assert!(brain_prompt(&data, &auto, late).is_err());
+      for field in ["bindingComplete", "messagesComplete"] {
+        let mut invalid = data.clone();
+        invalid["snapshot"]["items"][0][field] = json!(false);
+        assert!(brain_prompt(&invalid, &p, late).is_err());
+      }
+      data["host"] = json!("sync");
+      assert!(brain_prompt(&data, &p, late).is_err());
+    }
+    let (mut data,p) = manual_muse(false);
+    data["snapshot"]["items"][0]["state"] = json!("open");
+    data["snapshot"]["items"][0]["liveOnly"] = json!(false);
+    data["snapshot"]["completeness"] = json!("partial");
+    assert!(brain_prompt(&data, &p, 5_100_000).is_ok());
+  }
+
+  #[test]
+  fn untranscribed_voice_only_contributes_a_placeholder_with_readable_text() {
+    let (mut data,p) = manual_muse(false);
+    let voice = json!({"direction":"in","kind":"voice","text":"[语音·未转写]"});
+    let text = json!({"direction":"in","kind":"text","text":"明天去喝茶 ☕"});
+    let emoji = json!({"direction":"in","kind":"emoji","text":"[表情]"});
+    data["snapshot"]["items"][0]["messages"] = json!([voice, text, emoji]);
+    let prompt: Value = serde_json::from_str(&brain_prompt(&data,&p,120000).unwrap()).unwrap();
+    assert_eq!(prompt["current"][0]["text"], "[语音未转写]");
+    assert_eq!(prompt["current"][1]["text"], "明天去喝茶 ☕");
+    assert_eq!(prompt["current"][2]["kind"], "sticker");
+    for field in ["masked", "truncated"] {
+      let mut bad = data.clone();
+      bad["snapshot"]["items"][0]["messages"][0][field] = json!(true);
+      assert!(brain_prompt(&bad,&p,120000).is_err());
+    }
+    data["snapshot"]["items"][0]["messages"] = json!([voice]);
+    assert!(brain_prompt(&data,&p,120000).is_err());
+  }
+
+  #[test]
+  fn paired_cache_keeps_last_readable_turn_until_a_real_update() {
+    let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir).unwrap();
+    let (data,p) = manual_muse(false);
+    let open = || Cache::open(&dir,"desk-test".into(),"test-only".into()).unwrap();
+    let original = &data["snapshot"];
+    assert!(open().accept("desk","paired",original).unwrap());
+    assert!(!open().accept("desk","paired",original).unwrap());
+    let mut conflict = original.clone();
+    conflict["items"][0]["itemVersion"] = json!("another");
+    assert!(open().accept("desk","paired",&conflict).is_err());
+    let mut unusable = original.clone();
+    unusable["sourceAtMs"] = json!(150);
+    unusable["items"] = json!([]);
+    for state in ["read_failed","partial","stale"] {
+      unusable["completeness"] = json!(state);
+      assert!(open().accept("desk","paired",&unusable).is_err());
+      let stored = open().read("desk").unwrap().unwrap();
+      assert_eq!(stored["snapshot"], *original);
+      assert!(brain_prompt(&stored,&p,120000).is_ok());
+    }
+    unusable["completeness"] = json!("complete");
+    unusable["isCurrent"] = json!(true);
+    unusable["countsComplete"] = json!(true);
+    unusable["counts"] = json!({"total":0});
+    assert!(open().accept("desk","paired",&unusable).unwrap());
+    assert!(brain_prompt(&open().read("desk").unwrap().unwrap(),&p,120000).is_err());
+    std::fs::remove_file(dir.join("wechat-workbench.db")).unwrap();
+    std::fs::remove_dir(dir).unwrap();
   }
 
   #[test]

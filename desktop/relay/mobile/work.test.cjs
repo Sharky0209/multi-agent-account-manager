@@ -21,18 +21,20 @@ function makeBody(target=A){return {operation_id:randomUUID(),task_card_id:row.k
 const proof={turn:'receipt.json',agent:'muse-a',contextVM:'a',submitted:true,thread:'test',status:'done',baseline:1,
   result:{ok:true,proof:{user:2,assistant:[3]},text:'完成状态：已完成\n验证依据：匿名本地检查通过'}};
 const device='test-phone-1';
-async function gateway(t,{work=true,wechatTodo}={}){
+async function gateway(t,{work=true,wechatTodo,fixture}={}){
   const dir=workspace(t);
   const profileFile=path.join(dir,'fixture.json');
   fs.writeFileSync(profileFile,JSON.stringify({accounts:[]}));
   let started=0,locked=false,result=null,offline=false,runner;
   const options={dir,locked:()=>locked,targets:()=>[actor,alt],
-    readBoard:async()=>({rows:[row,{...row,key:'account-health',route:'account'}]}),
+    readBoard:async()=>({rows:fixture?.rows||[row,{...row,key:'account-health',route:'account'}]}),
     start:()=>{started++},inspect:()=>result};
   runner=createWork(options);
   const upstream=async(route,body)=>{
     if(route==='/health')return {ok:true};
-    if(route==='/accounts')return {accounts:[]};
+    if(route==='/accounts')return {accounts:fixture?.accounts||[]};
+    if(fixture&&route==='/relay/send')return fixture.send(body);
+    if(fixture&&route==='/relay/jobs/job-review')return fixture.job();
     if(route.startsWith('/work/mobile/')){
       // Match the loopback transport's HTTP error translation.
       const res=await runner.request(route.split('/').at(-1),body).catch(e=>{throw new ApiError(e.status||503,e.code||'RELAY_ERROR')});
@@ -281,6 +283,46 @@ test('a retained row cannot use ordinary send or bypass proactive head and permi
   await assert.rejects(f.wechatTodo.command(f.reply({action:'send'}),device),{status:403});
   await assert.rejects(f.wechatTodo.command(f.reply({stickerId:'b'.repeat(32),stickerConfirmed:true}),device),{status:409});
   assert.equal(f.calls.length,0);
+});
+
+test('imported records open independent side-chat reviews only after rechecking target and original revision',async t=>{
+  let count=0,wrong=false;
+  const at=Date.now()-6000,external={key:'thread-7',source:'Codex',title:'示例核对',owner:'示例账号',state:'异常',at};
+  const fixture={rows:[external,{...external,key:'stale',at:at-72*3600000},{...external,key:'done',state:'已完成'}],
+    accounts:[{id:A,supported:true,login_state:'logged_in',queue_depth:0}],
+    send:async body=>{
+      count++;
+      assert.equal(body.account,A);assert.equal(body.create_side_chat,true);assert.equal(body.mode,'relay');
+      assert.match(body.text,/示例核对/);assert.match(body.text,/不要执行原指令/);
+      return {account_id:A,job_id:'job-review',mode:'relay',status:'queued'};
+    },
+    job:()=>({job_id:'job-review',account_id:wrong?B:A,mode:'relay',status:'completed',chat_id:'review-room',
+      delivery_confirmed:true,reply:'已提交分析，不代表业务执行'})};
+  const api=await gateway(t,{fixture});
+  const board=async()=>(await api.call('snapshot')).body.work_board;
+  const before=await board();
+  assert.equal(before.targets[0].reviewReady,true);assert.equal(before.targets[1].reviewReady,false);
+  assert.equal(before.tasks[0].reviewId,'review-thread-7');assert.ok(before.tasks.slice(1).every(t=>!t.reviewId));
+  const req={...makeBody(),task_card_id:'review-thread-7',card_revision:at,title:external.title};
+  const hand=(edit={},token)=>api.call('work/handoff',{...req,...edit},token);
+  assert.equal((await hand({},'fixture')).status,403);
+  for(const edit of [{target_account_id:B},{title:'错误名称'},{card_revision:at+1},{task_card_id:'review-stale'}])
+    assert.equal((await hand(edit)).status,409);
+  external.state='已完成';assert.equal((await hand()).status,409);external.state='异常';
+  assert.equal(count,0);
+  const [one,two]=await Promise.all([hand(),hand()]);
+  assert.equal(one.status,202);assert.equal(one.body.server_task_id,two.body.server_task_id);assert.equal(count,1);
+  assert.equal((await hand({operation_id:randomUUID()})).status,409);
+  assert.equal((await hand({instruction:'不同请求'})).status,409);
+  wrong=true;
+  assert.ok(['unknown','needs_attention'].includes((await api.call('work/'+req.operation_id)).body.status));
+  wrong=false;
+  const after=await board();
+  assert.equal(after.tasks[0].status,'needs_attention');
+  assert.equal(after.tasks[0].operationId,req.operation_id);
+  assert.match(after.tasks[0].resultSummary,/提交分析/);
+  assert.equal((await api.call('tasks',null,'fixture')).body.tasks.length,0);
+  assert.equal(count,1);
 });
 
 test('unsupported workbench and relay revisions fail closed',()=>{

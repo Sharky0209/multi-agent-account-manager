@@ -7,6 +7,7 @@ export type WorkTarget = {
   sharky: boolean;
   ready: boolean;
   reason?: string;
+  reviewReady?: boolean;
 };
 export type DeskTask = {
   id: string;
@@ -17,6 +18,8 @@ export type DeskTask = {
   status: SharkyWorkStatus;
   updatedAtMs: number;
   canDelegate: boolean;
+  reviewId?: string;
+  reviewState?: string;
   operationId?: string;
   resultSummary?: string;
 };
@@ -57,6 +60,7 @@ function validTask(task: DeskTask) {
   return !!task && typeof task.id==="string" && key.test(task.id) && phases.has(task.status) &&
     typeof task.title==="string" && !!task.title.trim() && typeof task.source==="string" && typeof task.owner==="string" &&
     Number.isSafeInteger(task.updatedAtMs) && task.updatedAtMs>0 && typeof task.canDelegate==="boolean" &&
+    (task.reviewId==null || typeof task.reviewId==="string" && task.reviewId==="review-"+task.id && key.test(task.reviewId)) &&
     (task.operationId==null || typeof task.operationId==="string" && key.test(task.operationId)) &&
     (task.resultSummary==null || typeof task.resultSummary==="string");
 }
@@ -92,6 +96,7 @@ export function validBoard(board: DeskBoard | null | undefined): board is DeskBo
   for(const target of board.targets) {
     if(!target || typeof target.id!=="string" || !account.test(target.id) || targets.has(target.id) ||
       typeof target.name!=="string" || !target.name.trim() || typeof target.provider!=="string" ||
+      (target.reviewReady!=null && typeof target.reviewReady!=="boolean") ||
       typeof target.ready!=="boolean" || typeof target.sharky!=="boolean" ||
       (target.reason!=null && typeof target.reason!=="string"))return false;
     targets.add(target.id);
@@ -128,5 +133,5 @@ export function handoffStatusLabel(status: SharkyWorkStatus) {
   })[status];
 }
 export function workBucket(status:SharkyWorkStatus) {
-  return ({needs_attention:0,failed:0,expired:0,unknown:2,queued:2,assigned:1,running:1,awaiting_result:3,done:4})[status];
+  return ({needs_attention:0,failed:0,expired:4,unknown:3,queued:2,assigned:1,running:1,awaiting_result:3,done:4})[status];
 }

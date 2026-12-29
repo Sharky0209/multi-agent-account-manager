@@ -317,7 +317,7 @@ def record_delivery(db,raw,cmd,proof):
             proposed=set(_suggested_texts(db,scope,cmd["itemVersion"]))
             proposed.update(_option_texts(cmd.get("displayedOptions",[])))
             proposed={"".join(text.split()) for text in proposed}
-            custom=(cmd.get("choice")=="D" and "".join("".join(cmd["bubbles"]).split()) not in proposed)
+            custom=(cmd.get("choice")=="D" and cmd.get("draftOrigin")!="brain" and "".join("".join(cmd["bubbles"]).split()) not in proposed)
             inserted=0
             for i,part in enumerate(parts):
                 seq,local_id=map(int,str(part["messageId"]).split(":"))

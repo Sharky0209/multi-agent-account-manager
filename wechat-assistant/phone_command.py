@@ -31,12 +31,19 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             row=log.execute("SELECT receipt FROM operations WHERE id=?",(operation,)).fetchone()
         if row:
             import phone_stickers
-            result=phone_delivery.reconcile(path,json.loads(row[0]),db)
+            stored=json.loads(row[0])
+            if stored.get("operationId")!=operation:
+                return {"operationId":operation,"status":"unknown","reason":"receipt_mismatch"}
+            if phone_actions.ledger_ignore(stored):
+                return phone_actions.reconcile_ignore(path,stored)
+            result=phone_delivery.reconcile(path,stored,db)
             return phone_stickers.reconcile(path,result)
         return {"operationId":operation,"status":"unknown","reason":"not_found"}
 
     inspect=refresh
-    if refresh is ds.refresh and command.get("contactKey"):
+    if refresh is ds.refresh and phone_actions.ledger_ignore(command):
+        inspect=lambda _:phone_actions.inspect_ignore(home,command)
+    elif refresh is ds.refresh and command.get("contactKey"):
         focus=command["contactKey"]
         if not isinstance(focus,str) or not re.fullmatch(r"[a-f0-9]{32}",focus):
             return receipt(operation,command,status="rejected",reason="invalid_contact")["receipt"]
@@ -72,6 +79,10 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
             if result["status"]=="verified":
                 refresh(db)
             return result
+        if phone_actions.ledger_ignore(cmd):
+            # CommandGate verifies the committed action independently. The next
+            # mobile GET will publish the new board outside this request.
+            return phone_actions.execute(cmd,raw.get(key),db)
         if cmd["action"] in phone_actions.capabilities():
             result=phone_actions.execute(cmd, raw.get(key), db)
             if result["status"]=="verified":

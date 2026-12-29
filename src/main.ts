@@ -43,6 +43,7 @@ import {setupAccountMenus,confirmTask} from "./ui/secondary";
 import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
 import {linkPanel,bindLink,deskWorkReason} from "./ui/link";
 import {bindWorkBoard,workChooser,workDetail,workFailure} from "./ui/workBoard";
+import {workVisibility} from "./ui/link";
 import {workBucket,handoffStatusLabel} from "./deskContract";
 import {attachTideScene} from "./tideScene";
 import {paintIdentities} from "./tideColors";
@@ -12196,13 +12197,15 @@ function tideWork(state:ManagerSnapshot) {
     <div class="work-tabs" role="group" aria-label="工作状态">${workLabels.map((label,i)=>`<button type="button" data-work-tab="${i}" aria-pressed="${workTab===i}"> <span>${i===0?"待处理":label}</span><b>${buckets[i].length}</b></button>`).join("")}</div>
     <section class="work-stack">
     <h3>${workLabels[workTab]}</h3><button type="button" data-tide-open="me" class="desk-state">${escapeHtml(deskWorkReason())} ›</button>
+    <div class="work-sync-tools"><div data-work-sources></div><button type="button" data-refresh-work>刷新</button></div>
+    <div data-desk-list></div>
     ${items.map(({group,card,review})=>`<article>
       <button type="button" data-select-group-id="${escapeHtml(group.id)}" data-tide-task="${escapeHtml(card.id)}">
       <b>${escapeHtml(card.currentOwnerName?.slice(0,1)||"!")}</b>
       <span>${escapeHtml(card.title)}<small>${escapeHtml([group.name,card.currentOwnerName,review?"去验收":card.stepLabel,new Date(card.updatedAtMs).toLocaleString("zh-CN",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})].filter(Boolean).join(" · "))}</small></span></button>
       ${card.handoff?workDetail(card.handoff):
         !review && ["todo","blocked"].includes(card.status)?workChooser(group.id,card.id,card.updatedAtMs):""}
-    </article>`).join("")||"<p data-work-empty>正在核对电脑任务</p>"}<div data-desk-list></div></section>
+    </article>`).join("")||"<p data-work-empty>正在核对电脑任务</p>"}</section>
     ${renderWechatTodoWorkSection()}
     <section class="tide-section hud-glass"><h3>群聊任务卡 <i></i></h3>${state.groupChats.map(g=>`<button type="button" class="tide-row" data-tide-task="" data-select-group-id="${escapeHtml(g.id)}">${escapeHtml(g.name)} <strong>管理 / 新建 ›</strong></button>`).join("")||'<button type="button" data-tide-open="contacts">前往联系人建群</button>'}</section></div>`;
 }
@@ -17317,6 +17320,7 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
     const updateDesk=()=>bindWorkBoard(state,workTab,(groupId,cardId,handoff,expectedRevision)=>
       callCommand("update_group_task_card_handoff",{groupId,cardId,handoff,expectedRevision}));
     bindLink(updateDesk);
+    workVisibility(mobileTab==="work");
     updateDesk();
     for(const {group,card} of tideCards(state)){
       if(card.handoff&&!["done","failed","expired"].includes(card.handoff.status))

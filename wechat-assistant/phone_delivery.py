@@ -181,6 +181,8 @@ def _remember_pending(log_path,cmd,raw,item,attempted):
     binding={k:raw[k] for k in ("account","target","id","mid","stamp")}
     binding.update({k:cmd[k] for k in ("operationId","accountRole","rowKey","itemVersion","choice")})
     binding["action"]=cmd["action"]
+    if cmd.get("draftOrigin")=="brain":
+        binding["draftOrigin"]="brain"
     if cmd["action"]=="proactive":
         binding.update(contactKey=cmd["contactKey"],proactiveConfirmed=True,createdAtMs=cmd["createdAtMs"])
     binding.update(attempted=attempted,withSticker=bool(cmd.get("stickerId")),

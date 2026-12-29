@@ -14,3 +14,29 @@
   & .work-stack article:has(.work-chooser) {grid-template-columns:minmax(0,1fr)}
   & .work-stack .desk-state {max-width:100%;overflow-wrap:anywhere}
 }
+
+:root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin] .tide-work {
+  & .work-sync-tools {display:flex;align-items:center;gap:10px;width:100%;margin:2px 0 10px}
+  & [data-work-sources] {display:flex;gap:6px;overflow:auto;scrollbar-width:none;min-width:0;flex:1}
+  & .work-sync-tools button {white-space:nowrap;padding:0 10px;font-size:13px;color:var(--ui-link);border-radius:14px}
+  & [data-work-sources] button {background:var(--ui-glass);border:1px solid var(--ui-rule);color:var(--ui-muted)}
+  & [data-work-sources] button[aria-pressed=true] {color:var(--ui-link);border-color:var(--ui-link);background:var(--ui-selected)}
+  & [data-earlier-work] summary {color:var(--ui-muted);font-size:13px}
+  & [data-desk-list] details {overflow-wrap:anywhere;white-space:pre-wrap}
+}
+dialog.work-review {
+  width:min(92vw,440px);box-sizing:border-box;max-height:85dvh;overflow:auto;
+  color:#f5f7ff;background:#102438;border:1px solid #497388;border-radius:24px;padding:20px;
+  font:15px/1.5 system-ui;overscroll-behavior:contain;
+  &::backdrop {background:#020b18a6}
+  & h3 {margin:0 0 6px;font-size:19px}
+  & small,& p {font-size:13px;opacity:.78}
+  & strong {display:block;margin:12px 0 18px;overflow-wrap:anywhere}
+  & textarea {box-sizing:border-box;width:100%;margin-top:6px;padding:10px;border-radius:14px;
+    font:16px/1.5 system-ui;background:#8bc6db18;color:inherit;border:1px solid #7296ab;resize:vertical}
+  & footer {display:flex;gap:12px}
+  & button {min-height:46px;flex:1;border:0;border-radius:14px;font-size:15px;color:inherit;background:#8bc6db24}
+  & [data-submit-review] {background:#ff9b46;color:#241007;font-weight:700}
+  & :disabled {opacity:.55}
+}
+:root[data-theme="light"] dialog.work-review {background:#fffbf6;color:#152a3d;border-color:#d5e1ea}

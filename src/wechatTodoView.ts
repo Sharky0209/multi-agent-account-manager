@@ -2,6 +2,7 @@ import {invoke} from "@tauri-apps/api/core";
 import {listen} from "@tauri-apps/api/event";
 import {escapeHtml} from "./i18n";
 import {haptic} from "./ui/motion";
+import {deskOnline} from "./ui/link";
 import {installWechatBackSwipe} from "./wechatBackSwipe";
 import {draftLabel,openReplySettings,closeReplySettings,replyRoute,autoDraft,islandEnabled,updateIsland,draftTarget,confirmSharedDraft,showDraftActivity} from "./wechatReplySettings";
 import type {WechatRole as Role, WechatTodoSnapshot as Snapshot, WechatTodoItem as Item, WechatTodoOption as Option, TodoAction as Action} from "./types";
@@ -10,10 +11,11 @@ import {accountName, actions, awaitingReply, checkedSnapshot, expires, imageData
 type Draft={text:string;instruction:string;edited?:string};
 type Follow={key:string;name:string;text:string;due:number};
 type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>;
-  bubbleCounts:Record<string,number>};
+  bubbleCounts:Record<string,number>;onDevice?:Record<string,Choice>};
 type Cache={source:"none"|"sync"|"desk";snapshot?:Snapshot;local?:Partial<Local>};
 type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom";
-type Choice={options:Option[];version:string;source?:Item["suggestionSource"]};
+type Choice={options:Option[];version:string;source?:Item["suggestionSource"];phone?:boolean;label?:string};
+let draftingOnPhone=false,pairedCache=false;
 const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{},bubbleCounts:{}});
 let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=false, reading=false;
 let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
@@ -53,13 +55,33 @@ const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
 const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
 const blocked=(r:Item,action?:Action)=>user.log.some(op=>op.accountRole===r.accountRole&&
   (op.rowKey===r.rowKey||!!r.contactKey&&op.contactKey===r.contactKey&&sending(op.action))&&
+  (op.action!=="ignore"||op.itemVersion===r.itemVersion)&&
   (!flagAction(op.action)||op.action===action&&op.itemVersion===r.itemVersion)&&
   (op.action!=="regenerate"||action==="regenerate"&&op.itemVersion===r.itemVersion&&Date.now()-op.createdAtMs<120000)&&
   (unresolved(op)||op.status==="verified" && op.itemVersion===r.itemVersion && ["send","proactive","ignore","defer","resume"].includes(op.action)));
 const can=(r:Item,action:Action)=>!!snapshot&&live&&!busy&&!blocked(r,action)&&ready(snapshot,r,action);
 const stage=()=>!snapshot?"":quality(snapshot);
-const rows=()=>snapshot?itemsFor(snapshot,role):[];
-const fallback="未连接电脑，请在「我」中查看连接";
+const rows=()=>snapshot?itemsFor(snapshot,role).filter(r=>!ignored(r)):[];
+const fallback="暂时无法同步微信待办";
+const phoneKey=(r:Item)=>JSON.stringify([r.accountRole,r.contactKey,r.itemVersion,r.profile?.version]);
+const phoneChoice=(r:Item)=>user.onDevice?.[phoneKey(r)];
+const canDraftHere=(r:Item)=>!!(pairedCache&&snapshot&&r.contactKey&&r.bindingComplete&&r.messages?.length&&
+  r.state!=="deferred"&&r.accountRole!=="unknown"&&!r.messages.some(m=>m.masked||m.truncated)&&
+  r.messages.some(m=>m.text.trim()||m.preview)&&snapshot.items.some(i=>keyOf(i)===keyOf(r)&&i.contactKey===r.contactKey));
+const canGenerate=(r:Item,route=replyRoute())=>route==="brain"?!busy&&canDraftHere(r):can(r,"regenerate");
+function draftBody(c:Option,entry:Choice){
+  return entry.phone?{choice:"D",draftOrigin:"brain",bubbles:c.bubbles}:
+    {choice:c.key,optionsVersion:entry.version,bubbles:c.bubbles,stickerId:c.sticker?.id};
+}
+function syncIssue(e:unknown){
+  const err=String(e);
+  if(/401|403|认领|绑定/.test(err))return "请核对本机与电脑的设备绑定";
+  if(/429/.test(err))return "待办刷新频繁，稍后自动更新";
+  if(/503|读取失败/.test(err))return "电脑待办读取失败，已保留上次内容";
+  if(/缓存|快照|写入/.test(err))return "待办数据未更新，已保留上次内容";
+  if(/超时|未响应/.test(err))return "微信待办刷新超时，稍后自动更新";
+  return deskOnline()?"电脑已连接，微信待办暂未更新":fallback;
+}
 function face(name:string,src?:string){
   const data=imageData(src);
   return `<i class="wx-face" aria-hidden="true">${esc([...name][0]||"？")}${data?`<img src="${data}" alt="">`:""}</i>`;
@@ -77,7 +99,7 @@ function status(){
   if(!snapshot)return reading?"正在读取待办":issue||fallback;
   if(stage()==="read_failed")return "读取失败 · 数量未知";
   if(stage()==="stale")return "已过期 · "+time(snapshot.sourceAtMs);
-  if(!live)return "离线缓存 · "+time(snapshot.sourceAtMs);
+  if(!live)return (deskOnline()?"电脑已连接 · 上次同步 ":"离线缓存 · ")+time(snapshot.sourceAtMs);
   if(stage()==="partial"){
     const offline=snapshot.accounts.filter(a=>a.online===false).map(a=>label(a.accountRole));
     return (offline.length?offline.join("、")+" 离线 · 显示已同步消息":"部分待办未核齐")+" · "+time(snapshot.sourceAtMs);
@@ -89,7 +111,7 @@ function accounts(){
   if(!s||stage()==="read_failed")return "";
   const list=roles.concat(s.items.some(r=>r.accountRole==="unknown")?["unknown"]:[]);
   return list.map(r=>{
-    const items=itemsFor(s,r), count=items.filter(awaitingReply).length;
+    const items=itemsFor(s,r).filter(i=>!ignored(i)), count=items.filter(awaitingReply).length;
     const urgent=items.filter(i=>!i.promotion&&awaitingReply(i)&&Number(i.priority?.code)===0).length;
     const promos=items.filter(i=>i.promotion&&awaitingReply(i)).length;
     const delayed=items.filter(i=>i.state==="deferred").length, kept=items.filter(isContinuous).length;
@@ -98,7 +120,7 @@ function accounts(){
   }).join("");
 }
 function summary(){
-  const n=user.follow.filter(f=>f.due<=Date.now()).length, un=user.log.filter(unresolved).length;
+  const n=user.follow.filter(f=>f.due<=Date.now()).length, un=user.log.filter(o=>unresolved(o)&&o.action!=="ignore").length;
   const missing=snapshot?.items.filter(i=>i.bindingComplete!==true).length??0;
   return `<div class="wx-top"><h3>微信待办</h3>${button("settings","回复设置")}${button("refresh",reading?"读取中…":"刷新",reading?"disabled":"")}</div>
     <div class="wx-sub" role="status">${esc(status())}</div>
@@ -169,7 +191,8 @@ function reconcileCurrent(previous:Item|undefined){
       if(pane!=="log")pane="list";
       message="这条待办已更新";
     }
-  }else if((current.optionsVersion??"")!==(history.at(-1)?.version??"")||
+  }else if((current.optionsVersion??"")!==(previous?.optionsVersion??"")||
+           previous?.profile?.version!==current.profile?.version||
            pending&&(pending.recipient!==current.displayName||pending.name!==label(role))){
     history=originalChoices(current);round=Math.max(0,history.length-1);
     if(selected!=="D")selected="";
@@ -194,20 +217,26 @@ async function refresh(force=false,fromDesk=false){
         for(const op of user.log)watchReceipt(op);
       }
       loaded=true;
-      if(!snapshot&&data.snapshot)snapshot=checkedSnapshot(data.snapshot);
+      if(!snapshot&&data.snapshot){
+        snapshot=checkedSnapshot(data.snapshot);
+        pairedCache=data.source==="desk";
+      }
       if(!live)repaint();
     }
     const incoming=checkedSnapshot(await remote<Snapshot>("snapshot",streamed?{live:true,focus}:undefined));
     if(stale())return;
-    if(snapshot && incoming.sourceAtMs<snapshot.sourceAtMs)throw Error("快照版本落后");
-    const current=checkedSnapshot(await local<Snapshot>("cache",incoming));
+    if(incoming.completeness==="read_failed")throw Error("电脑读取失败");
+    if(snapshot && incoming.sourceAtMs<snapshot.sourceAtMs)return;
+    const current=pairedCache&&snapshot&&snapshot.sourceAtMs===incoming.sourceAtMs&&JSON.stringify(snapshot)===JSON.stringify(incoming)
+      ?snapshot:checkedSnapshot(await local<Snapshot>("cache",incoming));
     if(stale())return;
-    if(current.sourceAtMs!==incoming.sourceAtMs)throw Error("快照版本落后");
+    if(current.sourceAtMs<incoming.sourceAtMs)throw Error("快照版本落后");
     const previous=row();
     const same=live&&stage()===quality(current)&&!issue&&snapshot&&
       JSON.stringify(snapshot.accounts)===JSON.stringify(current.accounts)&&
       JSON.stringify(pane==="list"?snapshot.items:previous)===JSON.stringify(pane==="list"?current.items:current.items.find(i=>keyOf(i)===key));
-    snapshot=current;live=true;issue="";
+    snapshot=current;live=true;pairedCache=true;issue="";
+    reconcileIgnores();
     if(document.documentElement.dataset.platform==="ios"){
       void updateIsland(islandEnabled()&&stage()==="complete")
         .catch(()=>console.warn("微信实时活动暂不可用"));
@@ -217,9 +246,10 @@ async function refresh(force=false,fromDesk=false){
     skipDialog=!!(streamed&&!force&&same&&previousKey===key);
   }catch(e){
     if(stale())return;
-    live=false;
-    const err=String(e);
-    issue=err.includes("503")?"电脑尚未提供微信待办服务":err.includes("401")||err.includes("403")||err.includes("认领")?"请核对本机与电脑的设备绑定":err.includes("快照")?"快照异常，请刷新核对":fallback;
+    const auth=/401|403|绑定|认领/.test(String(e));
+    if(auth)pairedCache=false;
+    live=!!(!auth&&deskOnline()&&!/offline|不可达|读取失败|503/.test(String(e))&&live&&snapshot&&Date.now()-snapshot.sourceAtMs<60000&&stage()!=="stale");
+    issue=syncIssue(e);
   }finally{
     if(readId===id){
       reading=false;stamp=Date.now();repaint(skipDialog||!!(streamed&&!force&&(!livePane()||typing())));schedule();
@@ -229,7 +259,7 @@ async function refresh(force=false,fromDesk=false){
 const handle=(e:Event)=>{const target=e.target instanceof Element?e.target.closest<HTMLButtonElement>("[data-todo]"):null;if(target&&!target.disabled)void click(target)};
 // Share SharkyLink's existing foreground refresh, including outside the WORK tab.
 window.addEventListener("sharky-desk-ready",()=>{
-  if(!document.querySelector(".wechat-todo-section")&&Date.now()-stamp>=15000)void refresh(false,true);
+  if((!live||issue||!document.querySelector(".wechat-todo-section"))&&Date.now()-stamp>=5000&&!typing())void refresh(false,true);
 });
 export function bindWechatTodo(){
   const root=document.querySelector<HTMLElement>(".wechat-todo-section");
@@ -258,7 +288,7 @@ function listBody(){
   return items.map((i,n)=>{
     const state=i.state==="continuous"?"已回复":i.state==="live"?"新消息":i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.promotion?"疑似推广":i.priority?.label||"优先级待核对";
     const attrs=`data-index="${n}" data-card="${esc(keyOf(i))}"`;
-    const extra=blocked(i)?"待核实":user.drafts[draftKey(i)]?.text?"草稿":i.state==="continuous"?"已回复":isContinuous(i)?"持续聊":"";
+    const extra=user.log.some(op=>op.action==="ignore"&&unresolved(op)&&op.rowKey===i.rowKey&&op.itemVersion===i.itemVersion)?"同步中":blocked(i)?"待核实":user.drafts[draftKey(i)]?.text?"草稿":i.state==="continuous"?"已回复":isContinuous(i)?"持续聊":"";
     return `<article class="wx-row${isPinned(i)&&awaitingReply(i)?" wx-priority":""}">${button("item",`${contact(i)}<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
       <small>${esc(i.promotion?"推广消息 · 低优先级":i.topic||"待复核")}</small>
       <span class="wx-meta">${isPinned(i)&&awaitingReply(i)?"置顶 · ":""}${esc(time(i.messages?.at(-1)?.atMs??i.waitingSinceMs))} · ${i.messages?.length||"—"} 条消息${i.messagesComplete===false?" · 内容不全":""}</span>`,`${attrs} class="wx-open"`)}
@@ -272,7 +302,7 @@ function listBody(){
 function list(){
   const s=snapshot!;
   const tabs=roles.concat(s.items.some(i=>i.accountRole==="unknown")?["unknown"]:[]);
-  return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",avatar(s,r)+"<span>"+esc(label(r))+"</span> · "+(itemsFor(s,r).filter(awaitingReply).length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
+  return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",avatar(s,r)+"<span>"+esc(label(r))+"</span> · "+(itemsFor(s,r).filter(i=>awaitingReply(i)&&!ignored(i)).length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
     <input aria-label="搜索联系人或消息" data-field="search" type="search" value="${esc(text)}" placeholder="搜索联系人、话题或消息">
     <div class="wx-line wx-filters">${["","open","continuous","deferred"].map((f,i)=>button("filter",["全部","待回复","持续聊","已延后"][i],`data-value="${f}" aria-pressed="${filter===f}"`)).join("")}${button("log","跟进记录")}</div></div>
     <div class="wx-scroll wx-items">${listBody()}</div>`;
@@ -306,6 +336,8 @@ function originalChoices(r:Item){
     choices.push({options:r.assistantOptions!,version:r.assistantOptionsVersion,source:"assistant"});
   if(validOptions(r.options??[],r.suggestionSource==="assistant"))
     choices.push({options:r.options!,version:r.optionsVersion??"",source:r.suggestionSource});
+  const device=phoneChoice(r);
+  if(device?.phone&&validOptions(device.options))choices.push(device);
   return choices;
 }
 function draft(){const r=row();return (r&&user.drafts[draftKey(r)])??user.drafts[key]??{text:"",instruction:""}}
@@ -314,18 +346,19 @@ function compose(r:Item){
   const old=round!==history.length-1 && history[round]?.version!==r.assistantOptionsVersion;
   const c=choice(), owner=can(r,deliveryAction(r));
   const current=history[round],source=current?.source;
-  const model=source==="assistant"?"电脑助手":source==="dot"?"Dot":source==="api"?"API":source==="brain"?"内置大脑":source==="local"?"电脑模型":source==="rules"?"本地规则":"";
-  const generate=can(r,"regenerate");
+  const model=current?.phone?current.label||"内置大脑":source==="assistant"?"电脑助手":source==="dot"?"Dot":source==="api"?"API":source==="brain"?"内置大脑":source==="local"?"电脑模型":source==="rules"?"本地规则":"";
+  const generate=canGenerate(r);
+  const canChoose=generate||canDraftHere(r)||can(r,"regenerate");
   const brain=replyRoute()==="brain"?draftLabel():"";
   const offline=snapshot?.accounts.find(a=>a.accountRole===role)?.online===false;
   const withImages=brain==="Muse"&&r.messages?.some(m=>m.kind==="image"&&m.preview);
-  const waiting=user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
+  const waiting=!brain&&user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
   const disabled=!owner||!selectedOk;
   return `<div class="wx-replies">
     <div class="wx-line">${button("fold",pinned?"展开建议":"回复建议 ⌄")}
       ${button("settings",model?model+" ›":brain?esc(brain)+" ›":"回复设置 ›",'aria-label="回复设置'+(model?"，来源 "+model:"")+'"')}
-      ${button("again",r.state==="continuous"?"起草选项":bubbleCount(r)?bubbleCount(r)+" 气泡 ↻":"换一组 ↻",generate?"":"disabled")}</div>
+      ${button("again",r.state==="continuous"?"起草选项":bubbleCount(r)?bubbleCount(r)+" 气泡 ↻":"换一组 ↻",canChoose?"":"disabled")}</div>
     ${!pinned&&(history.length>1||source==="rules"||brain&&current)?`<div class="wx-line wx-versions">
       ${history.length>1?button("previous","‹",`aria-label="上一组" ${!round?"disabled":""}`)+`<small>${round+1}/${history.length}</small>`+button("next","›",`aria-label="下一组" ${round<history.length-1?"":"disabled"}`):""}
       ${source==="rules"||brain?button("model",brain?esc(brain)+" 生成建议":"用模型生成",generate?"":"disabled"):""}
@@ -333,12 +366,12 @@ function compose(r:Item){
     ${pinned?"":`<div class="wx-choices">${current?current.options.map(o=>{
       return button("choose",`<b>${o.key}</b><span>${o.bubbles.map(b=>`<span>${esc(b)}</span>`).join("")}</span>
         ${o.sticker?`<img src="${imageData(o.sticker.preview)}" alt="附带表情包">`:imageData(o.stickerSuggestion?.preview)?`<span class="wx-suggested-sticker"><img src="${imageData(o.stickerSuggestion?.preview)}" alt="建议表情包"><small>建议搭配</small></span>`:""}`,`class="wx-choice" data-choice="${o.key}" aria-pressed="${selected===o.key}"`);
-    }).join(""):`<div class="wx-generate"><small>${waiting?polling.has(waiting.operationId)?"正在等待电脑返回建议":"请在记录中核对生成结果":!live?"连接电脑后可生成":!r.messagesComplete?"本轮消息不完整":!generate?"暂不可生成，请刷新核对":r.promotion?"推广消息，可按需生成":r.state==="continuous"?"选择本次起草方式":withImages?"旁聊将附本轮图片，最多 3 张":"结合聊天记录起草回复"}</small>${r.state==="continuous"?intentButtons(generate):button("model",brain?esc(brain)+" 生成建议":"生成建议",generate?"":"disabled")}</div>`}
+    }).join(""):`<div class="wx-generate"><small>${waiting?polling.has(waiting.operationId)?"正在等待电脑返回建议":"请在记录中核对生成结果":brain&&generate?(!live?"本机起草 · 根据上次同步的聊天":withImages?"旁聊将附本轮图片，最多 3 张":"使用手机已登录账号起草"):!live?"可切换至内置大脑起草":!r.messagesComplete?"本轮消息不完整":!generate?"暂不可生成，请刷新核对":r.promotion?"推广消息，可按需生成":r.state==="continuous"?"选择本次起草方式":withImages?"旁聊将附本轮图片，最多 3 张":"结合聊天记录起草回复"}</small>${r.state==="continuous"?intentButtons(generate):button("model",brain?esc(brain)+" 生成建议":"生成建议",generate?"":"disabled")}</div>`}
     ${button("custom",`<b>D</b><span>${draft().text&&selected!=="D"?esc(draft().text):"自己回复"}</span>`,`class="wx-choice" aria-pressed="${selected==="D"}"`)}
     </div>` }
     ${selected==="D"?`<div class="wx-field">${input("reply",draft().text,"输入回复，换行分气泡")}${button("voice","语音",'aria-label="语音输入回复"')}</div>`:
        c?button("edit",old?"引用旧稿为自定义回复":"编辑为自定义回复"):""}
-    ${!owner?`<small>${blocked(r)?"请先核对原操作":!live?"离线 · 可编辑草稿":!r.messagesComplete?"原文未核齐，无法发送":offline?"这个微信号离线，可先起草，登录后再发":"电脑暂未接入私聊发送，可复制回复"}</small>`:""}
+    ${!owner?`<small>${blocked(r)?"请先核对原操作":!live?"可起草和复制，发送需同步最新消息":!r.messagesComplete?"原文未核齐，无法发送":offline?"这个微信号离线，可先起草，登录后再发":"请刷新核对最新消息后发送"}</small>`:""}
   </div>
   <footer>${r.state==="open"?button("ignore","忽略",can(r,"ignore")?"":"disabled")+button("defer","延后",can(r,"defer")?"":"disabled"):""}${owner||!selectedOk||blocked(r)?button("send",r.state==="continuous"?"发送新消息":"发送",`class="wx-primary" ${disabled?"disabled":""}`):button("copy-reply","复制回复",'class="wx-primary"')}</footer>`;
 }
@@ -401,7 +434,7 @@ function details(r:Item){
       <div class="wx-pills">${buttons.map((p,i)=>button("direction",esc(p),`data-value="${esc(p)}" data-index="${i}" aria-pressed="${directions.includes(p)}"`)).join("")}</div>
       <div class="wx-field">${input("instruction",draft().instruction,"也可以直接说你的要求",240)}${button("voice","语音")}</div>
       <p>可组合多个方向。生成后由你确认发送。</p></section>
-      <footer>${button("generate",r.state==="continuous"?(chatIntent==="start"?"起草开场白":"起草补充消息"):"重新生成",`class="wx-primary" ${can(r,"regenerate")?"":"disabled"}`)}</footer>`;
+      <footer>${button("generate",r.state==="continuous"?(chatIntent==="start"?"起草开场白":"起草补充消息"):"重新生成",`class="wx-primary" ${canGenerate(r,regenerationSource)?"":"disabled"}`)}</footer>`;
   }
   if(pane==="defer")return `<div class="wx-scroll wx-form"><h3>这条待办什么时候提醒？</h3>${[30,120,0,1440].map((v,i)=>button("delay",["30 分钟后","2 小时后","今晚 20 点","明天此时"][i],`data-value="${v}"`)).join("")}
     <label>自定分钟数<input type="number" data-field="minutes" min="1" max="10080" inputmode="numeric"></label>${button("delay","使用自定时间")}</div>`;
@@ -411,7 +444,6 @@ function details(r:Item){
       <div class="wx-confirm-person">${contact(r)}<span><b>${esc(r.displayName)}</b><small>使用微信 · ${esc(label(role))}</small></span></div>
       ${sending(action)?`<small>${r.state==="continuous"?"对方还没有新消息，本次由你主动发送。":""}将发送 ${(data.bubbles as string[]).length} 条文字${data.stickerId?"，并在文字确认后发送所选表情包":""}</small>`:""}
       ${sending(action)?(data.bubbles as string[]).map(b=>`<div class="wx-preview">${esc(b)}</div>`).join("")+stickerPicker(r,data.stickerId):
-        action==="ignore"?"<p>只结束本轮提醒。收到新消息后仍会提醒。确认后不能恢复本轮。</p>":
         action==="defer"?`<p>${Number(data.minutes)} 分钟后提醒</p>`:"<p>恢复这条延后的提醒</p>"}
     </div><footer>${button("cancel","取消")}${button("confirm","确认"+actions[action],`class="wx-primary" ${can(r,action)?"":"disabled"}`)}</footer>`;
   }
@@ -439,7 +471,7 @@ function paint(keep=false){
   const detail=r&&pane!=="log"&&pane!=="list";
   screen.innerHTML=`<header>${button("back","‹",'aria-label="返回"')}<div class="wx-title">${detail?contact(r):""}<span><strong>${esc(title)}</strong>
     <small>${esc(detail?label(role)+" · "+(rows().findIndex(i=>keyOf(i)===key)+1)+" / "+rows().length:status())}</small></span></div>${button("close","×",'aria-label="关闭"')}</header>
-    <div class="wx-hint" role="status" aria-live="polite">${esc(busy?(user.log[0]?.action==="regenerate"?"正在生成回复建议…":"正在核对操作…"):message||storageIssue||issue||(detail&&!live?status():""))}</div>
+    <div class="wx-hint" role="status" aria-live="polite">${esc(draftingOnPhone?"正在用手机账号起草…":busy?(user.log[0]?.action==="regenerate"?"正在生成回复建议…":"正在核对操作…"):message||storageIssue||issue||(detail&&!live?status():""))}</div>
     ${pane==="log"?logBody():pane==="zoom"&&zoom&&!stale?`<div class="wx-scroll wx-large">${button("cancel",`<img src="${zoom}" alt="放大预览">`)}</div>`:
       stale||stage()==="read_failed"||!snapshot?`<div class="wx-scroll wx-empty">当前记录无法核实，请刷新后重新选择。${button("refresh","刷新")}</div>`:
       pane==="list"?list():details(r!)}`;
@@ -504,7 +536,7 @@ function resetThread(r:Item){
 function pick(r:Item,manualOnly=false){
   resetThread(r);
   show("detail");
-  if(r.state!=="continuous" && !manualOnly && autoDraft() && !r.promotion && !r.messages?.some(m=>m.kind==="image") && !history.length && !selected && can(r,"regenerate") &&
+  if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !r.promotion && !r.messages?.some(m=>m.kind==="image") && !history.length && !selected && can(r,"regenerate") &&
      !user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate")){
     void submit(r,"regenerate",{directions:[],instruction:"",automatic:true});
   }
@@ -599,7 +631,7 @@ function watchReceipt(op:Operation){
     }
     window.setTimeout(checkReceipt,3000);
   }
-  window.setTimeout(checkReceipt,3000);
+  window.setTimeout(checkReceipt,op.action==="ignore"?600:3000);
 }
 function sameCard(op:Operation){
   const r=row();
@@ -641,6 +673,7 @@ async function finish(op:Operation,res:Receipt|undefined){
         if(target.suggestionSource==="assistant"&&target.optionsVersion){
           target.assistantOptions=target.options;target.assistantOptionsVersion=target.optionsVersion;
         }
+        if(user.onDevice)delete user.onDevice[phoneKey(target)];
         target.options=result.options;target.optionsVersion=result.optionsVersion;
         target.suggestionSource=result.suggestionSource;
         if(history.at(-1)?.version!==result.optionsVersion)
@@ -658,6 +691,7 @@ async function finish(op:Operation,res:Receipt|undefined){
     }else if(flagAction(op.action)){
       message="设置已保存，正在同步";
     }else{
+      if(user.onDevice)delete user.onDevice[phoneKey(target)];
       delete user.drafts[draftKey(target)];
       message=actions[op.action]+"结果已核实，正在更新列表";
     }
@@ -665,25 +699,111 @@ async function finish(op:Operation,res:Receipt|undefined){
   haptic(op.status==="verified"?"success":"warning");
   await save();
 }
+const checkingIgnores=new Set<string>();
+function ignored(r:Item){
+  return user.log.some(op=>op.action==="ignore"&&op.rowKey===r.rowKey&&op.accountRole===r.accountRole&&
+    op.itemVersion===r.itemVersion&&(!op.contactKey||op.contactKey===r.contactKey)&&
+    (op.status==="verified"||op.status==="pending"&&Date.now()-op.createdAtMs<15000));
+}
+function reconcileIgnores(){
+  const outstanding=user.log.filter(op=>op.action==="ignore"&&unresolved(op)&&!checkingIgnores.has(op.operationId)&&!polling.has(op.operationId));
+  for(const op of outstanding.slice(0,4)){
+    checkingIgnores.add(op.operationId);
+    void remote<Receipt>("receipt",{operationId:op.operationId}).then(async result=>{
+      if(!unresolved(op)||result?.operationId!==op.operationId)return;
+      if(result.reason==="not_found"&&Date.now()-op.createdAtMs>300000){
+        op.status="unavailable";
+      }else if(matches(op,result)&&result.status!=="unknown")setReceiptState(op,result);
+      else return;
+      await save();repaint(typing());
+    }).catch(()=>{ /* Lookup is read-only. Keep the original ID for later. */ })
+      .finally(()=>checkingIgnores.delete(op.operationId));
+  }
+}
+async function ignoreOnce(r:Item){
+  if(!can(r,"ignore")||ignored(r))return;
+  const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action:"ignore",accountRole:r.accountRole,
+    rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending",...(r.contactKey?{contactKey:r.contactKey}:{})};
+  checkingIgnores.add(op.operationId);
+  user.log=[op,...user.log.filter((o,i)=>i<99||unresolved(o))];
+  if(pane==="detail"){key="";pane="list";pending=undefined;selected="";history=[]}
+  message="已从列表移开，正在同步";haptic("selection");repaint();schedule();
+  try{
+    if(!await save()){
+      op.status="unavailable";
+      if(pane==="list")message="未能保存本次操作，已恢复提醒";
+      return;
+    }
+    if(document.hidden||!live||!snapshot||!ready(snapshot,r,"ignore")){
+      op.status="stale";
+    }else{
+      let result:Receipt|undefined;
+      try{result=await remote<Receipt>("command",{...op,confirmed:true})}
+      catch(e){
+        const code=String(e).match(/HTTP (400|401|403|409|413|429)$/)?.[1];
+        if(code)result={...op,status:code==="409"?"stale":"rejected"};
+      }
+      if(result&&matches(op,result))setReceiptState(op,result);else op.status="unknown";
+    }
+    if(op.status==="unknown")watchReceipt(op);
+    if(pane==="list")message=op.status==="verified"?"已忽略本轮，新来信仍会提醒":
+      op.status==="unknown"?"电脑尚未回传，正在查询原操作":"本轮未忽略，正在更新列表";
+    await save();
+  }finally{
+    checkingIgnores.delete(op.operationId);
+    repaint(typing());
+    if(!document.hidden&&pane==="list"&&!typing()&&op.status!=="pending")void refresh(true);
+  }
+}
+async function phoneDraft(r:Item,data:Record<string,unknown>){
+  if(!canGenerate(r,"brain"))return notify("请先同步该联系人的可读消息");
+  const original=keyOf(r), id=crypto.randomUUID(),manual=data.automatic!==true;
+  const scope=phoneKey(r);
+  if(!manual&&!can(r,"regenerate"))return;
+  if(reading){readId++;reading=false}
+  busy=true;
+  try{
+    let target:Awaited<ReturnType<typeof draftTarget>>;
+    try{target=await draftTarget()}
+    catch{notify("已选大脑不可用，请在回复设置中重新选择");return}
+    if(!screen?.open||original!==key||document.hidden)return;
+    if(!await confirmSharedDraft(target)||!screen?.open||original!==key||document.hidden)return;
+    draftingOnPhone=true;paint(true);showDraftActivity(target);
+    const count=bubbleCount(r);
+    const payload={
+      action:"regenerate",route:"brain",manualDraft:manual,operationId:id,createdAtMs:Date.now(),
+      accountRole:r.accountRole,contactKey:r.contactKey,rowKey:r.rowKey,itemVersion:r.itemVersion,
+      instruction:data.instruction??"",directions:data.directions??[],
+      ...(count?{bubbleCount:count}:{}),...(r.state==="continuous"?{chatIntent}:{}),
+      brainId:target.id,brainProvider:target.provider,dotConfirmed:target.provider==="dot",
+      includeImages:target.provider==="muse"&&manual
+    };
+    const result=await local<{options:Option[];provider:string;brainId:string}>("brain",payload);
+    if(result.provider!==target.provider||result.brainId!==target.id||!Array.isArray(result.options))throw Error();
+    const options=result.options.map((o,i)=>({key:"ABC"[i] as Option["key"],action:o.action,bubbles:o.bubbles}));
+    if(!validOptions(options)||options.some(o=>count&&o.bubbles.length!==count||[...o.bubbles.join("")].length>600))throw Error();
+    const entry:Choice={phone:true,version:id,source:"brain",options,label:target.provider==="muse"?"Muse · 本机":"内置大脑 · 本机"};
+    user.onDevice=Object.fromEntries([...Object.entries(user.onDevice??{}).filter(([k])=>k!==scope).slice(-11),[scope,entry]]);
+    if(key===original&&row()&&phoneKey(row()!)===scope){
+      history=[...history,entry].slice(-6);round=history.length-1;
+      const keep=!!draft().text&&selected==="D"&&data.automatic===true;
+      selected=keep?"D":data.quick?"A":"";pinned=keep;
+      pane="detail";
+      message=live?"已在手机生成建议":"已根据上次同步的聊天起草，可复制或编辑";
+    }
+    await save();
+  }catch(e){
+    message=typeof e==="string"&&!/https?:|bearer|token|sk-/i.test(e)?e.slice(0,100):"未取得内置大脑建议，请检查账号、模型或刷新待办";
+  }finally{
+    if(draftingOnPhone)showDraftActivity();
+    draftingOnPhone=false;busy=false;repaint();schedule();
+  }
+}
 async function submit(r:Item,action:Action,data:Record<string,unknown>,route=replyRoute()){
+  if(action==="regenerate"&&route==="brain")return phoneDraft(r,data);
   if(!can(r,action))return notify("当前状态已变化，请核对原操作");
   // Invalidate a passive refresh that started before this user action.
   if(reading){readId++;reading=false;schedule()}
-  let brainTarget:Awaited<ReturnType<typeof draftTarget>>|undefined;
-  if(action==="regenerate"&&route==="brain"){
-    busy=true;
-    try{
-      const target=await draftTarget();
-      if(!screen?.open||!row()||keyOf(r)!==key||document.hidden)return;
-      if(!await confirmSharedDraft(target))return;
-      brainTarget=target;
-    }catch{
-      notify("已选大脑不可用，请在回复设置中重新选择");
-      return;
-    }
-    finally{busy=false}
-    if(!screen?.open||keyOf(r)!==key||!can(r,action)||document.hidden)return;
-  }
   const op:Operation={operationId:crypto.randomUUID(),createdAtMs:Date.now(),action,accountRole:r.accountRole,
     rowKey:r.rowKey,itemVersion:r.itemVersion,status:"pending",...(r.contactKey?{contactKey:r.contactKey}:{})};
   quickOperation=data.quick===true?op.operationId:"";
@@ -709,21 +829,6 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
     if(!live||document.hidden||!snapshot||!ready(snapshot,r,action)){
       op.status="stale";message="未提交，请重新核对当前消息";await save();
     }else{
-      if(brainTarget){
-        showDraftActivity(brainTarget);
-        try{
-          const brain=await local<{options:Option[];provider:string;brainId:string}>("brain",{
-            ...command,brainId:brainTarget.id,brainProvider:brainTarget.provider,dotConfirmed:brainTarget.provider==="dot",
-            includeImages:brainTarget.provider==="muse" && data.automatic!==true,
-          });
-          if(brain.provider!==brainTarget.provider||brain.brainId!==brainTarget.id||
-             !Array.isArray(brain.options)||brain.options.length!==3)throw Error();
-          command.brainOptions=brain.options;
-        }catch(e){
-          op.status="unavailable";message=typeof e==="string" && !/https?:|bearer|token|sk-/i.test(e)?e.slice(0,85):"未取得内置大脑建议，请检查账号、模型或刷新待办";
-          await save();return;
-        }finally{showDraftActivity()}
-      }
       try{result=await remote<Receipt>("command",command)}
       catch(e){
         const code=String(e).match(/HTTP (400|403|409|413|429)$/)?.[1];
@@ -787,11 +892,12 @@ async function click(b:HTMLButtonElement){
     case "item":case "continue-chat":case "quick":case "row-ignore":case "row-resume":{
       const item=visibleItems()[i];
       if(!item||b.dataset.card!==keyOf(item))return notify("待办有变化，请刷新");
+      if(id==="row-ignore"){await ignoreOnce(item);return}
       pick(item,id!=="item");
       if(id==="item"||id==="continue-chat")return;
-      if(id==="row-ignore"||id==="row-resume"){check(item,id==="row-ignore"?"ignore":"resume");return}
+      if(id==="row-resume"){check(item,"resume");return}
       const original=key;
-      if((!history.length || (item.suggestionSource==="rules" && replyRoute()==="brain")) && can(item,"regenerate")){
+      if((!history.length || (item.suggestionSource==="rules" && !phoneChoice(item) && replyRoute()==="brain")) && canGenerate(item)){
         const previous=history.at(-1)?.version;
         await submit(item,"regenerate",{directions:[],instruction:"",quick:true});
         if(!screen?.open||original!==key||previous===history.at(-1)?.version)return;
@@ -800,8 +906,7 @@ async function click(b:HTMLButtonElement){
       const latest=row();
       if(first&&latest){
         round=history.length-1;selected="A";pinned=false;
-        if(can(latest,deliveryAction(latest)))check(latest,deliveryAction(latest),{choice:"A",bubbles:first.bubbles,
-          stickerId:first.sticker?.id,optionsVersion:latest.optionsVersion});
+        if(can(latest,deliveryAction(latest)))check(latest,deliveryAction(latest),draftBody(first,history[round]));
         else {message="已选建议 A，可以编辑或复制";paint()}
       }else if(!history.length&&!message){selected="D";paint()}
       return;
@@ -839,9 +944,11 @@ async function click(b:HTMLButtonElement){
     case "fold":pinned=!pinned;paint(true);return;
     case "previous":case "next":round+=id==="previous"?-1:1;selected="";paint(true);return;
     case "again":
-      directions=[];regenerationSource=replyRoute()==="brain"?"brain":"assistant";show("again");return;
+      directions=[];regenerationSource=replyRoute()==="brain"||!can(r,"regenerate")&&canDraftHere(r)?"brain":"assistant";show("again");return;
     case "source":
       regenerationSource=value==="brain"?"brain":"assistant";
+      const generate=screen?.querySelector<HTMLButtonElement>('[data-todo="generate"]');
+      if(generate)generate.disabled=!canGenerate(r,regenerationSource);
       screen?.querySelectorAll<HTMLButtonElement>('[data-todo="source"]').forEach(el=>
         el.setAttribute("aria-pressed",String(el.dataset.value===regenerationSource)));
       return;
@@ -888,7 +995,8 @@ async function click(b:HTMLButtonElement){
       await submit(r,"profile",id==="rollback"?{restoreVersion:version-1,profileVersion:version}:
         {style:field("style"),intimacy:field("intimacy"),stickerFrequency:field("frequency"),profileVersion:version});return;
     }
-    case "ignore":case "resume":check(r,id);return;
+    case "ignore":await ignoreOnce(r);return;
+    case "resume":check(r,id);return;
     case "delay":{
       let minutes=Number(value||field("minutes"));
       if(value==="0")minutes=Math.ceil((new Date().setHours(20,0,0,0)-Date.now())/60000);
@@ -906,8 +1014,9 @@ async function click(b:HTMLButtonElement){
       const c=choice(),bubbles=c?c.bubbles:draft().text.split(/\r?\n/).map(v=>v.trim()).filter(Boolean);
       if(!selected||!bubbles.length||bubbles.length>5||bubbles.some(v=>[...v].length>180)||[...bubbles.join("")].length>600)
         return notify("限 1–5 条气泡，每条不超过 180 字，共 600 字");
-      if(selected!=="D"&&(!c||!history[round].version||![r.optionsVersion,r.assistantOptionsVersion].includes(history[round].version)))return notify("推荐已更新，请改为自定义后核对");
-      check(r,deliveryAction(r),{choice:selected,bubbles,...(c?{stickerId:c.sticker?.id,optionsVersion:history[round].version}:{})});return;
+      if(selected!=="D"&&(!c||!history[round].version||![r.optionsVersion,r.assistantOptionsVersion,phoneChoice(r)?.version].includes(history[round].version)))return notify("推荐已更新，请改为自定义后核对");
+      const copied=phoneChoice(r)?.options.some(o=>o.bubbles.join("\n")===bubbles.join("\n"));
+      check(r,deliveryAction(r),c?draftBody(c,history[round]):{choice:selected,bubbles,...(copied?{draftOrigin:"brain"}:{})});return;
     }
     case "sticker":{
       if(pane!=="confirm"||(!pending||!sending(pending.action))||pending.key!==keyOf(r))return;

@@ -1,4 +1,5 @@
 """Run the real phone command gate against a disposable ledger and fake reader."""
+import json
 import sqlite3
 import sys
 import time
@@ -89,6 +90,87 @@ class PhoneActionsTests(unittest.TestCase):
         with closing(sqlite3.connect(self.fixture.path)) as db, db:
             db.execute("UPDATE items SET target='someone-else' WHERE id=1")
         self.assertFalse(actions.verify(cmd,result))
+
+    def published_ignore(self,op="published",live=True):
+        """Publish a short-lived fixture exactly where the gateway would read it."""
+        f=self.fixture
+        snap,scopes,raw=self.refresh()
+        item=next(r for r in snap["items"] if r["rowKey"]=="primary:P1")
+        snap["actionScope"]="row-v1"
+        item["enabledActions"]=["ignore"]
+        path=f.path.parent/(ds.LIVE_SNAPSHOT.name if live else ds.SNAPSHOT.name)
+        path.write_text(json.dumps(snap))
+        cmd=f.command("ignore",op)
+        if live:
+            cmd["contactKey"]=item["contactKey"]
+        return cmd
+
+    def test_ignore_does_not_rebuild_board_in_either_client(self):
+        f=self.fixture
+        for live in (True,False):
+            cmd=self.published_ignore("exact-"+str(live),live)
+            with patch.object(ds,"collect",side_effect=AssertionError("board rebuild")), \
+                    patch.object(ds,"atomic_json",side_effect=AssertionError("snapshot write")):
+                if live:
+                    self.source["ok"]=False
+                    result=phone_command.process(cmd,None,home=f.path.parent)
+                    self.assertEqual(result["status"],"stale")
+                    self.source["ok"]=True
+                else:
+                    result=phone_command.process(cmd,None,home=f.path.parent)
+                    self.assertEqual(result["status"],"verified",result)
+        self.assertEqual(f.query("SELECT count(*) FROM actions"),[(1,)])
+
+    def test_live_ignore_is_scoped_and_newer_ledger_version_is_rejected(self):
+        f=self.fixture
+        cmd=self.published_ignore()
+        def process(change):
+            return phone_command.process(dict(cmd,**change),None,home=f.path.parent)
+        self.assertEqual(process(dict(contactKey="e"*32,operationId="wrong"))["status"],"stale")
+        with closing(sqlite3.connect(f.path)) as ledger, ledger:
+            ledger.execute("UPDATE item_details SET changed=changed+1 WHERE id=1")
+        self.assertEqual(process({})["status"],"stale")
+        self.assertEqual(f.query("SELECT count(*) FROM actions"),[(0,)])
+        fresh=self.published_ignore("updated")
+        self.assertEqual(phone_command.process(fresh,None,home=f.path.parent)["status"],"verified")
+
+    def test_late_ignore_readback_only_checks_original_committed_effect(self):
+        f=self.fixture
+        cmd=f.command("ignore","late")
+        with patch.object(actions,"verify",return_value=False):
+            self.assertEqual(self.process(cmd)["status"],"unknown")
+        f.add(4,"primary","same-peer")
+        lookup={"operationId":"late","action":"receipt"}
+        with patch.object(actions,"execute",side_effect=AssertionError("do not replay")), \
+                patch.object(actions,"_latest",side_effect=AssertionError("do not bind newer head")):
+            result=self.process(lookup)
+            self.assertEqual(result["status"],"verified")
+            self.assertEqual(self.process(lookup),result)
+        self.assertEqual(f.query("SELECT id,status FROM items WHERE id IN (1,4) ORDER BY id"),
+                         [(1,"dismissed"),(4,"open")])
+        self.assertEqual(f.query("SELECT count(*) FROM actions"),[(1,)])
+        with closing(sqlite3.connect(f.path.parent/"phone-operations.sqlite")) as log:
+            self.assertEqual(json.loads(log.execute("SELECT receipt FROM operations").fetchone()[0]),result)
+
+    def test_late_ignore_never_confirms_different_or_incomplete_action(self):
+        f=self.fixture
+        cmd=f.command("ignore","late")
+        with patch.object(actions,"verify",return_value=False):
+            self.assertEqual(self.process(cmd)["status"],"unknown")
+        lookup={"operationId":"late","action":"receipt"}
+        with closing(sqlite3.connect(f.path)) as ledger:
+            prior=ledger.execute("SELECT response FROM actions").fetchone()[0]
+            for edit in [dict(id=2),dict(expected={}),dict(identity="wrong"),dict(intent="wrong")]:
+                with ledger:
+                    ledger.execute("UPDATE actions SET response=?",(json.dumps(dict(json.loads(prior),**edit)),))
+                self.assertEqual(self.process(lookup)["status"],"unknown")
+            with ledger:
+                ledger.execute("UPDATE actions SET response=?",(prior,))
+                ledger.execute("UPDATE items SET target='other-peer' WHERE id=1")
+            self.assertEqual(self.process(lookup)["status"],"unknown")
+            with ledger:
+                ledger.execute("DELETE FROM actions")
+            self.assertEqual(self.process(lookup)["status"],"unknown")
 
     def test_defer_then_resume_requires_new_version(self):
         cmd=self.fixture.command("defer","delay",minutes=5)
