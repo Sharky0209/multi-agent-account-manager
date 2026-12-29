@@ -64,12 +64,13 @@ export function quality(s:Snapshot, now=Date.now()):Snapshot["completeness"] {
 export function keyOf(r:Item) {return JSON.stringify([r.accountRole,r.rowKey,r.itemVersion])}
 export const awaitingReply=(r:Item)=>r.state==="open"||r.state==="live";
 const tier=(r:Item)=>awaitingReply(r)?r.pinned?0:1:r.state==="continuous"?2:3;
+const latestAt=(r:Item)=>r.messages?.at(-1)?.atMs??r.waitingSinceMs??0;
 export function itemsFor(s:Snapshot,role:WechatRole) {
   return s.items.filter(r=>r.accountRole===role).sort((a,b)=>
     tier(a)-tier(b)||
     (tier(a)===0||tier(a)===2?(b.messages?.at(-1)?.atMs??0)-(a.messages?.at(-1)?.atMs??0):0)||
     Number(!!a.promotion)-Number(!!b.promotion)||
-    Number(a.priority?.code??5)-Number(b.priority?.code??5)||(a.waitingSinceMs??0)-(b.waitingSinceMs??0));
+    Number(a.priority?.code??5)-Number(b.priority?.code??5)||latestAt(b)-latestAt(a));
 }
 export function ready(s:Snapshot,r:Item,action:TodoAction){
   const state=quality(s);
