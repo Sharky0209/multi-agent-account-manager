@@ -59,7 +59,7 @@ import { installGroupSwipe } from "./groupSwipe";
 import { installMobileMuseDrawerSwipe, installMuseTopicSwipe } from "./mobileMuseDrawerSwipe";
 import { installHorizontalTabSwipe } from "./horizontalTabSwipe";
 import {openReplySettings,bindBrainSettings,replyRoute} from "./wechatReplySettings";
-import { bindWechatTodo, renderWechatTodoWorkSection, wechatBack } from "./wechatTodoView";
+import { bindWechatTodo, openWechatTodoContact, renderWechatTodoWorkSection, wechatBack } from "./wechatTodoView";
 import "./wechatTodo.css";
 import {
   animateModalMorphClose,
@@ -3826,6 +3826,8 @@ function emptyAccountPreview(state: ManagerSnapshot, acc: AccountRecord, lightwe
   if (state.refreshingAccounts?.some(item => isSameKey(item, acc))) return t("额度刷新中…");
   const error = state.quotaErrors?.find(item => isSameKey(item, acc))?.message;
   if (error) return t("额度未更新 · {0}", tBackend(error));
+  const success = quotaLocalTime("success", acc);
+  if (success) return t("上次成功 {0}", success);
   return acc.authState === "authenticated" ? t("正在自动同步额度") : t("待验证登录");
 }
 
@@ -11849,6 +11851,26 @@ function renderModal(state: ManagerSnapshot, provider: ProviderInfo): string {
   `;
 }
 
+function quotaLocalKey(kind: "started" | "success", acc: AccountRecord): string {
+  return `sharky:quota:${kind}:${acc.providerId}:${acc.uuid}`;
+}
+
+function quotaLocalTime(kind: "started" | "success", acc: AccountRecord): string {
+  const value = Number(localStorage.getItem(quotaLocalKey(kind, acc)) || 0);
+  if (!Number.isFinite(value) || value <= 0) return "";
+  return new Date(value).toLocaleString("zh-CN", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false });
+}
+
+function quotaRefreshLabel(state: ManagerSnapshot, acc: AccountRecord): string {
+  const pending = state.refreshingAccounts?.some((item) => isSameKey(item, acc));
+  const error = state.quotaErrors?.find((item) => isSameKey(item, acc))?.message;
+  const success = quotaLocalTime("success", acc);
+  const started = quotaLocalTime("started", acc);
+  if (pending) return `正在刷新${started ? ` · ${started}` : ""}`;
+  if (error) return `刷新失败${started ? ` · ${started}` : ""}${success ? ` · 上次成功 ${success}` : ""}`;
+  return success ? `上次成功 ${success}` : "尚未成功刷新";
+}
+
 function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): string {
   if (isCustomProviderId(acc.providerId)) return "";
   const route = dedicatedRouteProblem(state, acc);
@@ -11865,6 +11887,7 @@ function renderAccountRefresh(state: ManagerSnapshot, acc: AccountRecord): strin
   const label = pending ? t("刷新中…") : error ? t("重试") : t("刷新");
   const desc = error ? tBackend(error) : pending ? t("同步头像和额度") : "";
   return `<div class="sharky-account-refresh ${error ? "failed" : ""}" role="status">
+    <span class="quota-refresh-state">${escapeHtml(quotaRefreshLabel(state, acc))}</span>
     ${desc ? `<span>${escapeHtml(desc)}${error && acc.quotaDetail && !findAccountPageError(state, acc) ? tHtml("（显示上次结果）") : ""}</span>` : ""}
     <button class="mini-btn" data-refresh-status="${escapeHtml(acc.uuid)}" data-provider-id="${escapeHtml(acc.providerId)}"
       type="button" title="${tHtml("刷新头像和额度")}" aria-label="${escapeHtml(t("刷新 {0} 的头像和额度", acc.alias))}" ${pending ? "disabled" : ""}>${escapeHtml(label)}</button>
@@ -17086,8 +17109,12 @@ function bindEvents(state: ManagerSnapshot, provider: ProviderInfo): void {
       const dashboard = modal.kind === "dashboard" ? modal : null;
       if (dashboard) dashboard.refreshError = undefined;
       btn.disabled = true;
+      const account = snapshot?.accounts.find((item) => item.providerId === providerId && item.uuid === uuid);
+      if (account) localStorage.setItem(quotaLocalKey("started", account), String(Date.now()));
       try {
         snapshot = await invoke<ManagerSnapshot>("trigger_quota_sync", { account: { providerId, uuid } });
+        const refreshed = snapshot.accounts.find((item) => item.providerId === providerId && item.uuid === uuid);
+        if (refreshed?.quotaDetail) localStorage.setItem(quotaLocalKey("success", refreshed), String(Date.now()));
       } catch (e) {
         if (dashboard && dashboard === modal) dashboard.refreshError = String(e);
         else if (snapshot) snapshot = { ...snapshot, notice: String(e) };
@@ -27962,6 +27989,12 @@ async function bootstrap(): Promise<void> {
       }
       forceChatScrollBottomKeys.add(`group:${target.groupId}`);
       await callCommand("select_group_chat", { groupId: target.groupId });
+      return;
+    }
+    if (target.kind === "wechat-todo" && target.accountUuid) {
+      viewMode = "provider";
+      if (snapshot && isMobilePlatform(snapshot.platform)) mobileTab = "messages";
+      await openWechatTodoContact(target.accountUuid);
       return;
     }
     if ((target.kind === "direct" || target.kind === "alert") && target.providerId && target.accountUuid) {

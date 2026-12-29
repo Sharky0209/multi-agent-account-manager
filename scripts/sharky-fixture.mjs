@@ -218,7 +218,10 @@ export function fixture({ platform, group, review, version }) {
             : { index, alias: item.alias, ok: true, uuid:keys[index]?.uuid ?? "local-fixture-"+index }) };
       }
       if (cmd === "trigger_quota_sync") {
-        state.quotaErrors = [];
+        // Background quota probes preserve the stale marker until a real
+        // user-visible refresh readback. This keeps the fixture aligned with
+        // the production contract and prevents a race in the dashboard test.
+        if (!args?.automatic) state.quotaErrors = [];
         return structuredClone(state);
       }
       if (cmd.includes("group") || cmd.includes("account") || cmd.includes("modal")) return structuredClone(state);

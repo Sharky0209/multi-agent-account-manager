@@ -472,7 +472,7 @@ try {
   assert.match(await retry.innerText(), /重试/);
   await retry.click();
   await mobile.waitForFunction(() => document.querySelector('[data-refresh-status="sample-1"]')?.innerText === "刷新");
-  assert.deepEqual(await mobile.evaluate(() => window.__sharkyCalls.find(c => c.cmd === "trigger_quota_sync").args),
+  assert.deepEqual(await mobile.evaluate(() => window.__sharkyCalls.find(c => c.cmd === "trigger_quota_sync" && c.args?.account?.uuid === "sample-1").args),
     { account: { providerId: "muse", uuid: "sample-1" } });
   const f = mobile.locator('[data-switch-uuid="sample-5"]');
   await f.scrollIntoViewIfNeeded();

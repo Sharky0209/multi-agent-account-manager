@@ -21,7 +21,7 @@ let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=fa
 let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
 let stamp=0, refreshTimer=0, saveTimer=0, draftQueue=Promise.resolve(true), first=true;
 let pending: {action:Action;body:Record<string,unknown>; key:string;name:string;recipient:string;version?:string}|undefined;
-let history:Choice[]=[], round=0, directions:string[]=[], zoom="", pinned=false;
+let history:Choice[]=[], round=0, directions:string[]=[], zoom="", pinned=false, useMemory=true;
 let regenerationSource:"brain"|"assistant"="assistant";
 let priorPane:Pane="list", listTop=0, recording:{abort:()=>void}|undefined;
 let logOrigin:Pane|undefined, threadTop:number|undefined;
@@ -301,11 +301,15 @@ const handle=(e:Event)=>{const target=e.target instanceof Element?e.target.close
 window.addEventListener("sharky-desk-ready",()=>{
   if((!live||issue||!document.querySelector(".wechat-todo-section"))&&Date.now()-stamp>=5000&&!typing())void refresh(false,true);
 });
+export async function openWechatTodoContact(contactKey:string){
+  show("list");
+  await refresh(true);
+  const found=snapshot?.items.find(i=>i.contactKey===contactKey&&!ignored(i));
+  if(found){resetThread(found);show("detail");}
+  else {message="这条新消息已经更新，请从列表选择";show("list");}
+}
 export function bindWechatTodo(){
   const root=document.querySelector<HTMLElement>(".wechat-todo-section");
-  if(!root){if(screen?.open)screen.close();clearTimeout(refreshTimer);return;}
-  root.onclick=handle;
-  root.addEventListener("error",hideBrokenAvatar,true);
   if(first){
     first=false;
     document.addEventListener("sharky-reply-changed",()=>repaint());
@@ -316,6 +320,9 @@ export function bindWechatTodo(){
     void listen("wechat-todo-changed",()=>void refresh(true)).catch(()=>{issue="同步通知不可用，请手动刷新"});
     void listen("wechat-todo-error",()=>{live=false;issue="快照校验失败";repaint()}).catch(()=>{issue="同步通知不可用，请手动刷新"});
   }
+  if(!root){clearTimeout(refreshTimer);return;}
+  root.onclick=handle;
+  root.addEventListener("error",hideBrokenAvatar,true);
   if(Date.now()-stamp>15000)void refresh();else schedule();
 }
 function visibleItems(){
@@ -473,7 +480,7 @@ function details(r:Item){
         ${button("source","电脑助手",`data-value="assistant" aria-pressed="${regenerationSource==="assistant"}"`)}
         ${button("source","内置大脑",`data-value="brain" aria-pressed="${regenerationSource==="brain"}"`)}
       </div>
-      <div class="wx-generator-note"><small>仅本次生效 · 使用当前联系人的记忆</small>${button("settings","回复设置 ›")}</div>
+      <div class="wx-generator-note"><small>仅本次生效 · ${useMemory?"使用当前联系人的记忆":"不使用联系人记忆"}</small>${button("memory-toggle",useMemory?"关闭记忆":"使用记忆",`aria-pressed="${useMemory}"`)}${button("settings","回复设置 ›")}</div>
       ${r.state==="continuous"?intentButtons(true):""}
       <h3>每组气泡数量</h3>
       <div class="wx-count" role="group" aria-label="每组气泡数量">${[0,1,2,3,4,5].map(n=>button("bubble-count",n?String(n):"自动",
@@ -863,7 +870,7 @@ async function phoneDraft(r:Item,data:Record<string,unknown>){
       accountRole:r.accountRole,contactKey:r.contactKey,rowKey:r.rowKey,itemVersion:r.itemVersion,
       instruction:data.instruction??"",directions:data.directions??[],
       ...(count?{bubbleCount:count}:{}),...(r.state==="continuous"?{chatIntent}:{}),
-      brainId:target.id,brainProvider:target.provider,dotConfirmed:target.provider==="dot",
+      brainId:target.id,brainProvider:target.provider,dotConfirmed:target.provider==="dot",useMemory,
       includeImages:target.provider==="muse"&&manual
     };
     const result=await local<{options:Option[];provider:string;brainId:string}>("brain",payload);
@@ -900,6 +907,7 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
   delete command.automatic;
   if(action==="regenerate"){
     command.route=route;
+    command.useMemory=useMemory;
     const count=bubbleCount(r);
     if(count)command.bubbleCount=count;
     if(r.state==="continuous")command.chatIntent=chatIntent;
@@ -1083,6 +1091,7 @@ async function click(b:HTMLButtonElement){
       await submit(r,"continuous",{enabled:!isContinuous(r)});return;
     }
     case "contact-auto":await contactControl(r);return;
+    case "memory-toggle":useMemory=!useMemory;haptic("selection");show("again");return;
     case "memory-pause":{
       const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
       if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");

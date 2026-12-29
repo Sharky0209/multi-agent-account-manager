@@ -55,12 +55,14 @@ try {
   await row(3).waitFor();
   assert.match(await row(1).innerText(),/额度未更新/);
   assert.match(await row(2).innerText(),/额度刷新中/);
-  assert.match(await row(3).innerText(),/打开会话刷新额度/);
+  assert.match(await row(3).innerText(),/正在自动同步额度/);
   for(const i of [3,0])await row(i).tap();
   await page.locator("[data-muse-side]").waitFor();
   const calls=await page.evaluate(()=>window.__sharkyCalls.filter(c=>["switch_account","trigger_quota_sync"].includes(c.cmd)));
   assert.deepEqual(calls.filter(c=>c.cmd==="switch_account").map(c=>c.args.uuid),["sample-3","sample-0"]);
-  assert.equal(calls.some(c=>c.cmd==="trigger_quota_sync"&&c.args?.account),false);
+  assert.equal(calls.some(c=>c.cmd==="trigger_quota_sync"&&c.args?.account),true);
+  const quotaStarts=await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith("sharky:quota:started:muse:")&&localStorage.getItem(k)));
+  assert.ok(quotaStarts.length>=1);
   console.log("iOS Muse quota: stale cache blocked, live reading consumed once, web/native account labels and open routing passed");
 } finally {
   await browser.close();

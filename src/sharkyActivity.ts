@@ -14,7 +14,11 @@ let timer=0;
 function refreshQuota(uuid:string,force=false){
  if(!force&&Date.now()-(quotaAt.get(uuid)||0)<60000)return;
  quotaAt.set(uuid,Date.now());
- void invoke("trigger_quota_sync",{account:{providerId:"muse",uuid},automatic:true}).catch(()=>quotaAt.delete(uuid));
+ const stamp=`sharky:quota:started:muse:${uuid}`;
+ localStorage.setItem(stamp,String(Date.now()));
+ void invoke<{accounts?:Array<{providerId:string;uuid:string;quotaDetail?:unknown}>}>("trigger_quota_sync",{account:{providerId:"muse",uuid},automatic:true})
+  .then(s=>{if(s.accounts?.some(a=>a.providerId==="muse"&&a.uuid===uuid&&a.quotaDetail))localStorage.setItem(`sharky:quota:success:muse:${uuid}`,String(Date.now()));})
+  .catch(()=>quotaAt.delete(uuid));
 }
 export function islandFocus(){
  const now=Date.now(),mode=source();

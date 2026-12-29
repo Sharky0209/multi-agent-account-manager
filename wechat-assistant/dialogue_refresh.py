@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import uuid
+import json
 
 import desktop_snapshot as ds
 import dialogue_profiles as profiles
@@ -41,7 +42,14 @@ def _changed(db,grouped,now):
                 for target in peers:
                     digest=curated.get(account,{}).get(target,{}).get("style_digest_20261227")
                     scope=profiles.version_of(account,target)
-                    row=db.execute("SELECT generation FROM profiles WHERE scope=?",(scope,)).fetchone()
+                    row=db.execute("SELECT generation,manual FROM profiles WHERE scope=?",(scope,)).fetchone()
+                    if row:
+                        try:
+                            manual=json.loads(row[1])
+                        except (TypeError,ValueError):
+                            manual={}
+                        if manual.get("memoryPaused") is True or manual.get("memoryCleared") is True:
+                            continue
                     if not row or row[0]!=profiles._generation(db,index,memory,account,target,digest,now):
                         return True
     return False

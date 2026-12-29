@@ -76,6 +76,19 @@ class V3Tests(unittest.TestCase):
         self.assertEqual(validate_command(cmd, snap, now=now)["reason"], "defer_range")
         cmd.update(action="regenerate", minutes=None, directions=["更简短"])
         self.assertTrue(validate_command(cmd, snap, now=now)["ok"])
+        cmd["useMemory"] = False
+        checked = validate_command(cmd, snap, now=now)
+        self.assertTrue(checked["ok"])
+        self.assertFalse(checked["useMemory"])
+        cmd["useMemory"] = "no"
+        self.assertEqual(validate_command(cmd, snap, now=now)["reason"], "invalid_memory_option")
+        cmd["useMemory"] = True
+        cmd.update(action="profile",profileVersion=0,memory=["喜欢咖啡"],memoryPaused=True,memoryCleared=False,resetStyle=True)
+        profile_snap=dict(snap,enabledActions=["profile"],items=[dict(snap["items"][0],profile={"version":0})])
+        checked=validate_command(cmd,profile_snap,now=now)
+        self.assertTrue(checked["ok"])
+        self.assertEqual(checked["memory"],["喜欢咖啡"])
+        self.assertTrue(checked["resetStyle"])
         self.assertEqual(receipt("d", cmd, status="verified", reason="ok", at=1_800_000_000)["type"],
                          "wechat_todo_receipt")
 

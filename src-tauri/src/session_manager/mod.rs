@@ -1902,6 +1902,19 @@ impl SessionManager {
     self.store_mutation_version.fetch_add(1, Ordering::SeqCst);
   }
 
+  pub(crate) fn send_targeted_notification(&self, app: &AppHandle, kind: &str, provider_id: Option<String>, account_uuid: Option<String>, title: &str, body: &str) {
+    let notif_id = self.notification_seq.fetch_add(1, Ordering::SeqCst);
+    if let Ok(mut map) = self.notification_targets.lock() {
+      if map.len() > 100 {
+        if let Some(oldest_key) = map.keys().min().copied() { map.remove(&oldest_key); }
+      }
+      map.insert(notif_id, NotificationClickTarget { kind: kind.to_string(), provider_id, account_uuid, group_id: None });
+    }
+    let app_h = app.clone();
+    let title = title.to_string();
+    let body = body.to_string();
+    let _ = tokio::task::spawn_blocking(move || Self::send_system_notification(&app_h, notif_id, &title, &body));
+  }
   pub(crate) fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();

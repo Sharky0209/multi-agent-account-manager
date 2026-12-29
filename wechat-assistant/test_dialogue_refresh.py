@@ -105,6 +105,16 @@ class LearningTests(unittest.TestCase):
         self.memory.execute("INSERT INTO reply_feedback VALUES(1,'account','peer','auto',NULL,NULL,NULL,'不是本人写的')")
         self.assertEqual(self.train()["sample_count"],0)
 
+    def test_paused_profile_blocks_delivery_learning_and_train(self):
+        profiles.store(self.db,self.scope,"",{"style":"自然","memory":[],"intimacy":"朋友","stickerFrequency":"less","sampleCount":0,"incomingCount":0,"excluded":0},{"memoryPaused":True},1)
+        self.db.commit()
+        self.assertEqual(profiles.record_delivery(self.db,self.raw,self.cmd,self.proof)["learned"],0)
+        self.add(6,"account",self.cmd["bubbles"][0])
+        profiles.train(self.db,self.index,self.memory,"account",{"peer"},int(time.time()),{})
+        p=profiles.load_profile(self.db,self.scope)
+        self.assertTrue(p["memoryPaused"])
+        self.assertFalse(p.get("phoneStyle"))
+
     def test_wrong_operation_wrong_recipient_and_unknown_delivery_do_not_learn(self):
         for change in (dict(operationId="other"),dict(verified=False),dict(target="another"),dict(parts=[])):
             profiles.record_delivery(self.db,self.raw,self.cmd,dict(self.proof,**change))

@@ -56,7 +56,7 @@ def connect(path: Path):
 
 
 def load_profile(db,scope):
-    row=db.execute("SELECT value,manual,version FROM profiles WHERE scope=?",(scope,)).fetchone()
+    row=db.execute("SELECT value,manual,version,updated FROM profiles WHERE scope=?",(scope,)).fetchone()
     p=json.loads(row["value"]) if row else {}
     # Keep dates legible without matching the private phone-number pattern.
     phone=p.get("phoneStyle")
@@ -68,6 +68,14 @@ def load_profile(db,scope):
         p.update(json.loads(row["manual"]))
     p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
                  for m in ([] if p.get("memoryCleared") else p.get("memory",[])) if isinstance(m,str)]
+    row_keys=set(row.keys()) if row else set()
+    manual_payload=json.loads(row["manual"]) if row and "manual" in row_keys else {}
+    p["updatedAtMs"]=(int(row["updated"])*1000 if row and "updated" in row_keys and row["updated"] else 0)
+    p["memorySources"]=(
+        (["user_edit"] if any(k in manual_payload for k in ("style","intimacy","memoryPaused","memoryCleared")) else [])
+        + (["verified_contact_messages"] if p.get("verifiedHints") else [])
+        + (["conversation_profile"] if p.get("sampleCount") or p.get("incomingCount") else [])
+    )
     p.update(scope=scope,version=row["version"] if row else 0)
     p["directions"]=[x[0] for x in db.execute(
         "SELECT direction FROM preferences WHERE scope=? ORDER BY uses DESC,direction",(scope,))]
@@ -107,6 +115,10 @@ def edit_profile(db,scope,command):
                         manual[key]=command[key]
                     else:
                         manual.pop(key,None)
+            if "memory" in command:
+                manual["memory"]=list(command["memory"])
+            if command.get("resetStyle") is True:
+                manual.pop("style",None)
             if command.get("memoryCleared") is True:
                 derived["memory"]=[]
         store(db,scope,prior["generation"] if prior else "",derived,manual,command["profileVersion"]+1)
@@ -320,6 +332,8 @@ def record_delivery(db,raw,cmd,proof):
             proposed.update(_option_texts(cmd.get("displayedOptions",[])))
             proposed={"".join(text.split()) for text in proposed}
             custom=(cmd.get("choice")=="D" and cmd.get("draftOrigin")!="brain" and "".join("".join(cmd["bubbles"]).split()) not in proposed)
+            current_profile=load_profile(db,scope)
+            learning_allowed=not current_profile.get("memoryPaused") and not current_profile.get("memoryCleared")
             inserted=0
             for i,part in enumerate(parts):
                 seq,local_id=map(int,str(part["messageId"]).split(":"))
@@ -328,7 +342,7 @@ def record_delivery(db,raw,cmd,proof):
                     raise ValueError("invalid_delivery_time_or_id")
                 text=" ".join(part["text"].split())
                 metrics=None
-                if (custom and "".join(text.split()) not in proposed and text and not PRIVATE.search(text)
+                if (learning_allowed and custom and "".join(text.split()) not in proposed and text and not PRIVATE.search(text)
                         and _style_training_example_eligible(raw["target"],text)):
                     title=TITLES.search(text)
                     metrics=json.dumps([len(text),SPEECH.findall(text),title[1] if title else None],ensure_ascii=False)

@@ -304,6 +304,8 @@ def profile_summary(profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
             "version":max(0,int(profile.get("version") or 0)),
             "memoryPaused":profile.get("memoryPaused") is True,
             "memoryCleared":profile.get("memoryCleared") is True,
+            "updatedAtMs":max(0,int(profile.get("updatedAtMs") or 0)),
+            "memorySources":clean_list("memorySources"),
             "sampleCount":max(0,int(profile.get("sampleCount") or 0))}
 
 
@@ -532,6 +534,10 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
         elif command.get("chatIntent") not in (None,"reply"):
             return fail("invalid_chat_intent")
         result.update(directions=list(dict.fromkeys(dirs)),instruction=note)
+        use_memory=command.get("useMemory",True)
+        if type(use_memory) is not bool:
+            return fail("invalid_memory_option")
+        result["useMemory"]=use_memory
         route=command.get("route","dot")
         if route not in ("assistant","brain","local","dot","rules") or (route=="brain") != ("brainOptions" in command):
             return fail("invalid_route")
@@ -553,12 +559,23 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
                 or field=="stickerFrequency" and value not in ("off","less","more")):
                 return fail("invalid_profile")
             result[field]=value.strip()
+        if "memory" in command:
+            memory=command["memory"]
+            if (not isinstance(memory,list) or len(memory)>8 or
+                    any(not isinstance(x,str) or not x.strip() or len(x)>180 or PRIVATE.search(x) for x in memory)):
+                return fail("invalid_memory")
+            result["memory"]=[x.strip() for x in memory]
+        for flag in ("memoryPaused","memoryCleared","resetStyle"):
+            if flag in command:
+                if type(command[flag]) is not bool:
+                    return fail("invalid_profile")
+                result[flag]=command[flag]
         if "restoreVersion" in command:
             restore=command["restoreVersion"]
             if type(restore) is not int or not 1<=restore<version:
                 return fail("invalid_restore_version")
             result["restoreVersion"]=restore
-        if not any(field in result for field in ("style","intimacy","stickerFrequency","restoreVersion")):
+        if not any(field in result for field in ("style","intimacy","stickerFrequency","memory","memoryPaused","memoryCleared","resetStyle","restoreVersion")):
             return fail("missing_profile")
     return {"ok":True,"status":"prepared","reason":"validated",**result}
 

@@ -175,7 +175,7 @@ export interface CustomProviderRecord {
 }
 
 export interface NotificationClickTarget {
-  kind: "direct" | "group" | "test" | string;
+  kind: "direct" | "group" | "wechat-todo" | "test" | string;
   providerId: string | null;
   accountUuid: string | null;
   groupId: string | null;

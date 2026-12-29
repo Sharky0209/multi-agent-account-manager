@@ -107,6 +107,9 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         else:
             generator=model or routes(ds.RT,route,contact=raw[key])
         profile=item["profile"] or {}
+        use_memory=cmd.get("useMemory",True)
+        if use_memory is False:
+            profile={**profile,"memory":[],"style":"","intimacy":"","memoryPaused":True}
         options,err=build_options(generator=generator,account_role=cmd["accountRole"],target_key=key,
                     messages=item["messages"],context=item.get("context",[]),profile=profile,directions=cmd["directions"],
                     instruction=cmd["instruction"],previous_text=item["messages"][-1]["text"],

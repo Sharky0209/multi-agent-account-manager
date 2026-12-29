@@ -62,6 +62,12 @@ fn notification_summary(old: &Value, current: &Value) -> Option<String> {
   Some(format!("新增 {new_count} 条，{priority}共 {} 条待回复", rows.len()))
 }
 
+fn notification_target(old: &Value, current: &Value) -> Option<String> {
+  let before = attention(old)?;
+  attention(current)?.into_iter().find(|&(key, at, _)|
+    !before.iter().any(|&(old_key, old_at, _)| old_key == key && old_at >= at)
+  ).map(|(key, _, _)| key.to_string())
+}
 fn configured(c: &WebDavConfig) -> bool {
   c.provider == CloudSyncProvider::SelfHosted
     && !c.auth_token.is_empty()
@@ -510,11 +516,15 @@ pub async fn wechat_todo_local(
       let previous = cache.read("desk")?;
       let accepted = cache.accept("desk", "paired", &snapshot)?;
       if notifications && accepted && snapshot["expiresAtMs"].as_u64().unwrap_or(0) > now_ms() {
-        if let Some(body) = previous.and_then(|row| notification_summary(&row["snapshot"], &snapshot)) {
-          let app = app.clone();
-          tauri::async_runtime::spawn_blocking(move || {
-            SessionManager::send_system_notification(&app, 1879400511, "Sharky · 微信待办", &body);
-          });
+        if let Some(previous_row) = previous {
+          let previous_snapshot = &previous_row["snapshot"];
+          if let Some(body) = notification_summary(previous_snapshot, &snapshot) {
+            if let Some(contact_key) = notification_target(previous_snapshot, &snapshot) {
+              mgr.send_targeted_notification(&app, "wechat-todo", Some("wechat".to_string()), Some(contact_key), "Sharky · 微信待办", &body);
+            } else {
+              SessionManager::send_system_notification(&app, 1879400511, "Sharky · 微信待办", &body);
+            }
+          }
         }
       }
       Ok(cache.read("desk")?.ok_or(CACHE_ERROR)?["snapshot"].clone())
@@ -928,6 +938,22 @@ mod tests {
     assert_eq!(notification_summary(&old, &s(2,1,false)),None);
     assert_eq!(notification_summary(&old, &s(2,2,true)),None);
     assert!(notification_summary(&old, &s(2,2,false)).unwrap().contains("1 条紧急"));
+  }
+
+  #[test]
+  fn notification_target_tracks_one_new_contact_and_ignores_ads() {
+    let old = json!({"completeness":"complete","isCurrent":true,"countsComplete":true,
+      "items":[{"contactKey":"a","state":"open","bindingComplete":true,
+        "messages":[{"atMs":10,"direction":"in"}],"priority":{"code":1},"promotion":false}]});
+    let current = json!({"completeness":"complete","isCurrent":true,"countsComplete":true,
+      "items":[
+        {"contactKey":"a","state":"open","bindingComplete":true,
+          "messages":[{"atMs":10,"direction":"in"}],"priority":{"code":1},"promotion":false},
+        {"contactKey":"b","state":"open","bindingComplete":true,
+          "messages":[{"atMs":20,"direction":"in"}],"priority":{"code":1},"promotion":false}]});
+    assert_eq!(notification_target(&old,&current).as_deref(),Some("b"));
+    let mut ad=current.clone();ad["items"][1]["promotion"] = json!(true);
+    assert_eq!(notification_target(&old,&ad),None);
   }
 
   #[test]

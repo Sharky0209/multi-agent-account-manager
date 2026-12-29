@@ -28,7 +28,12 @@ chatIntent 为 start 时是我主动开启新话题，followup 时是我再补�
 
 
 def model_input(args):
-    profile = args.get("profile") or {}
+    profile = dict(args.get("profile") or {})
+    if args.get("useMemory") is False:
+        profile["memory"]=[]
+        profile["style"]=""
+        profile["intimacy"]=""
+        profile["contactStyle"]=""
     text = [{"speaker":m["direction"],"text":m["text"],"kind":m["kind"]} for m in args["messages"]]
     history = [{"speaker":m["direction"], "text":m["text"][:450]} for m in args.get("context",[])[-6:]
                if m.get("kind")=="text" and not m.get("masked") and not m.get("truncated")
