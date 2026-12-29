@@ -10,13 +10,13 @@ import {accountName, actions, awaitingReply, checkedSnapshot, expires, imageData
 
 type Draft={text:string;instruction:string;edited?:string};
 type Follow={key:string;name:string;text:string;due:number};
-type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>;
+type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>;promotionOverrides?:Record<string,boolean>;
   bubbleCounts:Record<string,number>;onDevice?:Record<string,Choice>};
 type Cache={source:"none"|"sync"|"desk";snapshot?:Snapshot;local?:Partial<Local>};
 type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom";
 type Choice={options:Option[];version:string;source?:Item["suggestionSource"];phone?:boolean;label?:string};
 let draftingOnPhone=false,pairedCache=false;
-const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{},bubbleCounts:{}});
+const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{},bubbleCounts:{},promotionOverrides:{}});
 let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=false, reading=false;
 let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
 let stamp=0, refreshTimer=0, saveTimer=0, draftQueue=Promise.resolve(true), first=true;
@@ -35,6 +35,7 @@ const contactScope=(r:Item)=>JSON.stringify([r.accountRole,r.contactKey||r.rowKe
 const draftKey=(r:Item)=>r.contactKey?"thread:"+contactScope(r):keyOf(r);
 const isPinned=(r:Item)=>r.pinned===true;
 const isContinuous=(r:Item)=>r.continuousChat===true;
+const isPromotion=(r:Item)=>r.promotion===true||user.promotionOverrides?.[keyOf(r)]===true;
 function bubbleCount(r:Item){
   const count=user.bubbleCounts[contactScope(r)];
   return Number.isInteger(count)&&count>=1&&count<=5?count:0;
@@ -118,7 +119,7 @@ function accounts(){
   return list.map(r=>{
     const items=itemsFor(s,r).filter(i=>!ignored(i)), count=items.filter(awaitingReply).length;
     const urgent=items.filter(i=>!i.promotion&&awaitingReply(i)&&Number(i.priority?.code)===0).length;
-    const promos=items.filter(i=>i.promotion&&awaitingReply(i)).length;
+    const promos=items.filter(i=>isPromotion(i)&&awaitingReply(i)).length;
     const delayed=items.filter(i=>i.state==="deferred").length, kept=items.filter(isContinuous).length;
     const detail=[s.accounts.find(a=>a.accountRole===r)?.online===false?"微信离线":"",urgent?urgent+" 紧急":"",delayed?delayed+" 延后":"",kept?kept+" 持续聊":"",promos?promos+" 推广":"",!accountName(s,r)?"信息不完整":""].filter(Boolean).join(" · ");
     return button("account",`${avatar(s,r)}<span>${esc(label(r))}${detail?`<small>${detail}</small>`:""}</span><strong>${count||(stage()==="complete"&&live?"0":"—")}</strong><b>›</b>`,`class="wx-account" data-role="${r}"`);
@@ -321,7 +322,7 @@ function visibleItems(){
   const today=new Date();today.setHours(0,0,0,0);
   return rows().filter(r=>{
     const at=r.messages?.at(-1)?.atMs??r.waitingSinceMs??0;
-    const matchesFilter=!filter||filter==="open"&&awaitingReply(r)||filter==="continuous"&&isContinuous(r)||filter==="important"&&!r.promotion&&Number(r.priority?.code??5)<=1||filter==="suggested"&&(!!r.options?.length||!!r.assistantOptions?.length)||filter==="confirm"&&user.log.some(o=>o.rowKey===r.rowKey&&o.accountRole===r.accountRole&&o.itemVersion===r.itemVersion&&unresolved(o))||filter==="today"&&at>=today.getTime()||filter==="promotion"&&r.promotion||r.state===filter;
+    const matchesFilter=!filter||filter==="open"&&awaitingReply(r)||filter==="continuous"&&isContinuous(r)||filter==="important"&&!isPromotion(r)&&Number(r.priority?.code??5)<=1||filter==="suggested"&&(!!r.options?.length||!!r.assistantOptions?.length)||filter==="confirm"&&user.log.some(o=>o.rowKey===r.rowKey&&o.accountRole===r.accountRole&&o.itemVersion===r.itemVersion&&unresolved(o))||filter==="today"&&at>=today.getTime()||filter==="promotion"&&isPromotion(r)||r.state===filter;
     return matchesFilter&&[r.displayName,r.topic,...(r.messages??[]).map(m=>m.text)].join(" ").toLowerCase().includes(text.trim().toLowerCase());
   });
 }
@@ -329,11 +330,11 @@ function listBody(){
   const items=visibleItems();
   if(!items.length)return `<div class="wx-empty">${text||filter?"没有匹配项":stage()==="complete"&&live?"当前已全部处理完毕":"没有可显示的记录，数量待核对"}</div>`;
   return items.map((i,n)=>{
-    const state=i.state==="continuous"?"已回复":i.state==="live"?"新消息":i.state==="deferred"?"延后至 "+time(i.wakeAtMs):i.promotion?"疑似推广":i.priority?.label||"优先级待核对";
+    const state=i.state==="continuous"?"已回复":i.state==="live"?"新消息":i.state==="deferred"?"延后至 "+time(i.wakeAtMs):isPromotion(i)?"疑似推广":i.priority?.label||"优先级待核对";
     const attrs=`data-index="${n}" data-card="${esc(keyOf(i))}"`;
     const extra=blocked(i)?pendingText(i):user.drafts[draftKey(i)]?.text?"草稿":i.state==="continuous"?"已回复":isContinuous(i)?"持续聊":"";
     return `<article class="wx-row${isPinned(i)&&awaitingReply(i)?" wx-priority":""}">${button("item",`${contact(i)}<span><b>${esc(i.displayName||"联系人待核对")}</b><em>${esc(extra||state)}</em></span>
-      <small>${esc(i.promotion?"推广消息 · 低优先级":i.topic||"待复核")}</small>
+      <small>${esc(isPromotion(i)?"推广消息 · 低优先级":i.topic||"待复核")}</small>
       <span class="wx-meta">${isPinned(i)&&awaitingReply(i)?"置顶 · ":""}${esc(time(i.messages?.at(-1)?.atMs??i.waitingSinceMs))} · ${i.messages?.length||"—"} 条消息${i.messagesComplete===false?" · 内容不全":""}</span>`,`${attrs} class="wx-open"`)}
       <span class="wx-row-actions">
         ${i.state==="continuous"?button("continue-chat","继续聊",attrs):i.state==="deferred"?button("row-resume","恢复提醒",`${attrs} ${can(i,"resume")?"":"disabled"}`):
@@ -372,7 +373,7 @@ function body(r:Item){
     <section class="wx-context-summary" aria-label="会话摘要"><div><b>当前要回应</b><span>对方说 ${esc(brief)}</span></div><div><b>上下文</b><span>${esc(info)} · ${r.messages?.at(-1)?.direction==="out"?"上一轮已回复":"等待回复"}</span></div><div><b>联系人风格</b><span>${esc(r.profile?.style||"尚未形成")}${r.profile?.memory?.length?` · ${r.profile.memory.length} 条记忆`:""}</span></div><small>建议来源 · ${esc(source)}</small></section>
     ${bubbles(prior)}
     <div class="wx-round"><small>${info}</small><b>${r.state==="continuous"?"已回复 · 持续聊":r.state==="live"?"实时新消息":"本轮待回复"}</b></div>
-    ${r.promotion?'<small class="wx-promo">疑似活动推广 · 低优先级</small>':""}
+    ${isPromotion(r)?'<small class="wx-promo">疑似活动推广 · 低优先级</small>':""}
     ${!r.messagesComplete?'<p class="wx-warn">本轮消息不完整，请在电脑查看</p>':""}
     ${bubbles(r.messages)||"<p>当前没有可读的原文</p>"}
   </div>`;
@@ -497,6 +498,7 @@ function details(r:Item){
   }
   return `<div class="wx-line wx-meta" role="group" aria-label="会话设置">
     ${button("pin","置顶",`aria-pressed="${isPinned(r)}" ${can(r,"pin")?"":"disabled"}`)}
+    ${button("promotion",isPromotion(r)?"取消推广":"标记推广",`aria-pressed="${isPromotion(r)}"`)}
     ${button("continuous","持续聊",`aria-pressed="${isContinuous(r)}" ${can(r,"continuous")?"":"disabled"}`)}
     ${button("profile","档案",'aria-label="联系人档案"')}${button("follow","跟进",'aria-label="添加跟进"')}${button("log","记录")}</div>
     ${body(r)}${r.state==="deferred"?`<footer><small>延后至 ${esc(time(r.wakeAtMs))}</small>${button("resume","恢复",can(r,"resume")?"":"disabled")}</footer>`:compose(r)}`;
@@ -584,7 +586,7 @@ function resetThread(r:Item){
 function pick(r:Item,manualOnly=false){
   resetThread(r);
   show("detail");
-  if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !r.promotion && !r.messages?.some(m=>m.kind==="image") && (!history.length||replyRoute()==="brain"&&!phoneChoice(r)&&!history.some(h=>h.source==="assistant")) && !selected && can(r,"regenerate") &&
+    if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !isPromotion(r) && !r.messages?.some(m=>m.kind==="image") && (!history.length||replyRoute()==="brain"&&!phoneChoice(r)&&!history.some(h=>h.source==="assistant")) && !selected && can(r,"regenerate") &&
      (replyRoute()==="brain"||!user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate"))){
     void submit(r,"regenerate",{directions:[],instruction:"",automatic:true});
   }
@@ -1066,6 +1068,13 @@ async function click(b:HTMLButtonElement){
     case "generate":{
       const instruction=field("instruction");
       await submit(r,"regenerate",{directions,instruction},regenerationSource);return;
+    }
+    case "promotion":{
+      if(r.promotion)return notify("系统识别的推广消息不能在手机端取消");
+      user.promotionOverrides??={};
+      const scope=keyOf(r);
+      if(user.promotionOverrides[scope])delete user.promotionOverrides[scope];else user.promotionOverrides[scope]=true;
+      await save();message=user.promotionOverrides[scope]?"已标记推广，降低优先级并停止自动起草":"已恢复普通优先级";repaint(true);return;
     }
     case "pin":{
       await submit(r,"pin",{enabled:!isPinned(r)});return;
