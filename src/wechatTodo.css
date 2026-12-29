@@ -49,6 +49,9 @@ dialog.wx-todo[open] {
 .wx-todo small,.wx-todo .wx-meta,.wx-todo time {display:block;color:var(--ui-muted);font-size:12px;line-height:1.45}
 .wx-todo .wx-line.wx-meta {display:flex;gap:4px;padding-block:5px}
 dialog.wx-todo :is(.wx-line.wx-meta,.wx-filters) button {flex:1;padding-inline:2px;white-space:nowrap;font-size:13px}
+dialog.wx-todo .wx-filters {overflow-x:auto;justify-content:flex-start;scrollbar-width:none;padding-bottom:4px}
+dialog.wx-todo .wx-filters::-webkit-scrollbar {display:none}
+dialog.wx-todo .wx-filters button {flex:0 0 auto;min-width:64px}
 dialog.wx-todo .wx-filters [data-todo=log] {flex-grow:1.3}
 dialog.wx-todo .wx-line.wx-meta button:is([data-todo=pin],[data-todo=continuous]) {
   flex-grow:1.35; background:var(--ui-glass); border:1px solid var(--ui-rule); border-radius:11px;
@@ -120,6 +123,13 @@ dialog.wx-todo .wx-intent button{padding-inline:3px;white-space:nowrap}
 .wx-todo .wx-open small {font-size:14px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 .wx-todo .wx-empty {padding:36px 16px;text-align:center;color:var(--ui-muted)}
 .wx-todo .wx-messages {padding:6px 0 12px;min-height:min(110px,20vh);user-select:text;-webkit-user-select:text}
+.wx-todo .wx-context-summary {display:grid;gap:5px;margin:4px 0 12px;padding:10px 12px;border:1px solid var(--ui-rule);border-radius:13px;background:var(--ui-glass)}
+.wx-todo .wx-context-summary div {display:grid;grid-template-columns:78px minmax(0,1fr);gap:8px;align-items:start}
+.wx-todo .wx-context-summary b {color:var(--ui-link);font-size:12px}
+.wx-todo .wx-context-summary span {font-size:13px;white-space:pre-wrap}
+.wx-todo .wx-context-summary small {border-top:1px dashed var(--ui-rule);padding-top:5px}
+.wx-todo .wx-memory-actions {display:flex;gap:6px;margin:5px 0}
+.wx-todo .wx-memory-actions button {border:1px solid var(--ui-rule);background:var(--ui-glass)}
 .wx-todo .wx-msg {display:grid;justify-items:start;gap:4px;margin-bottom:12px}
 .wx-todo .wx-out {justify-items:end}
 .wx-todo .wx-msg>div,.wx-todo .wx-preview {max-width:93%;background:var(--ui-glass);border:1px solid var(--ui-rule);padding:10px 13px;border-radius:4px 16px 16px;white-space:pre-wrap}

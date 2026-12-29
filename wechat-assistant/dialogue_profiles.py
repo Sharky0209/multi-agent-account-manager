@@ -59,8 +59,6 @@ def load_profile(db,scope):
     row=db.execute("SELECT value,manual,version FROM profiles WHERE scope=?",(scope,)).fetchone()
     p=json.loads(row["value"]) if row else {}
     # Keep dates legible without matching the private phone-number pattern.
-    p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
-                 for m in p.get("memory",[]) if isinstance(m,str)]
     phone=p.get("phoneStyle")
     if phone:
         p["sampleCount"]=int(p.get("sampleCount",0))+phone["samples"]
@@ -68,6 +66,8 @@ def load_profile(db,scope):
         p["evidence"]=[f"手机亲自编写并核验 {phone['samples']} 条，最近 {_date(phone['last'])}"]+p.get("evidence",[])
     if row:
         p.update(json.loads(row["manual"]))
+    p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
+                 for m in ([] if p.get("memoryCleared") else p.get("memory",[])) if isinstance(m,str)]
     p.update(scope=scope,version=row["version"] if row else 0)
     p["directions"]=[x[0] for x in db.execute(
         "SELECT direction FROM preferences WHERE scope=? ORDER BY uses DESC,direction",(scope,))]
@@ -99,7 +99,7 @@ def edit_profile(db,scope,command):
             derived=json.loads(old["value"])
         else:
             current=profile_summary(load_profile(db,scope))
-            for key in ("style","intimacy","stickerFrequency"):
+            for key in ("style","intimacy","stickerFrequency","memoryPaused","memoryCleared"):
                 # The phone posts all form fields. An unchanged derived value
                 # must not become a permanent manual override on frequency edits.
                 if key in command and command[key]!=current.get(key):
@@ -107,6 +107,8 @@ def edit_profile(db,scope,command):
                         manual[key]=command[key]
                     else:
                         manual.pop(key,None)
+            if command.get("memoryCleared") is True:
+                derived["memory"]=[]
         store(db,scope,prior["generation"] if prior else "",derived,manual,command["profileVersion"]+1)
     return profile_summary(load_profile(db,scope))
 
@@ -414,7 +416,11 @@ def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay
         specialized=curated.get(target,{}).get("style_digest_20261227")
         generation=_generation(db,canonical,memory,account,target,specialized,now)
         prior=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
-        if prior and prior["generation"]==generation and not replay:
+        prior_manual=json.loads(prior["manual"]) if prior else {}
+        if prior and prior_manual.get("memoryPaused") is True and not replay:
+            value=json.loads(prior["value"])
+            stats["unchanged"]+=1
+        elif prior and prior["generation"]==generation and not replay:
             value=json.loads(prior["value"])
             stats["unchanged"]+=1
         else:

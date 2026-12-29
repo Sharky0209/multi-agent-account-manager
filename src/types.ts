@@ -872,6 +872,8 @@ export interface WechatProfile {
   evidence?:string[];
   sampleCount?:number;
   version:number;
+  memoryPaused?:boolean;
+  memoryCleared?:boolean;
 }
 
 export interface WechatTodoMessage {

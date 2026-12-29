@@ -302,6 +302,8 @@ def profile_summary(profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
             "intimacy":_private_text(profile.get("intimacy"),32)[0] or "未判断",
             "stickerFrequency":frequency if frequency in {"more","less","off"} else "less",
             "version":max(0,int(profile.get("version") or 0)),
+            "memoryPaused":profile.get("memoryPaused") is True,
+            "memoryCleared":profile.get("memoryCleared") is True,
             "sampleCount":max(0,int(profile.get("sampleCount") or 0))}
 
 

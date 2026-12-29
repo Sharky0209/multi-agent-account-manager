@@ -314,8 +314,12 @@ export function bindWechatTodo(){
   if(Date.now()-stamp>15000)void refresh();else schedule();
 }
 function visibleItems(){
-  return rows().filter(r=>(!filter||(filter==="open"?awaitingReply(r):filter==="continuous"?isContinuous(r):r.state===filter))&&
-    [r.displayName,r.topic,...(r.messages??[]).map(m=>m.text)].join(" ").toLowerCase().includes(text.trim().toLowerCase()));
+  const today=new Date();today.setHours(0,0,0,0);
+  return rows().filter(r=>{
+    const at=r.messages?.at(-1)?.atMs??r.waitingSinceMs??0;
+    const matchesFilter=!filter||filter==="open"&&awaitingReply(r)||filter==="continuous"&&isContinuous(r)||filter==="important"&&!r.promotion&&Number(r.priority?.code??5)<=1||filter==="suggested"&&(!!r.options?.length||!!r.assistantOptions?.length)||filter==="confirm"&&user.log.some(o=>o.rowKey===r.rowKey&&o.accountRole===r.accountRole&&o.itemVersion===r.itemVersion&&unresolved(o))||filter==="today"&&at>=today.getTime()||filter==="promotion"&&r.promotion||r.state===filter;
+    return matchesFilter&&[r.displayName,r.topic,...(r.messages??[]).map(m=>m.text)].join(" ").toLowerCase().includes(text.trim().toLowerCase());
+  });
 }
 function listBody(){
   const items=visibleItems();
@@ -339,7 +343,7 @@ function list(){
   const tabs=roles.concat(s.items.some(i=>i.accountRole==="unknown")?["unknown"]:[]);
   return `<div class="wx-tools"><div class="wx-pills">${tabs.map(r=>button("account",avatar(s,r)+"<span>"+esc(label(r))+"</span> · "+(itemsFor(s,r).filter(i=>awaitingReply(i)&&!ignored(i)).length||(stage()==="complete"&&live?"0":"—")),`data-role="${r}" aria-pressed="${role===r}"`)).join("")}</div>
     <input aria-label="搜索联系人或消息" data-field="search" type="search" value="${esc(text)}" placeholder="搜索联系人、话题或消息">
-    <div class="wx-line wx-filters">${["","open","continuous","deferred"].map((f,i)=>button("filter",["全部","待回复","持续聊","已延后"][i],`data-value="${f}" aria-pressed="${filter===f}"`)).join("")}${button("log","跟进记录")}</div></div>
+    <div class="wx-line wx-filters">${[["","全部"],["open","待回复"],["important","重要"],["suggested","有建议"],["confirm","待确认"],["today","今天"],["continuous","持续聊"],["promotion","推广"]].map(([f,labelText])=>button("filter",labelText,`data-value="${f}" aria-pressed="${filter===f}"`)).join("")}${button("log","跟进记录")}</div></div>
     <div class="wx-scroll wx-items">${listBody()}</div>`;
 }
 function media(src?:string){
@@ -357,7 +361,11 @@ function bubbles(messages:Item["messages"]){
 function body(r:Item){
   const prior=r.bindingComplete?r.context:undefined;
   const info=prior?.length?`前文 ${prior.length} 条${r.contextComplete===false?" · 部分缺失":""}`:r.contextComplete?"没有更早的记录":"暂无可核实的前文";
+  const lastInbound=[...(r.messages??[])].reverse().find(m=>m.direction==="in");
+  const brief=lastInbound?.text&&lastInbound.text.length>90?lastInbound.text.slice(0,90)+"…":lastInbound?.text||"暂无可读的新消息";
+  const source=r.suggestionSource&&r.suggestionSource!=="none"?({assistant:"电脑助手",brain:"内置大脑",rules:"本地规则"} as Record<string,string>)[r.suggestionSource]||r.suggestionSource:"暂无建议";
   return `<div class="wx-scroll wx-messages" tabindex="0">
+    <section class="wx-context-summary" aria-label="会话摘要"><div><b>当前要回应</b><span>对方说 ${esc(brief)}</span></div><div><b>上下文</b><span>${esc(info)} · ${r.messages?.at(-1)?.direction==="out"?"上一轮已回复":"等待回复"}</span></div><div><b>联系人风格</b><span>${esc(r.profile?.style||"尚未形成")}${r.profile?.memory?.length?` · ${r.profile.memory.length} 条记忆`:""}</span></div><small>建议来源 · ${esc(source)}</small></section>
     ${bubbles(prior)}
     <div class="wx-round"><small>${info}</small><b>${r.state==="continuous"?"已回复 · 持续聊":r.state==="live"?"实时新消息":"本轮待回复"}</b></div>
     ${r.promotion?'<small class="wx-promo">疑似活动推广 · 低优先级</small>':""}
@@ -442,7 +450,7 @@ function details(r:Item){
       <small>${esc(p?.evidence?.join(" · ")||"暂时没有足够的依据")}</small>
       <label>表情包频率<select data-field="frequency">${["less","more","off"].map((v,i)=>`<option value="${v}" ${p?.stickerFrequency===v?"selected":""}>${["少","多","关"][i]}</option>`).join("")}</select></label>
       <p>同一联系人至少间隔 5 分钟，保留电脑端更严格的限制。</p>
-      <h3>近期记忆</h3>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
+      <h3>近期记忆</h3><div class="wx-memory-actions">${button("memory-pause",p?.memoryPaused?"恢复学习":"暂停学习",`aria-pressed="${p?.memoryPaused===true}"`)}${button("memory-clear","清空记忆")}</div><small>${p?.memoryPaused?"已暂停自动学习":p?.memoryCleared?"记忆已清空，后续可重新积累":"仅在已核实发送或明确保存后学习"}</small>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
       ${p&&p.version>1&&can(r,"profile")?`<details><summary>回滚档案</summary><p>恢复到版本 ${p.version-1}，另存为一个新版本。</p>${button("rollback","确认恢复上一版")}</details>`:""}
     </div><footer>${button("save-profile",can(r,"profile")?"保存档案":"档案只读",`class="wx-primary" ${can(r,"profile")?"":"disabled"}`)}</footer>`;
   }
@@ -1062,6 +1070,17 @@ async function click(b:HTMLButtonElement){
       await submit(r,"continuous",{enabled:!isContinuous(r)});return;
     }
     case "contact-auto":await contactControl(r);return;
+    case "memory-pause":{
+      const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
+      if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");
+      await submit(r,"profile",{memoryPaused:r.profile?.memoryPaused!==true,memoryCleared:r.profile?.memoryCleared===true,profileVersion:version});return;
+    }
+    case "memory-clear":{
+      const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
+      if(version!==(r.profile?.version??0))return notify("档案已更新，请重新打开");
+      if(!window.confirm("清空这个联系人的记忆？后续仍可重新学习。"))return;
+      await submit(r,"profile",{memoryPaused:r.profile?.memoryPaused===true,memoryCleared:true,profileVersion:version});return;
+    }
     case "profile":case "follow":case "defer":show(id);return;
     case "follow-save":{
       const note=field("follow");if(!note)return notify("请输入需要跟进的事项");

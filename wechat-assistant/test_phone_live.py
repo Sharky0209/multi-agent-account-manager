@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import contact_reply
 import phone_media
 import wechat_todo_v3 as model
+import dialogue_profiles as profiles
 
 
 class Settings(unittest.TestCase):
@@ -60,3 +61,16 @@ class Settings(unittest.TestCase):
             self.assertEqual(turns["a"]["messages"][0]["content"],"<msg/>")
             self.assertEqual(model.normalize_messages(turns["a"]["messages"])[0]["text"],"demo")
             self.assertNotIn("transcript",turns["b"]["messages"][0])
+
+    def test_memory_pause_and_clear_are_scoped_and_readable(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path=Path(folder)/"profiles.sqlite"
+            with closing(profiles.connect(path)) as db:
+                profiles.store(db,"scope-a","g",{"style":"自然","memory":["偏好咖啡"],"intimacy":"朋友","stickerFrequency":"less"},{},1)
+                db.commit()
+                p=profiles.edit_profile(db,"scope-a",{"profileVersion":1,"memoryPaused":True,"memoryCleared":False})
+                self.assertTrue(p["memoryPaused"])
+                p=profiles.edit_profile(db,"scope-a",{"profileVersion":2,"memoryPaused":True,"memoryCleared":True})
+                self.assertTrue(p["memoryCleared"])
+                self.assertEqual(p["memory"],[])
+                self.assertTrue(profiles.load_profile(db,"scope-a")["memoryPaused"])
