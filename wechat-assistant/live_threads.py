@@ -13,6 +13,21 @@ ERRORS=(OSError,RuntimeError,ValueError,LookupError,TypeError,sqlite3.Error,Impo
 WINDOW=24
 
 
+def voice_text(account,target,message,kind):
+    get=lambda key: (message[key] if key in message.keys() else None) if hasattr(message,"keys") else message.get(key)
+    content=get("content") or get("message_text") or ""
+    if kind!="34":
+        return content
+    payload={"type":"语音","msg_type":"voice","content":content,
+             "server_id":get("server_id"),"local_id":get("local_id"),
+             "create_time":get("create_time")}
+    try:
+        from voice_transcription import native_transcript, transcribe_voice_message
+        return native_transcript(payload) or transcribe_voice_message(account,target,payload) or content
+    except (ImportError,OSError,RuntimeError,ValueError,TypeError):
+        return content
+
+
 def exact_head(account,target,mid,stamp,reader):
     """Accept cached messages only if the current account session proves their exact head."""
     request=dict(user=target,expected_latest_local_id=str(mid),expected_latest_time=stamp,limit=WINDOW)
@@ -32,7 +47,8 @@ def exact_head(account,target,mid,stamp,reader):
         if kind not in MEDIA:
             break
         messages.append(dict(account=account,target=target,local_id=m["local_id"],sort_seq=m["sort_seq"],
-            create_time=m["create_time"],type=kind,is_self=m["is_self"],content=m.get("content") or ""))
+            create_time=m["create_time"],type=kind,is_self=m["is_self"],
+            content=voice_text(account,target,m,kind)))
     messages.sort(key=order)
     if not messages or not matches(messages[-1],mid,stamp):
         return []
@@ -56,9 +72,10 @@ def indexed(index,a,t):
         if (m["sender_wxid"] not in (a,t) or not m["local_id"] or not m["create_time"]
                 or type(m["sort_seq"]) is not int or str(m["local_type"] & 0xffffffff) not in MEDIA):
             break
-        out.append(dict(account=a,target=t,type=str(m["local_type"] & 0xffffffff),
+        kind=str(m["local_type"] & 0xffffffff)
+        out.append(dict(account=a,target=t,type=kind,
             local_id=m["local_id"],sort_seq=m["sort_seq"],create_time=m["create_time"],
-            is_self=m["sender_wxid"]==a,content=m["message_text"] or ""))
+            is_self=m["sender_wxid"]==a,content=voice_text(a,t,m,kind)))
     return out[::-1]
 
 

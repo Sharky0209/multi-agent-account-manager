@@ -239,6 +239,21 @@ def _preview_paths(root,target,msg):
             yield cache/root.name/target/f"{msg['local_id']}_{variant}.jpg"
 
 
+def _voice_text(account, target, message, type_code):
+    get=lambda key: (message[key] if key in message.keys() else None) if hasattr(message,"keys") else message.get(key)
+    content=get("message_text") or ""
+    if type_code!="34":
+        return content
+    payload={"type":"语音","msg_type":"voice","content":content,
+             "server_id":get("server_id"),"local_id":get("local_id"),
+             "create_time":get("create_time")}
+    try:
+        from voice_transcription import native_transcript, transcribe_voice_message
+        return native_transcript(payload) or transcribe_voice_message(account,target,payload) or content
+    except (ImportError,OSError,RuntimeError,ValueError,TypeError):
+        return content
+
+
 def _request_preview(root,msg):
     """Use the installed local vision service, never fetch a URL from a message."""
     import wechat_vision as vision
@@ -468,7 +483,7 @@ def conversation(db,row,anchor,state,reader=None):
         seen.add(m["local_id"])
         msg={"account":a,"target":t,"type":tcode,"create_time":m["create_time"],
              "sort_seq":m["sort_seq"],"is_self":False,"local_id":m["local_id"],
-             "content":m["message_text"] or ""}
+             "content":_voice_text(a,t,m,tcode)}
         current.append(msg)
     if (not current or str(current[-1]["local_id"])!=str(anchor["mid"]) or
             current[-1]["create_time"]!=anchor["stamp"] or current[0]["create_time"]!=anchor["first_at"]):
