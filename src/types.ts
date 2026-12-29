@@ -852,6 +852,8 @@ export interface ManagerSnapshot {
 }
 
 export interface WechatTodoAccount {
+  stickerChoices?: {id:string; preview:string; label:string}[];
+  stickerStatus?: "ready"|"login"|"unavailable";
   online?: boolean;
   lastScanMs?: number | null;
   accountRole: WechatRole;
@@ -888,7 +890,7 @@ export interface WechatTodoOption {
   bubbles: string[];
   action?: string;
   sticker?: { id: string; preview?: string; sendVerified?: boolean } | null;
-  stickerSuggestion?: {preview:string; label:string};
+  stickerSuggestion?: {id?:string; preview:string; label:string};
 }
 
 export interface WechatTodoItem {

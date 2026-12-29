@@ -11,7 +11,8 @@ export function validOptions(values:Choice[], assistant=false) {
   return Array.isArray(values) && values.length<4 && values.length>=(assistant?1:3) && values.every((c,i)=>c?.key==="ABC"[i] &&
     Array.isArray(c.bubbles) && c.bubbles.length>0 && c.bubbles.length<=5 &&
     c.bubbles.every((s:string)=>typeof s==="string" && s.trim() && [...s].length<=180) &&
-    (!c.sticker || typeof c.sticker.id==="string" && !!c.sticker.id && !!imageData(c.sticker.preview)));
+    (!c.sticker || typeof c.sticker.id==="string" && !!c.sticker.id && !!imageData(c.sticker.preview)) &&
+    (!c.stickerSuggestion || (!c.stickerSuggestion.id || /^[a-f0-9]{32}$/.test(c.stickerSuggestion.id)) && !!imageData(c.stickerSuggestion.preview)));
 }
 export function checkedSnapshot(raw:Snapshot):Snapshot {
   const invalid=()=>{throw Error("快照内容异常，请刷新")};

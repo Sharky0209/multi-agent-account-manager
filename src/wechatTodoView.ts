@@ -268,6 +268,23 @@ function compose(r:Item){
   </div>
   <footer>${button("ignore","忽略",can(r,"ignore")?"":"disabled")}${button("defer","延后",can(r,"defer")?"":"disabled")}${owner||!selectedOk||blocked(r)?button("send","发送",`class="wx-primary" ${disabled?"disabled":""}`):button("copy-reply","复制回复",'class="wx-primary"')}</footer>`;
 }
+function stickerChoices(){
+  const account=snapshot?.accounts.find(a=>a.accountRole===role);
+  return account?.stickerStatus==="ready" && Array.isArray(account.stickerChoices)
+    ?account.stickerChoices.filter(x=>/^[a-f0-9]{32}$/.test(x.id)&&imageData(x.preview)):[];
+}
+function stickerPicker(r:Item, id:unknown){
+  const list=stickerChoices();
+  const status=snapshot?.accounts.find(a=>a.accountRole===role)?.stickerStatus;
+  if(r.profile?.stickerFrequency==="off")return "<small>联系人档案已关闭表情包</small>";
+  if(!list.length)return status==="login"?"<small>这个微信号需要在电脑重新登录后才能发表情包，文字可单独发送。</small>":
+    status?"<small>表情通道暂不可用，仍可发送文字。</small>":media(choice()?.sticker?.preview);
+  const selected=list.find(x=>x.id===id);
+  return `<section class="wx-stickers"><h3>搭配表情包</h3>
+    ${button("sticker","只发文字",`aria-pressed="${!id}"`)}
+    <div>${list.map(x=>button("sticker",`<img src="${imageData(x.preview)}" alt="${esc(x.label)}">`,`data-value="${x.id}" aria-pressed="${id===x.id}"`)).join("")}</div>
+    ${selected?media(selected.preview):""}</section>`;
+}
 function details(r:Item){
   if(pane==="profile"){
     const p=r.profile;
@@ -309,8 +326,8 @@ function details(r:Item){
     const {action,body:data}=pending;
     return `<div class="wx-scroll wx-form"><h3>确认${actions[action]}</h3>
       <div class="wx-confirm-person">${contact(r)}<span><b>${esc(r.displayName)}</b><small>使用微信 · ${esc(label(role))}</small></span></div>
-      ${action==="send"&&!choice()?.sticker?`<small>将发送 ${(data.bubbles as string[]).length} 条文字${choice()?.stickerSuggestion?"，搭配表情仅供参考":""}</small>`:""}
-      ${action==="send"?(data.bubbles as string[]).map(b=>`<div class="wx-preview">${esc(b)}</div>`).join("")+media(choice()?.sticker?.preview):
+      ${action==="send"?`<small>将发送 ${(data.bubbles as string[]).length} 条文字${data.stickerId?"，并在文字确认后发送所选表情包":""}</small>`:""}
+      ${action==="send"?(data.bubbles as string[]).map(b=>`<div class="wx-preview">${esc(b)}</div>`).join("")+stickerPicker(r,data.stickerId):
         action==="ignore"?"<p>只结束本轮提醒。收到新消息后仍会提醒。确认后不能恢复本轮。</p>":
         action==="defer"?`<p>${Number(data.minutes)} 分钟后提醒</p>`:"<p>恢复这条延后的提醒</p>"}
     </div><footer>${button("cancel","取消")}${button("confirm","确认"+actions[action],`class="wx-primary" ${can(r,action)?"":"disabled"}`)}</footer>`;
@@ -323,7 +340,7 @@ function logBody(){
     <h3>我的跟进</h3>
     ${user.follow.map((f,i)=>`<article><b>${esc(f.name)}</b><p>${esc(f.text)}</p>
        <small>${f.due<=Date.now()?"已到期 · ":""}${esc(time(f.due))}</small>${button("finish","标记完成",`data-index="${i}"`)}</article>`).join("")||"<p>暂无跟进</p>"}
-    <h3>操作记录</h3>${user.log.map((op,i)=>`<article><b>${actions[op.action]} · ${({pending:"等待回执",unknown:op.partialDelivery?"部分气泡已发，勿重发":"结果待核对",stale:"旧卡已失效",verified:"电脑已核验",unavailable:"暂不可用",rejected:"操作被拒绝"})[op.status]}</b>
+    <h3>操作记录</h3>${user.log.map((op,i)=>`<article><b>${actions[op.action]} · ${({pending:"等待回执",unknown:op.partialDelivery?"部分已发，勿重发":"结果待核对",stale:"旧卡已失效",verified:"电脑已核验",unavailable:"暂不可用",rejected:"操作被拒绝"})[op.status]}</b>
     <small>${esc(time(op.createdAtMs))} · ${esc(op.operationId)}</small>${unresolved(op)?button("lookup","查询原操作",`data-index="${i}"`):""}</article>`).join("")||"<p>暂无操作</p>"}</div>`;
 }
 function paint(keep=false){
@@ -439,6 +456,10 @@ function notify(note:string){
 }
 function check(r:Item,action:Action,data:Record<string,unknown>={}){
   if(!can(r,action))return notify("当前不可操作，请刷新后核对账号和消息");
+  if(action==="send" && !data.stickerId && r.profile?.stickerFrequency!=="off"){
+    const suggested=choice()?.stickerSuggestion?.id;
+    if(suggested && stickerChoices().some(x=>x.id===suggested))data.stickerId=suggested;
+  }
   pending={action,body:structuredClone(data),key,name:label(role),recipient:r.displayName!,version:r.optionsVersion};
   show("confirm");
 }
@@ -462,7 +483,7 @@ function watchReceipt(op:Operation){
       let response:Receipt|undefined;
       try{response=await remote<Receipt>("receipt",{operationId:op.operationId})}
       catch{/* Keep the original operation pending until the readback deadline. */}
-      if(!busy&&unresolved(op)&&response&&matches(op,response)&&(response.status!=="unknown"||response.reason==="partial_delivery")){
+      if(!busy&&unresolved(op)&&response&&matches(op,response)&&(response.status!=="unknown"||["partial_delivery","sticker_pending","sticker_failed"].includes(response.reason||""))){
         polling.delete(op.operationId);
         if(sameCard(op)&&screen?.open&&pane==="detail"&&!screen.querySelector("textarea:focus")){
           await finish(op,response);
@@ -470,7 +491,7 @@ function watchReceipt(op:Operation){
           repaint();
         }else{
           op.status=response.status;
-          op.partialDelivery=response.reason==="partial_delivery";
+          op.partialDelivery=["partial_delivery","sticker_pending","sticker_failed"].includes(response.reason||"");
           await save();
           await refresh();
         }
@@ -488,7 +509,7 @@ function sameCard(op:Operation){
 async function finish(op:Operation,res:Receipt|undefined){
   const result=matches(op,res!)?res:undefined;
   op.status=result?.status??"unknown";
-  if(result)op.partialDelivery=result.reason==="partial_delivery";
+  if(result)op.partialDelivery=["partial_delivery","sticker_pending","sticker_failed"].includes(result.reason||"");
   const target=row();
   message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
   if(op.action==="send" && result?.reason){
@@ -498,6 +519,10 @@ async function finish(op:Operation,res:Receipt|undefined){
       current_head_mismatch:"聊天已有新消息或已回复，请刷新核对",
       dispatch_unavailable:"电脑发送服务暂不可用，已保留草稿",
       partial_delivery:"部分气泡已发，后续已停止，请先核对微信记录，切勿重发",
+      sticker_unavailable:"表情包暂不可用，文字未发。可重新选择只发文字。",
+      sticker_cooldown:"表情包仍在冷却，文字未发。可改为只发文字。",
+      sticker_pending:"文字已发，表情包待核实，请勿重发",
+      sticker_failed:"文字已发，表情包未发，请勿重复发送文字",
       delivery_verified:"微信发送已核实",
     };
     message=reasons[result.reason]||message;
@@ -507,7 +532,7 @@ async function finish(op:Operation,res:Receipt|undefined){
   }
   if(op.status==="unknown"){
     watchReceipt(op);
-    if(polling.has(op.operationId)&&result?.reason!=="partial_delivery")message=op.action==="regenerate"?"正在等待生成结果，会自动查询原操作":"结果未知，正在核对原操作，请勿重复提交";
+    if(polling.has(op.operationId)&&!op.partialDelivery)message=op.action==="regenerate"?"正在等待生成结果，会自动查询原操作":"结果未知，正在核对原操作，请勿重复提交";
   }
   if(op.status==="verified" && target && sameCard(op) && result){
     if(op.action==="regenerate"){
@@ -737,11 +762,19 @@ async function click(b:HTMLButtonElement){
       if(selected!=="D"&&(!c||!history[round].version||![r.optionsVersion,r.assistantOptionsVersion].includes(history[round].version)))return notify("推荐已更新，请改为自定义后核对");
       check(r,"send",{choice:selected,bubbles,...(c?{stickerId:c.sticker?.id,optionsVersion:history[round].version}:{})});return;
     }
+    case "sticker":{
+      if(pane!=="confirm"||pending?.action!=="send"||pending.key!==keyOf(r))return;
+      if(value && !stickerChoices().some(x=>x.id===value))return notify("表情包已变化，请重新选择");
+      pending.body.stickerId=value||undefined;
+      paint(true);return;
+    }
     case "confirm":{
+      if(pending?.body.stickerId && pending.body.stickerId!==choice()?.sticker?.id &&
+        !stickerChoices().some(x=>x.id===pending?.body.stickerId))return notify("表情通道已变化，请重新选择");
       if(!pending||pending.key!==keyOf(r)||pending.name!==label(role)||pending.recipient!==r.displayName||
         pending.version!==r.optionsVersion||!can(r,pending.action))return notify("确认内容已变化，请返回重选");
       const body=pending.action==="send"
-        ? {...pending.body,confirmedAccount:pending.name,confirmedRecipient:pending.recipient}
+        ? {...pending.body,confirmedAccount:pending.name,confirmedRecipient:pending.recipient,stickerConfirmed:!!pending.body.stickerId}
         : pending.body;
       await submit(r,pending.action,body);
     }

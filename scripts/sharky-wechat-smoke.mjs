@@ -192,6 +192,33 @@ async function partialCoverage(){
  await p.close();
  console.log("Partial coverage: scoped draft, photo, first choice, no cross-account action passed");
 }
+async function stickerConfirmation(){
+ const {p,d,summary,ctl,tap,shot}=await openWork(390,"ios");
+ await p.evaluate(()=>{
+  const s=window.s, a=s.accounts[0];
+  a.stickerStatus="ready";a.stickerChoices=[{id:"a".repeat(32),label:"好奇",preview:a.avatar}];
+  s.items[0].options[0].stickerSuggestion=a.stickerChoices[0];s.sourceAtMs=Date.now();
+ });
+ await summary.locator('[data-todo="refresh"]').tap();
+ await summary.locator(".wx-account").first().tap();
+ await tap("quick");
+ assert.match(await d.innerText(),/并在文字确认后/);
+ assert.equal(await ctl("sticker").nth(1).getAttribute("aria-pressed"),"true");
+ await tap("sticker");
+ assert.doesNotMatch(await d.innerText(),/并在文字确认后/);
+ await tap("cancel");await tap("custom");
+ await d.locator("textarea").fill("手动回复测试");
+ await tap("send");await ctl("sticker").nth(1).tap();
+ await shot("sticker-confirm");
+ assert.equal(await p.evaluate(()=>window.calls.length),0);
+ await p.evaluate(()=>{window.mode="timeout"});await tap("confirm");
+ await d.getByText(/结果未知/).first().waitFor();
+ const cmd=await p.evaluate(()=>window.calls[0]);
+ assert.equal(cmd.stickerConfirmed,true);assert.equal(cmd.stickerId,"a".repeat(32));
+ assert.equal(cmd.choice,"D");assert.deepEqual(cmd.bubbles,["手动回复测试"]);
+ await p.close();
+ console.log("Sticker confirmation, opt-out, custom reply and no replay passed");
+}
 async function assistantReplies(){
  const {p,d,summary,ctl,tap}=await openWork(390,"ios",true);
  await p.evaluate(()=>{
@@ -421,5 +448,5 @@ async function test(width,platform){
  await p.close();
  console.log(JSON.stringify({platform,width,metrics,commands:calls.map(c=>c.action),realSends:0}));
 }
-try{await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
+try{await stickerConfirmation();await partialCoverage();await assistantReplies();await brainRoutes();await test(320,"ios");await test(390,"ios");await test(390,"android");assert.deepEqual(errors,[])}
 finally{await browser.close();await server.close()}

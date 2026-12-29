@@ -116,6 +116,12 @@ dialog.wx-todo[open] {
 .wx-todo .wx-choice span span+span {border-top:1px solid var(--ui-rule);padding-top:3px;margin-top:3px}
 .wx-todo .wx-choice img {max-width:52px;max-height:52px;margin-left:auto}
 .wx-todo .wx-form {padding:8px 1px 24px}
+dialog.wx-todo .wx-stickers>div{display:grid;grid-template-columns:repeat(auto-fit,minmax(56px,1fr));gap:7px;margin:10px 0}
+dialog.wx-todo .wx-stickers [data-todo=sticker]{padding:5px;background:var(--ui-glass);border:1px solid var(--ui-rule)}
+dialog.wx-todo .wx-stickers [aria-pressed=true]{border-color:#ff913b;box-shadow:inset 0 0 0 2px #ff913b}
+.wx-stickers img{width:46px;height:46px;object-fit:contain}
+.wx-stickers .wx-photo img{width:92px;height:92px}
+.wx-todo .wx-confirm-person+.wx-stickers{margin-top:10px}
 .wx-todo .wx-confirm-person{display:flex;gap:12px;align-items:center;margin:16px 0;padding:12px 0;border-block:1px solid var(--ui-rule)}
 .wx-todo .wx-confirm-person span{display:grid;gap:4px}
 .wx-todo .wx-confirm-person b{font-size:17px}
