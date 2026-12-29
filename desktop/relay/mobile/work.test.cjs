@@ -220,6 +220,32 @@ function threadFixture(t){
   return {calls,refreshes,item,board,write,wechatTodo,request,reply};
 }
 
+
+test('paired source watcher responds to either bound account, retains changes and coalesces bursts',async t=>{
+  const {sourceEvents}=require('./source-events.cjs');
+  const {EventEmitter}=require('node:events');
+  const callbacks=[];
+  const events=sourceEvents(async()=>['one','two'],(_,options,cb)=>{
+    callbacks.push(cb);return Object.assign(new EventEmitter(),{close(){}});
+  });
+  t.after(()=>events.stop());
+  const first=await events.wait('');
+  assert.ok(first.changed);
+  const one=events.wait(first.cursor);
+  callbacks[0]();callbacks[1]();
+  const next=await one;
+  assert.notEqual(next.cursor,first.cursor);
+  assert.equal((await events.wait(first.cursor)).cursor,next.cursor);
+  const second=events.wait(next.cursor);
+  callbacks[1]();
+  assert.notEqual((await second).cursor,next.cursor);
+  const api=await gateway(t,{work:false,wechatTodo:{events:events.wait,contact:async()=>({mode:"inherit"})}});
+  assert.equal((await api.call("wechat-todo/events",null,"fixture")).status,403);
+  assert.equal((await api.call("wechat-todo/events")).body.changed,true);
+  assert.equal((await api.call("wechat-todo/contact",{action:"read"},"fixture")).status,403);
+  assert.equal((await api.call("wechat-todo/contact",{action:"read"})).body.mode,"inherit");
+});
+
 test('v36 live refresh does not replace the legacy pending list',async t=>{
   const f=threadFixture(t),route='wechat-todo/snapshot';
   const {call}=await gateway(t,{work:false,wechatTodo:f.wechatTodo});

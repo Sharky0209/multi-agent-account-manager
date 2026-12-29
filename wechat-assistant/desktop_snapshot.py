@@ -239,21 +239,6 @@ def _preview_paths(root,target,msg):
             yield cache/root.name/target/f"{msg['local_id']}_{variant}.jpg"
 
 
-def _voice_text(account, target, message, type_code):
-    get=lambda key: (message[key] if key in message.keys() else None) if hasattr(message,"keys") else message.get(key)
-    content=get("message_text") or ""
-    if type_code!="34":
-        return content
-    payload={"type":"语音","msg_type":"voice","content":content,
-             "server_id":get("server_id"),"local_id":get("local_id"),
-             "create_time":get("create_time")}
-    try:
-        from voice_transcription import native_transcript, transcribe_voice_message
-        return native_transcript(payload) or transcribe_voice_message(account,target,payload) or content
-    except (ImportError,OSError,RuntimeError,ValueError,TypeError):
-        return content
-
-
 def _request_preview(root,msg):
     """Use the installed local vision service, never fetch a URL from a message."""
     import wechat_vision as vision
@@ -262,8 +247,9 @@ def _request_preview(root,msg):
     if msg["type"]=="47":
         vision._resolve_plain_sticker(account,conv,msg)
         return
-    if vision._resolve_plain_image(account,conv,msg):
-        return
+    source=vision._resolve_plain_image(account,conv,msg)
+    if source:
+        return source
     # Vision normally requests full quality. A downloaded thumbnail is
     # also useful for a phone preview if the original is not on this PC.
     if vision.IMAGE_PROVIDER_ROOT.is_dir():
@@ -280,8 +266,10 @@ def _request_preview(root,msg):
             # the account- and chat-bound match from the desktop reader.
             alias=vision._local_media_basename(root,target,msg["create_time"],attrs)
             if alias and alias!=digest and re.fullmatch("[a-fA-F0-9]{32}",alias):
-                image_media_provider.get_image(root.name,target,msg["local_id"],md5=alias,
+                result=image_media_provider.get_image(root.name,target,msg["local_id"],md5=alias,
                     data_root=str(vision.WEIXIN_ROOT),min_variant="thumb")
+        if isinstance(result,dict) and result.get("ok") is True:
+            return result.get("path")
 
 
 def fill_previews(index,conversations,*,resolve_missing=False,budget=.6):
@@ -483,7 +471,7 @@ def conversation(db,row,anchor,state,reader=None):
         seen.add(m["local_id"])
         msg={"account":a,"target":t,"type":tcode,"create_time":m["create_time"],
              "sort_seq":m["sort_seq"],"is_self":False,"local_id":m["local_id"],
-             "content":_voice_text(a,t,m,tcode)}
+             "content":m["message_text"] or ""}
         current.append(msg)
     if (not current or str(current[-1]["local_id"])!=str(anchor["mid"]) or
             current[-1]["create_time"]!=anchor["stamp"] or current[0]["create_time"]!=anchor["first_at"]):
@@ -589,7 +577,9 @@ def _palette(bound,online):
     from phone_stickers import populate
     # Get previews independently while reading conversations, by account only.
     result={"accounts":[dict(accountRole=role,nameComplete=True,online=role in online) for role in bound]}
-    populate(result,bound)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda card:populate({"accounts":[card]},bound),result["accounts"]))
     return {a["accountRole"]:{k:a[k] for k in ("stickerChoices","stickerStatus") if k in a}
             for a in result["accounts"]}
 
@@ -603,7 +593,9 @@ def _live_revision(db,rows,raw,scans,online,accounts,warnings):
             r.get("noticeAfter"),r.get("continuousChat"),r.get("pinned"),r.get("displayName"),
             [(m["local_id"],m["create_time"],m["is_self"]) for m in r["context"]])
            for key,r in sorted(raw.items()) if r]
-    return version_of(heads,rows,scans,sorted(online),accounts,warnings,profiles_stamp,drafts_stamp)
+    marker=HOME/"media-ready"
+    return version_of(heads,rows,scans,sorted(online),accounts,warnings,profiles_stamp,drafts_stamp,
+                      marker.stat().st_mtime_ns if marker.exists() else 0)
 
 
 def _unchanged_live(revision,now_ms):
@@ -668,7 +660,7 @@ def collect(db, *, resolve_missing=False, live=False, focus="", check_only=False
     # Keep a delayed reader from stalling the whole board.
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor(max_workers=1) as media, closing(canonical()) as index:
-        palette=None
+        palette=media.submit(_palette,bound,online) if live and not check_only else None
         revision=None
         index.execute("BEGIN")
         if live:
@@ -697,12 +689,15 @@ def collect(db, *, resolve_missing=False, live=False, focus="", check_only=False
             raw_messages[key]=conversation(index,item,anchor,state,realtime_account_reader if time.monotonic()<reader_deadline else None)
         if live and not check_only:
             revision=_live_revision(db,rows,raw_messages,scans,online,accounts,warnings)
-            if (resolve_missing and complete and len(fresh)==2 and "live_sessions_unavailable" not in warnings
+            if (resolve_missing and not focus and complete and len(fresh)==2 and "live_sessions_unavailable" not in warnings
                     and (previous:=_unchanged_live(revision,source_ms))):
                 return previous,None,None
-            palette=media.submit(_palette,bound,online)
         if not check_only:
-            fill_previews(index,raw_messages,resolve_missing=resolve_missing)
+            fill_previews(index,raw_messages,resolve_missing=False)
+        from phone_media import hydrate,start
+        jobs=hydrate(index,db,raw_messages,focus,resolve_missing)
+        if jobs:
+            start(jobs)
     if not check_only:
         fill_avatars(accounts,raw_messages,urls)
     scopes={k:version_of(x["account"],x["target"]) for k,x in anchors.items()}

@@ -386,6 +386,19 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
         if(!paired)throw new ApiError(403,'DEVICE_REQUIRED');
         if(!wechatTodo)throw new ApiError(503,'WECHAT_DISABLED');
         try{
+          if(method==='GET'&&route==='/v1/wechat-todo/events'){
+            const cursor=req.headers['x-wechat-cursor']||'';
+            if(cursor&&!/^[a-f0-9-]{36}$/.test(cursor))throw new ApiError(400,'INVALID_CURSOR');
+            const event=await wechatTodo.events(cursor,res);
+            if(res.destroyed)return;
+            if(!devices.authenticate(deviceId,supplied))throw new ApiError(403,'DEVICE_REQUIRED');
+            return respond(200,event);
+          }
+          if(method==='POST'&&route==='/v1/wechat-todo/contact'){
+            const body=await jsonBody(req);
+            object(body,['action','contactKey','accountRole','rowKey','itemVersion','mode','operationId','createdAtMs','confirmed','expectedEpoch']);
+            return respond(200,await wechatTodo.contact(body));
+          }
           if(route==='/v1/wechat-todo/auto-reply' && ['GET','POST'].includes(method)){
             const body=method==='GET'?undefined:await jsonBody(req);
             if(method==='POST')object(body,['operationId','expectedEpoch','enabled','confirmed','createdAtMs']);

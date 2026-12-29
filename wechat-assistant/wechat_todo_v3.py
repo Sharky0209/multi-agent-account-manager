@@ -83,6 +83,26 @@ def is_pat(message: Mapping[str, Any]) -> bool:
         "拍了拍" in str(message.get("content")) or message.get("type") == "拍一拍")
 
 
+def card_text(raw):
+    import xml.etree.ElementTree as tree
+    if len(raw)>262144 or "<!" in raw.replace("<![CDATA[",""):
+        return ""
+    try:
+        root=tree.fromstring(raw)
+    except tree.ParseError:
+        return ""
+    app=root if root.tag=="appmsg" else root.find(".//appmsg")
+    if app is None:
+        return ""
+    def part(field):
+        value=(app.findtext(field) or "").strip()
+        return "" if "<" in value or "://" in value else value[:160]
+    category={"5":"链接","6":"文件","19":"聊天记录","33":"小程序","36":"小程序","51":"视频号","57":"引用"}.get(part("type"),"卡片")
+    title=part("title")
+    detail=part("refermsg/content") if category=="引用" else part("des")
+    return " · ".join(x for x in ("["+category+"]",title,detail if detail!=title else "") if x)
+
+
 def normalize_messages(messages: Sequence[Mapping[str, Any]] | None) -> list[dict[str, Any]]:
     """Project a verified unanswered turn in full. No arbitrary last-N window."""
     source = [m for m in (messages or []) if isinstance(m, Mapping) and not is_pat(m)]
@@ -99,6 +119,8 @@ def normalize_messages(messages: Sequence[Mapping[str, Any]] | None) -> list[dic
         if kind == "voice":
             raw = str(next((msg[k] for k in ("transcript", "transcription", "voice_text",
                            "translated_text") if msg.get(k)), raw))
+        if kind=="file" and raw.lstrip().startswith("<"):
+            raw=card_text(raw)
         if raw.lstrip().startswith("<") or raw.startswith(("[语音]", "[动画表情]")):
             raw = ""
         masked = bool(PRIVATE.search(raw))

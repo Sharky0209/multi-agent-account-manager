@@ -214,4 +214,6 @@ if __name__ == "__main__":
         raise SystemExit(2)
     with closing(profiles.connect(ds.STORE)) as db:
         result=run(db,sys.argv[1])
+        if result.get("stored"):
+            (ds.HOME/"suggestions-ready").touch()
     raise SystemExit(0 if result["status"]=="complete" else 1)

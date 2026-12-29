@@ -250,9 +250,6 @@ def submit(prepared,log_path):
         log.execute("INSERT INTO sticker_checks VALUES (?,?)",(record["operationId"],json.dumps(record)))
     native._api(token,"/api/media/send",{"planId":record["plan_id"],
         "accountWxid":record["account"],"confirmExecute":True})
-    until=time.monotonic()+10
-    while True:
-        proof=readback(record)
-        if proof is not None or time.monotonic()>=until:
-            return proof
-        time.sleep(.6)
+    # Delivery proof can arrive after the HTTP response. Receipt queries only read
+    # the existing submission and never re-enter the send path.
+    return readback(record)

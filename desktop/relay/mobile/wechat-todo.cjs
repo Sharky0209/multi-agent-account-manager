@@ -30,7 +30,8 @@ function run(script, payload, options={}) {
   });
 }
 function createAdapter({folder=data,execute=run,now=Date.now}={}) {
-  const pending=new Map();
+  const pending=new Map(),events=require('./source-events.cjs').sourceEvents(()=>execute('session_paths.py',{}),undefined,folder);
+  let published,priorFocus;
   async function read(file) {
     const raw=await fs.readFile(file,'utf8');
     if(Buffer.byteLength(raw)>1450000)throw failure(413);
@@ -46,8 +47,11 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
     let s;
     try{s=await read(file)}catch(e){if(e.code!=='ENOENT')throw e}
     const age=threads && options.live ? 3500 : 30000;
-    if(!s||now()-s.sourceAtMs>=age){
-      if(!pending.has(file))pending.set(file,execute('desktop_snapshot.py',undefined,options).finally(()=>pending.delete(file)));
+    const version=events.cursor;
+    if(!s||now()-s.sourceAtMs>=age||threads&&options.live&&(published!==version||options.focus&&options.focus!==priorFocus)){
+      if(!pending.has(file))pending.set(file,execute('desktop_snapshot.py',undefined,options).then(()=>{
+        if(threads){published=version;priorFocus=options.focus}
+      }).finally(()=>pending.delete(file)));
       await pending.get(file);
       s=await read(file);
     }
@@ -62,6 +66,7 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
   async function request(cmd){
     if(!/^[a-zA-Z0-9_-]{1,100}$/.test(cmd.operationId)||typeof cmd.operationId!=='string')throw failure(400);
     const result=await execute('phone_command.py',cmd);
+    if(cmd.action!=='receipt'&&result?.status==='verified')events.change();
     if(!result||result.operationId!==cmd.operationId||
        !['verified','rejected','unavailable','stale','unknown'].includes(result.status))throw failure();
     if(cmd.action!=='receipt' && ['rowKey','accountRole','itemVersion','action'].some(k=>cmd[k]!==result[k]))throw failure();
@@ -69,6 +74,12 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
   }
   return {
     snapshot,
+    events:events.wait,
+    async contact(body){
+      const result=await execute('contact_reply.py',body);
+      if(result?.ok!==true)throw failure(result?.error==='conflict'?409:400);
+      return result;
+    },
     async settings(update){
       const result=await execute('reply_settings.py',update===undefined?{action:'read'}:{...update,action:'set'});
       if(result?.ok!==true)throw failure(result?.error==='conflict'?409:result?.error==='invalid'?400:503);
