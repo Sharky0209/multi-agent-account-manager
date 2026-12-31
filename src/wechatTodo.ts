@@ -96,6 +96,7 @@ export interface Operation {
   contactKey?:string;
   partialDelivery?:boolean;
   stickerPending?:boolean;
+  inFlight?:boolean;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
 }
 export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};

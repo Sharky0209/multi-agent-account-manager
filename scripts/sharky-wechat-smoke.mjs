@@ -454,6 +454,8 @@ async function test(width,platform){
  assert.equal(await ctl("bubble-count").count(),6);
  assert.equal(await ctl("bubble-count").first().getAttribute("aria-pressed"),"true");
  await ctl("bubble-count").last().tap();
+ assert.equal(await ctl("again").count(),1);
+ await tap("again");
  assert.equal(await ctl("bubble-count").last().getAttribute("aria-pressed"),"true");
  await tap("back");
  await shot("detail");

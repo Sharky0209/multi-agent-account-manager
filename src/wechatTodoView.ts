@@ -410,7 +410,7 @@ function compose(r:Item){
   const waiting=!brain&&user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
   const disabled=!owner||!selectedOk;
-  const inFlight=user.log.some(op=>sending(op.action)&&op.accountRole===r.accountRole&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
+  const inFlight=user.log.some(op=>sending(op.action)&&op.accountRole===r.accountRole&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&(op.status==="pending"||op.inFlight===true));
   if(inFlight) return `<section class="wx-send-progress" role="status"><b>发送处理中</b><span>消息已提交，结果会自动更新。你可以返回列表，期间不要重复发送。</span>${button("log","查看操作记录")}</section>`;
   return `<div class="wx-replies">
     <div class="wx-line">${button("fold",pinned?"展开建议":"回复建议 ⌄")}
@@ -698,6 +698,7 @@ function sameCard(op:Operation){
 }
 async function finish(op:Operation,res:Receipt|undefined){
   const result=matches(op,res!)?res:undefined;
+  op.inFlight=result?.reason==="in_flight";
   if(result)setReceiptState(op,result);else op.status="unknown";
   const target=row();
   message=({verified:"电脑已核验",unknown:"结果未知，请查原操作，不要重发",rejected:"电脑拒绝本次操作，请核对内容",stale:"消息有变化，请刷新后重新选择",unavailable:"电脑当前无法处理，请稍后再试",pending:"等待电脑确认"})[op.status];
