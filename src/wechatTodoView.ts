@@ -505,12 +505,13 @@ function details(r:Item){
         action==="defer"?`<p>${Number(data.minutes)} 分钟后提醒</p>`:"<p>恢复这条延后的提醒</p>"}
     </div><footer>${button("cancel","取消")}${button("confirm","确认"+actions[action],`class="wx-primary" ${can(r,action)?"":"disabled"}`)}</footer>`;
   }
+  const sendBusy=busy&&user.log[0]?.accountRole===r.accountRole&&user.log[0]?.rowKey===r.rowKey&&sending(user.log[0].action);
   return `<div class="wx-line wx-meta" role="group" aria-label="会话设置">
     ${button("pin","置顶",`aria-pressed="${isPinned(r)}" ${can(r,"pin")?"":"disabled"}`)}
     ${button("promotion",isPromotion(r)?"取消推广":"标记推广",`aria-pressed="${isPromotion(r)}"`)}
     ${button("continuous","持续聊",`aria-pressed="${isContinuous(r)}" ${can(r,"continuous")?"":"disabled"}`)}
     ${button("profile","档案",'aria-label="联系人档案"')}${button("follow","跟进",'aria-label="添加跟进"')}${button("log","记录")}</div>
-    ${body(r)}${r.state==="deferred"?`<footer><small>延后至 ${esc(time(r.wakeAtMs))}</small>${button("resume","恢复",can(r,"resume")?"":"disabled")}</footer>`:compose(r)}`;
+    ${body(r)}${r.state==="deferred"?`<footer><small>延后至 ${esc(time(r.wakeAtMs))}</small>${button("resume","恢复",can(r,"resume")?"":"disabled")}</footer>`:sendBusy?`<section class="wx-send-progress" role="status"><b>发送处理中</b><span>消息已提交，结果会自动更新。你可以返回列表，期间不要重复发送。</span>${button("log","查看操作记录")}</section>`:compose(r)}`;
 }
 function logBody(){
   return `<div class="wx-scroll wx-form"><label class="wx-line">处理成功后进入下一条<input data-field="auto" type="checkbox" ${user.autoNext?"checked":""}></label>
@@ -595,7 +596,7 @@ function resetThread(r:Item){
 function pick(r:Item,manualOnly=false){
   resetThread(r);
   show("detail");
-    if(live && r.state!=="continuous" && !manualOnly && autoDraft() && !isPromotion(r) && !r.messages?.some(m=>m.kind==="image") && (!history.length||replyRoute()==="brain"&&!phoneChoice(r)&&!history.some(h=>h.source==="assistant")) && !selected && can(r,"regenerate") &&
+    if(live && r.state!=="continuous" && !manualOnly && autoDraft() && replyRoute()!=="brain" && !isPromotion(r) && !r.messages?.some(m=>m.kind==="image") && (!history.length||replyRoute()==="brain"&&!phoneChoice(r)&&!history.some(h=>h.source==="assistant")) && !selected && can(r,"regenerate") &&
      (replyRoute()==="brain"||!user.log.some(op=>op.itemVersion===r.itemVersion&&op.rowKey===r.rowKey&&op.action==="regenerate"))){
     void submit(r,"regenerate",{directions:[],instruction:"",automatic:true});
   }
