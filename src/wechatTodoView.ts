@@ -10,13 +10,14 @@ import {accountName, actions, awaitingReply, checkedSnapshot, expires, imageData
 
 type Draft={text:string;instruction:string;edited?:string};
 type Follow={key:string;name:string;text:string;due:number};
+type ContinuousPolicy={draftOnly:boolean;maxRounds:number;start:string;end:string;stickers:boolean;useMemory:boolean};
 type Local={drafts:Record<string,Draft>;log:Operation[];follow:Follow[];autoNext:boolean;directions:Record<string,number>;promotionOverrides?:Record<string,boolean>;
-  bubbleCounts:Record<string,number>;onDevice?:Record<string,Choice>};
+  bubbleCounts:Record<string,number>;continuous?:Record<string,ContinuousPolicy>;onDevice?:Record<string,Choice>};
 type Cache={source:"none"|"sync"|"desk";snapshot?:Snapshot;local?:Partial<Local>};
-type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom";
+type Pane="list"|"detail"|"profile"|"again"|"confirm"|"defer"|"log"|"follow"|"zoom"|"continuous-settings";
 type Choice={options:Option[];version:string;source?:Item["suggestionSource"];phone?:boolean;label?:string};
 let draftingOnPhone=false,pairedCache=false;
-const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{},bubbleCounts:{},promotionOverrides:{}});
+const blank=():Local=>({drafts:{},log:[],follow:[],autoNext:true,directions:{},bubbleCounts:{},promotionOverrides:{},continuous:{}});
 let user=blank(), snapshot:Snapshot|undefined, live=false, loaded=false, busy=false, reading=false;
 let screen:HTMLDialogElement|undefined, pane:Pane="list", role:Role="primary", key="", filter="", text="", selected="", message="", issue="", storageIssue="";
 let stamp=0, refreshTimer=0, saveTimer=0, draftQueue=Promise.resolve(true), first=true;
@@ -32,6 +33,14 @@ const sending=(action:Action)=>action==="send"||action==="proactive";
 const deliveryAction=(r:Item)=>r.state==="continuous"||r.state==="live"?"proactive":"send";
 const flagAction=(action:Action)=>action==="pin"||action==="continuous";
 const contactScope=(r:Item)=>JSON.stringify([r.accountRole,r.contactKey||r.rowKey]);
+const continuousKey=(r:Item)=>contactScope(r);
+const policyFor=(r:Item):ContinuousPolicy=>user.continuous?.[continuousKey(r)]||{draftOnly:false,maxRounds:0,start:"00:00",end:"23:59",stickers:true,useMemory:true};
+function policyAllows(r:Item){
+  if(!isContinuous(r))return true;
+  const p=policyFor(r),now=new Date(),mins=now.getHours()*60+now.getMinutes(),parse=(v:string)=>{const [h,m]=v.split(":").map(Number);return h*60+m};
+  const start=parse(p.start),end=parse(p.end),within=start<=end?mins>=start&&mins<=end:mins>=start||mins<=end;
+  return within&&!p.draftOnly&&(p.maxRounds<=0||user.log.filter(o=>o.contactKey===r.contactKey&&sending(o.action)&&o.status==="verified"&&Date.now()-o.createdAtMs<86400000).length<p.maxRounds);
+}
 const draftKey=(r:Item)=>r.contactKey?"thread:"+contactScope(r):keyOf(r);
 const isPinned=(r:Item)=>r.pinned===true;
 const isContinuous=(r:Item)=>r.continuousChat===true;
@@ -409,7 +418,7 @@ function compose(r:Item){
   const withImages=brain==="Muse"&&r.messages?.some(m=>m.kind==="image"&&m.preview);
   const waiting=!brain&&user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
-  const disabled=!owner||!selectedOk;
+  const disabled=!owner||!selectedOk||!policyAllows(r);
   const inFlight=user.log.some(op=>sending(op.action)&&op.accountRole===r.accountRole&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&(op.status==="pending"||op.inFlight===true));
   if(inFlight) return `<section class="wx-send-progress" role="status"><b>发送处理中</b><span>消息已提交，结果会自动更新。你可以返回列表，期间不要重复发送。</span>${button("log","查看操作记录")}</section>`;
   return `<div class="wx-replies">
@@ -457,7 +466,7 @@ function details(r:Item){
   if(pane==="profile"){
     const p=r.profile;
     return `<div class="wx-scroll wx-form">
-      ${button("contact-auto","此联系人自动回复　›",live&&r.contactKey?"":"disabled")}
+      ${button("contact-auto","此联系人自动回复　›",live&&r.contactKey?"":"disabled")}${isContinuous(r)?button("continuous-settings","持续聊设置　›"):""}
       <h3 data-profile-version="${p?.version??0}">联系人档案</h3><small>档案版本 ${p?.version??0} · 本人样本 ${Number(p?.sampleCount??0)} 条</small>
       <label>说话习惯${input("style",p?.style??"","称呼、语气或禁忌",500)}</label>
       <label>关系与分寸<input data-field="intimacy" maxlength="32" value="${esc(p?.intimacy==="unknown"?"":p?.intimacy)}" placeholder="手动设置优先"></label>
@@ -467,6 +476,10 @@ function details(r:Item){
       <h3>近期记忆</h3><div class="wx-memory-actions">${button("memory-pause",p?.memoryPaused?"恢复学习":"暂停学习",`aria-pressed="${p?.memoryPaused===true}"`)}${button("memory-clear","清空记忆")}${button("style-reset","重置风格")}</div><small>${p?.memoryPaused?"已暂停自动学习":p?.memoryCleared?"记忆已清空，后续可重新积累":"仅在已核实发送或明确保存后学习"}</small>${p?.memory?.map(m=>`<p>${esc(m)}</p>`).join("")||"<p>暂无记录</p>"}
       ${p&&p.version>1&&can(r,"profile")?`<details><summary>回滚档案</summary><p>恢复到版本 ${p.version-1}，另存为一个新版本。</p>${button("rollback","确认恢复上一版")}</details>`:""}
     </div><footer>${button("save-profile",can(r,"profile")?"保存档案":"档案只读",`class="wx-primary" ${can(r,"profile")?"":"disabled"}`)}</footer>`;
+  }
+  if(pane==="continuous-settings"){
+    const p=policyFor(r);
+    return `<div class="wx-scroll wx-form"><h3>持续聊设置</h3><small>这些设置只作用于这个联系人，不会自动发送未经你确认的消息。</small><label>只生成不发送<input type="checkbox" data-field="continuous-draft" ${p.draftOnly?"checked":""}></label><label>每日最多主动消息<input data-field="continuous-max" type="number" min="0" max="30" value="${p.maxRounds}" placeholder="0 表示不限"></label><label>开始时间<input data-field="continuous-start" type="time" value="${p.start}"></label><label>结束时间<input data-field="continuous-end" type="time" value="${p.end}"></label><label>允许表情包<input type="checkbox" data-field="continuous-stickers" ${p.stickers?"checked":""}></label><label>使用联系人记忆<input type="checkbox" data-field="continuous-memory" ${p.useMemory?"checked":""}></label></div><footer>${button("continuous-save","保存设置",'class="wx-primary"')}</footer>`;
   }
   if(pane==="follow"){
     return `<div class="wx-scroll wx-form"><h3>添加跟进</h3>
@@ -1098,6 +1111,12 @@ async function click(b:HTMLButtonElement){
       await submit(r,"continuous",{enabled:!isContinuous(r)});return;
     }
     case "contact-auto":await contactControl(r);return;
+    case "continuous-settings":show("continuous-settings");return;
+    case "continuous-save":{
+      user.continuous??={};
+      user.continuous[continuousKey(r)]={draftOnly:!!screen?.querySelector<HTMLInputElement>('[data-field="continuous-draft"]')?.checked,maxRounds:Math.max(0,Number(screen?.querySelector<HTMLInputElement>('[data-field="continuous-max"]')?.value)||0),start:field("continuous-start")||"00:00",end:field("continuous-end")||"23:59",stickers:!!screen?.querySelector<HTMLInputElement>('[data-field="continuous-stickers"]')?.checked,useMemory:!!screen?.querySelector<HTMLInputElement>('[data-field="continuous-memory"]')?.checked};
+      await save();message="持续聊设置已保存";show("detail");return;
+    }
     case "memory-toggle":useMemory=!useMemory;haptic("selection");show("again");return;
     case "memory-pause":{
       const version=Number(screen?.querySelector("[data-profile-version]")?.getAttribute("data-profile-version"));
