@@ -951,8 +951,8 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
   if(keep){history=[];selected="";pinned=false;threadTop=undefined}
   repaint();schedule();
   if(changed||flag||op.status==="stale"){
-    void refresh(true).catch(()=>{});
     if(flag){
+      await refresh(true);
       const after=followContact(r);
       if(live&&stage()==="complete"&&action==="continuous"&&!data.enabled&&r.state==="continuous"&&!after){
         key="";pane="list";message="已结束持续聊";
@@ -961,6 +961,8 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
           data.enabled?"回复后仍会保留这段会话":"已结束持续聊";
       }else message="电脑已接收，暂未读到最新设置";
       repaint();
+    }else{
+      void refresh(true).catch(()=>{});
     }
     if(changed&&!keep&&user.autoNext&&next&&live&&stage()==="complete"&&screen?.open&&pane==="list"){
       const latest=rows().find(i=>keyOf(i)===keyOf(next));
