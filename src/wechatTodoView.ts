@@ -410,6 +410,8 @@ function compose(r:Item){
   const waiting=!brain&&user.log.find(op=>Date.now()-op.createdAtMs<120000&&op.action==="regenerate"&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
   const selectedOk=(selected==="D"?draft().text.trim():c&&!old&&history[round]?.version);
   const disabled=!owner||!selectedOk;
+  const inFlight=user.log.some(op=>sending(op.action)&&op.accountRole===r.accountRole&&op.rowKey===r.rowKey&&op.itemVersion===r.itemVersion&&unresolved(op));
+  if(inFlight) return `<section class="wx-send-progress" role="status"><b>发送处理中</b><span>消息已提交，结果会自动更新。你可以返回列表，期间不要重复发送。</span>${button("log","查看操作记录")}</section>`;
   return `<div class="wx-replies">
     <div class="wx-line">${button("fold",pinned?"展开建议":"回复建议 ⌄")}
       ${button("settings",model?model+" ›":brain?esc(brain)+" ›":"回复设置 ›",'aria-label="回复设置'+(model?"，来源 "+model:"")+'"')}
@@ -428,7 +430,7 @@ function compose(r:Item){
        c?button("edit",old?"引用旧稿为自定义回复":"编辑为自定义回复"):""}
     ${!owner?`<small>${blocked(r)?"请先核对原操作":!live?"可起草和复制，发送需同步最新消息":!r.messagesComplete?"原文未核齐，无法发送":offline?"这个微信号离线，可先起草，登录后再发":"请刷新核对最新消息后发送"}</small>`:""}
   </div>
-  <footer>${r.state==="open"?button("ignore","忽略",can(r,"ignore")?"":"disabled")+button("defer","延后",can(r,"defer")?"":"disabled"):""}${owner||!selectedOk||blocked(r)?button("send",r.state==="continuous"?"发送新消息":"发送",`class="wx-primary" ${disabled?"disabled":""}`):button("copy-reply","复制回复",'class="wx-primary"')}</footer>`;
+  <footer>${r.state==="open"?button("ignore","忽略",can(r,"ignore")?"":"disabled")+button("defer","延后",can(r,"defer")?"":"disabled"):""}${button("send",r.state==="continuous"?"发送新消息":"发送",`class="wx-primary" ${disabled?"disabled":""}`)}${selectedOk?button("copy-reply","复制",'class="wx-secondary"'):""}</footer>`;
 }
 function intentButtons(enabled:boolean){
   return `<div class="wx-generator wx-intent" role="group" aria-label="起草方式">${["followup","start"].map((value,n)=>
@@ -536,7 +538,7 @@ function paint(keep=false){
   if(scroll)scroll.scrollTop=oldScroll??(pane==="list"?listTop:pane==="detail"?threadTop??scroll.scrollHeight:0);
   const choices=screen.querySelector<HTMLElement>(".wx-choices");
   if(choices&&choiceScroll!=null)choices.scrollTop=choiceScroll;
-  if(busy)screen.querySelectorAll<HTMLButtonElement>("button:not([data-todo=close])").forEach(b=>b.disabled=true);
+  if(busy)screen.querySelectorAll<HTMLButtonElement>('button[data-todo="generate"],button[data-todo="model"],button[data-todo="send"],button[data-todo="confirm"]').forEach(b=>b.disabled=true);
 }
 function show(next:Pane){
   if(!screen?.open){
@@ -949,7 +951,7 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
   if(keep){history=[];selected="";pinned=false;threadTop=undefined}
   repaint();schedule();
   if(changed||flag||op.status==="stale"){
-    await refresh(true);
+    void refresh(true).catch(()=>{});
     if(flag){
       const after=followContact(r);
       if(live&&stage()==="complete"&&action==="continuous"&&!data.enabled&&r.state==="continuous"&&!after){
@@ -969,6 +971,7 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
 async function click(b:HTMLButtonElement){
   const id=b.dataset.todo,i=Number(b.dataset.index),value=b.dataset.value??"";
   if(id==="close"){screen?.close();return}
+  if(id==="back"){wechatBack();return}
   if(busy){notify("正在处理上一条操作，结果会保存到记录");return}
   message="";
   switch(id){
@@ -1067,7 +1070,7 @@ async function click(b:HTMLButtonElement){
       if(n)user.bubbleCounts[contactScope(r)]=n;else delete user.bubbleCounts[contactScope(r)];
       screen?.querySelectorAll<HTMLButtonElement>('[data-todo="bubble-count"]').forEach(el=>
         el.setAttribute("aria-pressed",String(el.dataset.value===value)));
-      haptic("selection");await save();return;
+      haptic("selection");await save();show("detail");return;
     }
     case "direction":{
       if(directions.includes(value))directions=directions.filter(d=>d!==value);else directions.push(value);

@@ -572,6 +572,7 @@ async function keepChat(){
  await ctl("intent").last().tap();
  await ctl("bubble-count").nth(2).tap();
  assert.equal(await ctl("intent").last().getAttribute("aria-pressed"),"true");
+ await ctl("again").tap();
  await d.locator("[data-field=instruction]").fill("聊周末去哪里玩");
  await shot("bubble-settings");
  await tap("generate");await d.getByText("新版A",{exact:true}).waitFor();
@@ -585,7 +586,7 @@ async function keepChat(){
  assert.equal(await p.evaluate(()=>window.calls.at(-1).chatIntent),"followup");
  assert.equal(await ctl("choose").count(),3);
  await p.evaluate(()=>{window.mode="online"});
- await tap("again");await ctl("bubble-count").first().tap();await tap("generate");
+ await tap("again");await ctl("bubble-count").first().tap();await tap("again");await tap("generate");
  await d.getByText("新版A",{exact:true}).waitFor();
  assert.equal(await p.evaluate(()=>window.calls.at(-1).bubbleCount),undefined);
  await tap("choose");await tap("send");
