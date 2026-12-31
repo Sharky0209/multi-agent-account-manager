@@ -291,6 +291,12 @@ class ReplyGenerator:
         return options
 
 
+def classification_value(row: Mapping[str, Any] | None) -> str:
+    raw = row or {}
+    value = raw.get("classification") or raw.get("similarPolicy") or "auto"
+    return value if value in CLASSIFICATIONS else "auto"
+
+
 def effective_classification(row: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any]] = ()) -> str:
     """Resolve a current-turn classification from explicit policy or content only.
 
@@ -298,10 +304,7 @@ def effective_classification(row: Mapping[str, Any] | None, messages: Sequence[M
     decision. ``auto`` removes an explicit override and returns to the
     promotion detector.
     """
-    raw = row or {}
-    value = raw.get("classification") or raw.get("similarPolicy") or "auto"
-    if value not in CLASSIFICATIONS:
-        value = "auto"
+    value = classification_value(row)
     if value == "auto":
         return "promote" if is_promotion(messages) else "normal"
     return value
@@ -389,14 +392,15 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
             messages[0]["gapBefore"]=messages[0]["atMs"]-context[-1]["atMs"]>=3600000
         profile = profile_summary(row.get("profile")) if row.get("_bound") else None
         policy_row = {**row, **(profile or {})}
-        classification = effective_classification(policy_row, messages)
-        promotion = classification == "promote"
+        classification = classification_value(policy_row)
+        effective = effective_classification(policy_row, messages)
+        promotion = effective == "promote"
         complete = bool(messages and len(messages)==len(row.get("messages") or [])
                         and not any(m.get("masked") or m["text"]=="[内容暂不可读]" for m in messages))
         opts = []
         suggestion_generated_ms = None
         suggestion_uses_memory = None
-        if complete and status == "complete" and row.get("state") == "open" and classification != "promote":
+        if complete and status == "complete" and row.get("state") == "open" and not promotion:
             opts, error = build_options(generator=generator, account_role=role,target_key=key,
                 messages=messages,context=context,profile=profile,
                 previous_text=messages[-1]["text"],previous_own=row.get("previous_own",[]))
@@ -432,12 +436,12 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
         if suggestion_generated_ms is not None:
             item["suggestionGeneratedAtMs"] = suggestion_generated_ms
             item["suggestionUsesMemory"] = bool(suggestion_uses_memory)
-        effective_priority = _priority_for_classification(classification, row.get("priority"))
+        effective_priority = _priority_for_classification(effective, row.get("priority"))
         if effective_priority is not None:
             item["priority"] = effective_priority
-        if classification == "promote":
+        if effective == "promote":
             item.update(topic="活动推广")
-        elif classification == "important":
+        elif effective == "important":
             item.update(topic="重要待办")
         out.append(item)
     out.sort(key=lambda item:item["promotion"])

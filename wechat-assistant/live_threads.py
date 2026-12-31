@@ -92,13 +92,16 @@ def project(raw,profile):
     incoming=raw["liveOnly"]
     messages=normalize_messages(raw["messages"])
     summary=profile_summary(profile) or {}
-    classification=effective_classification(summary,messages) if incoming else "normal"
-    promo=incoming and classification=="promote"
+    classification=(summary.get("classification") if summary.get("classification") in ("promote","normal","important","auto")
+                    else summary.get("similarPolicy") if summary.get("similarPolicy") in ("promote","normal","important","auto")
+                    else "auto")
+    effective=effective_classification(summary,messages) if incoming else classification
+    promo=incoming and effective=="promote"
     safe=bool(messages and len(messages)==len(raw["messages"]) and
               not any(m.get("masked") or m.get("truncated") or m["text"]=="[内容暂不可读]" for m in messages))
     item={k:raw[k] for k in ("rowKey","contactKey","itemVersion","accountRole","pinned","continuousChat",
                              "liveOnly","displayName","contextComplete")}
-    priority=_priority_for_classification(classification,{"code":2,"label":"新消息" if incoming else "持续聊"})
+    priority=_priority_for_classification(effective,{"code":2,"label":"新消息" if incoming else "持续聊"})
     item.update(continuityOnly=not incoming,state="live" if incoming else "continuous",
         currentHead=raw["current"],waitingSinceMs=messages[0]["atMs"] if messages else raw["stamp"]*1000,
         bindingComplete=True,messagesComplete=safe,context=normalize_messages(raw["context"]),messages=messages,

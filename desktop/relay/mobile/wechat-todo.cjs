@@ -157,6 +157,7 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
     },
     async command(cmd,deviceId) {
       if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume','pin','continuous','proactive'].includes(cmd.action))throw failure(400);
+      if(typeof cmd.operationId!=='string'||!/^[a-zA-Z0-9_-]{1,100}$/.test(cmd.operationId))throw failure(400);
       if(!Number.isSafeInteger(cmd.createdAtMs)||Math.abs(cmd.createdAtMs-now())>120000)throw failure(409);
       if(inflight.has(cmd.operationId))return accepted({...cmd,_confirmedDevice:deviceId},deviceId);
       const bound=typeof cmd.contactKey==='string'&&/^[a-f0-9]{32}$/.test(cmd.contactKey);

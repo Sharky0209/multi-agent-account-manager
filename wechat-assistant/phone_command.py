@@ -25,6 +25,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
     # switches between the immediate and accepted response paths.  The confirmed
     # device binding remains in the command for phone_delivery.
     command=dict(command or {})
+    async_receipt=command.get("asyncReceipt") is True
     command.pop("asyncReceipt",None)
     operation=command.get("operationId")
     if not isinstance(operation,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",operation):
@@ -175,7 +176,7 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
     def verify(cmd,value):
         if cmd["action"] in ("send","proactive"):
             ok=phone_delivery.verify(cmd,value)
-            if ok:
+            if ok and not async_receipt:
                 refresh(db)
             return ok
         if cmd["action"] in contact_flags.ACTIONS:

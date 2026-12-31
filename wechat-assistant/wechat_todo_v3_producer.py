@@ -74,9 +74,10 @@ def compose_snapshot(v2: Mapping, *, accounts=None, anchors=None, conversation_f
                 item.update(profile=profile,directions=profile.get("directions",[]),
                             classification=profile.get("classification","auto"),
                             similarPolicy=profile.get("similarPolicy"))
-                classification=effective_classification(item, item.get("messages",[]))
+                classification=item.get("classification") if item.get("classification") in ("promote","normal","important","auto") else "auto"
                 item["classification"]=classification
-                item["priority"]=_priority_for_classification(classification,item.get("priority"))
+                item["priority"]=_priority_for_classification(
+                    effective_classification(item, item.get("messages",[])), item.get("priority"))
             elif profile:
                 issues.append("profile_binding_mismatch")
         else:

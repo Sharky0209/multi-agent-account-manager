@@ -89,6 +89,12 @@ class PrivateDelivery(unittest.TestCase):
         # Before claim, after claim, and final readback only.
         self.assertEqual(refresh.call_count,3)
 
+    def test_async_receipt_skips_final_board_refresh(self):
+        refresh=Mock(side_effect=self.refresh)
+        result=phone_command.process(dict(self.cmd,asyncReceipt=True),None,home=self.home,refresh=refresh)
+        self.assertEqual(result["status"],"verified")
+        self.assertEqual(refresh.call_count,2)
+
     def test_original_a_exact_binding_and_readback(self):
         r=self.process(self.cmd)
         self.assertEqual(r["status"],"verified",r.get("reason"))
