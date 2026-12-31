@@ -179,6 +179,138 @@ dialog.wx-todo .wx-generator button[aria-pressed=true]{color:#301905;background:
 .wx-todo .wx-form article {padding:11px 0;border-bottom:1px solid var(--ui-rule)}
 .wx-todo .wx-form label :is(input,select,textarea) {margin-top:6px}
 .wx-todo .wx-form input[type=checkbox] {width:25px;height:25px;accent-color:var(--ui-link)}
+
+/* Tidal finish pass. One visual system for reading, decision and feedback. */
+:root[data-sharky-style="tidal-album"] dialog.wx-todo {
+  --sharky-canvas:#061827;
+  --sharky-panel:#0b2639e8;
+  --sharky-panel-raised:#123d50f2;
+  --sharky-line:#51e9f536;
+  --sharky-aqua:#6debf2;
+  --sharky-orange:#ff9745;
+  --sharky-gold:#ffd080;
+  background:linear-gradient(160deg,#071f32 0%,#04111d 78%);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header {
+  position:relative;
+  border-bottom:0;
+  padding-block:11px 13px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo header::after {
+  content:"";position:absolute;left:0;right:0;bottom:0;height:2px;
+  background:linear-gradient(90deg,transparent,var(--sharky-aqua) 18%,var(--sharky-orange) 66%,transparent);
+  opacity:.7;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-hint {
+  min-height:22px;padding:6px 10px;margin:5px 0 3px;border:1px solid transparent;
+  border-radius:9px;color:#b9e9ed;background:#06152266;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-tools {
+  padding:8px 0 6px;border-bottom:1px solid var(--sharky-line);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-tools .wx-pills button {
+  border-color:var(--sharky-line);background:linear-gradient(140deg,#103448dd,#082031dd);
+  box-shadow:inset 0 1px #d8fdff12,0 2px 8px #01091236;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-tools .wx-pills button[aria-pressed=true] {
+  color:#1d160e;border-color:#ffbd6c;background:linear-gradient(135deg,#ffd18b,#ff8c3d);
+  box-shadow:inset 0 1px #fff2c4aa,0 2px 0 #9b4518;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-filters {
+  padding:7px 1px 8px;gap:6px;border-top:1px dashed var(--sharky-line);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-filters button {
+  border:1px solid var(--sharky-line);border-radius:9px;background:#0b2a3ae8;color:#a8d7df;
+  min-height:40px;box-shadow:inset 0 1px #d8fdff0d;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-filters button[aria-pressed=true] {
+  color:#28170c;border-color:#ffb666;background:linear-gradient(135deg,#ffc879,#ff9140);
+  box-shadow:inset 0 1px #fff0c2aa,0 2px 0 #934016;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-row {
+  border-bottom-color:#51e9f524;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-open {
+  padding-block:14px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-row-actions button {
+  border-color:#51e9f540;background:#0b2a3ae8;color:#a8d7df;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-row-actions [data-todo="quick"] {
+  color:#271608;border-color:#ffb662;background:linear-gradient(135deg,#ffc776,#f1762c);
+  box-shadow:inset 0 1px #fff0c2aa,0 2px 0 #934016;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-context-summary {
+  border-color:#51e9f54a;background:linear-gradient(145deg,#10394ce8,#082033ee);
+  box-shadow:inset 0 1px #d8fdff13,0 6px 18px #01091242;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-context-summary b {color:var(--sharky-aqua)}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-context-summary small {border-top-color:#51e9f52e;color:#88c7d0}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-round {
+  color:var(--sharky-gold);font-family:var(--ui-display,var(--pixel,monospace));
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg>div {
+  border-color:#51e9f53d;background:linear-gradient(145deg,#12394ce8,#092337f0);
+  box-shadow:inset 0 1px #d8fdff12,0 4px 11px #010a1429;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-out>div {
+  border-color:#ffad675c;background:linear-gradient(145deg,#633820e8,#3d241ce8);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies {
+  border-top-color:#51e9f55a;background:linear-gradient(180deg,#061b2b88,#061523e8);
+  box-shadow:0 -7px 22px #01091255;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies .wx-choice {
+  border-color:#51e9f53d;background:linear-gradient(110deg,#103248ed,#0b263ae8);
+  box-shadow:inset 0 1px #d8fdff12,0 2px 8px #01091236;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies .wx-choice[aria-pressed=true] {
+  border-color:#ffac5d;background:linear-gradient(110deg,#ff8b3238,#0b2b3de8);
+  box-shadow:inset 3px 0 #ff9a43,inset 0 1px #fff2d61a;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-send-progress {
+  border-top-color:#ff9d5355;background:linear-gradient(145deg,#39251be8,#102638ed);
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-send-progress b {color:#ffc477}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-send-progress span {color:#acd7dc}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-send-progress button {
+  color:#8ce3eb;border-color:#51e9f545;background:#0b2a3ae8;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer {
+  border-top:1px solid #51e9f526;padding-top:9px;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer button {
+  border-color:#51e9f548;background:#0d2a3be0;color:#a9d8e4;
+}
+:root[data-sharky-style="tidal-album"] dialog.wx-todo footer .wx-primary:not(:disabled) {
+  border-color:#ffcb77;background:linear-gradient(135deg,#ffc777,#f47b2c);
+  box-shadow:inset 0 1px #fff3c777,0 3px 0 #a7471d;color:#21170d;
+}
+@media(prefers-reduced-motion:no-preference){
+  :root[data-sharky-style="tidal-album"] dialog.wx-todo .wx-send-progress b::after {
+    content:"";display:inline-block;width:5px;height:5px;margin-left:6px;border-radius:50%;
+    background:var(--sharky-orange);box-shadow:8px 0 var(--sharky-gold),16px 0 var(--sharky-aqua);
+    animation:sharky-send-lights 1s steps(3,end) infinite;
+  }
+  @keyframes sharky-send-lights { 0%{opacity:.35;transform:translateX(0)} 50%{opacity:1;transform:translateX(4px)} 100%{opacity:.35;transform:translateX(0)} }
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo {
+  --sharky-canvas:#edf8f7;--sharky-panel:#f7ffff;--sharky-panel-raised:#ffffff;
+  --sharky-line:#176d7540;--sharky-aqua:#087680;--sharky-orange:#b45118;--sharky-gold:#92551e;
+  --ui-bg:radial-gradient(ellipse 90% 28% at 10% 0%,#dbf2f1,transparent),linear-gradient(#f7ffff,#e8f5f5);
+  --ui-glass:linear-gradient(145deg,#ffffffed,#f2fbfbf2);--ui-ink:#153d47;--ui-muted:#4a6e76;
+  --ui-link:#087680;--ui-focus:#a44917;--ui-rule:#176d7530;--ui-selected:#d9f2ef;
+  --ui-signal:linear-gradient(135deg,#ffbe7f,#f18b48);
+  background:var(--ui-bg);color:var(--ui-ink);
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-context-summary,
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-replies .wx-choice {
+  background:linear-gradient(145deg,#ffffff,#effafa);border-color:#176d7530;box-shadow:0 4px 14px #0a48510e;
+}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-msg>div {background:#ffffffee;border-color:#176d7528;box-shadow:0 3px 12px #0a485112}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-out>div {background:#def4f0;border-color:#cf7d492d}
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-filters button,
+:root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo .wx-row-actions button {background:#f7ffff;border-color:#176d7530;color:#315c66}
 .wx-todo footer {padding:8px 0 0}
 .wx-todo footer button {flex:1;background:var(--ui-glass);border:1px solid var(--ui-rule)}
 .wx-todo footer .wx-primary:not(:disabled) {background:var(--ui-signal);color:var(--ui-on-signal);flex-grow:1.6;font-weight:700}
