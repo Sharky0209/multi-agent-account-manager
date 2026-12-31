@@ -704,15 +704,20 @@ def collect(db, *, resolve_missing=False, live=False, focus="", check_only=False
     scopes.update({key:raw["contactKey"] for key,raw in extras.items()})
     if resolve_missing:
         profiles.refresh_active(db, raw_messages)
+    def profile_for_item(key,item_version=None):
+        anchor=anchors.get(key) or extras.get(key)
+        return profiles.load_profile(db,scopes[key],item_version=item_version,
+                                     account=anchor.get("account") if anchor else None)
     result=compose_snapshot(data,accounts=accounts,anchors=anchors,conversation_for=raw_messages.get,
-        profile_for=lambda k:profiles.load_profile(db,scopes[k]),generator=offline_drafts,now=now)
+        profile_for=profile_for_item,generator=offline_drafts,now=now)
     if live:
         result["liveThreads"]=True
         if revision:
             result["liveRevision"]=revision
         result["issues"].extend(warnings)
     for key,raw in extras.items():
-        result["items"].append(live_threads.project(raw,profiles.load_profile(db,scopes[key])))
+        result["items"].append(live_threads.project(raw,profiles.load_profile(
+            db,scopes[key],item_version=raw.get("itemVersion"),account=raw.get("account"))))
     if result["counts"] is not None and live:
         result["counts"]={"total":len(result["items"]),
             "by_role":dict(Counter(i["accountRole"] for i in result["items"])),

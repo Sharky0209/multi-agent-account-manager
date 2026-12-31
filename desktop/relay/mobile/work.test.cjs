@@ -172,6 +172,39 @@ test('private confirmation requires paired identity, exact account, recipient an
   assert.equal(calls.length,2);
 });
 
+test('async single-contact command accepts immediately and publishes source-device receipt',async t=>{
+  const folder=workspace(t), calls=[];
+  const sourceA=path.join(folder,'source-a'), sourceB=path.join(folder,'source-b');
+  fs.mkdirSync(sourceA);fs.mkdirSync(sourceB);
+  const result={operationId:'async-op-1',action:'send',accountRole:'primary',rowKey:'primary:P1',
+    itemVersion:'v1',contactKey:'a'.repeat(32),status:'verified',reason:'delivery_verified'};
+  const adapter=require('./wechat-todo.cjs').createAdapter({folder,now:()=>1700000000000,
+    execute:async(script,body)=>{
+      calls.push([script,body]);
+      if(script==='session_paths.py')return [sourceA,sourceB];
+      assert.equal(script,'phone_command.py');
+      await new Promise(resolve=>setImmediate(resolve));
+      return result;
+    }});
+  const command={operationId:'async-op-1',action:'send',asyncReceipt:true,createdAtMs:1700000000000,
+    accountRole:'primary',rowKey:'primary:P1',itemVersion:'v1',contactKey:'a'.repeat(32),
+    confirmed:true,confirmedAccount:'acct',confirmedRecipient:'peer',bubbles:['fixture']};
+  const accepted=await adapter.command(command,'paired-device');
+  assert.equal(accepted.status,'accepted');
+  assert.equal(accepted.operationId,command.operationId);
+  assert.equal(calls.filter(x=>x[0]==='desktop_snapshot.py').length,0);
+  assert.equal((await adapter.receipt(command.operationId)).status,'pending');
+  assert.equal(calls.filter(x=>x[0]==='phone_command.py').length,1);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await adapter.receipt(command.operationId)).status,'verified');
+  assert.deepEqual((await adapter.events('',null,'other-device')).receipts,[]);
+  const event=await adapter.events('',null,'paired-device');
+  assert.equal(event.receipts.length,1);
+  assert.deepEqual(event.receipts[0],{operationId:command.operationId,action:'send',accountRole:'primary',
+    rowKey:'primary:P1',itemVersion:'v1',contactKey:'a'.repeat(32),status:'verified',
+    text_verified:true,sticker_verified:false});
+});
+
 test('only the paired phone can request v36 snapshots and a validated focus',async t=>{
   const focus='a'.repeat(32), route='wechat-todo/snapshot';
   const calls=[];

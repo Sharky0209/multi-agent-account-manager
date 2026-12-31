@@ -10,7 +10,8 @@ from contextlib import closing
 from pathlib import Path
 
 from wechat_todo_v3 import (CONTRACT, MUTATIONS, ROLES, PRIVATE, profile_summary,
-                            receipt, to_phone_snapshot, validate_command, version_of)
+                            effective_classification, receipt, to_phone_snapshot, validate_command, version_of,
+                            _priority_for_classification)
 
 ANCHOR = ("account","target","mid","stamp")
 
@@ -63,9 +64,19 @@ def compose_snapshot(v2: Mapping, *, accounts=None, anchors=None, conversation_f
                 item.update(context=history[-12:],contextComplete=supplied.get("contextComplete") is True)
             else:
                 issues.append("context_binding_mismatch")
-            profile = profile_for(key) if profile_for else None
+            profile = None
+            if profile_for:
+                try:
+                    profile = profile_for(key,item["item_version"])
+                except TypeError:
+                    profile = profile_for(key)
             if profile and profile.get("scope")==version_of(anchor["account"],anchor["target"]):
-                item.update(profile=profile,directions=profile.get("directions",[]))
+                item.update(profile=profile,directions=profile.get("directions",[]),
+                            classification=profile.get("classification","auto"),
+                            similarPolicy=profile.get("similarPolicy"))
+                classification=effective_classification(item, item.get("messages",[]))
+                item["classification"]=classification
+                item["priority"]=_priority_for_classification(classification,item.get("priority"))
             elif profile:
                 issues.append("profile_binding_mismatch")
         else:
@@ -167,9 +178,13 @@ class CommandGate:
                     if value.get(field):
                         result["receipt"][field]=value[field]
             if status=="verified":
-                for field in ("options","optionsVersion","profile","profileVersion","suggestionSource","attemptedRoutes"):
+                for field in ("options","optionsVersion","profile","profileVersion","suggestionSource",
+                              "attemptedRoutes","suggestionGeneratedAtMs","suggestionUsesMemory"):
                     if field in value:
                         result["receipt"][field]=value[field]
+            for field in ("text_verified","sticker_verified"):
+                if field in value and type(value[field]) is bool:
+                    result["receipt"][field]=value[field]
             return result
         except Exception:
             # Never issue a second attempt after an executor has been entered.

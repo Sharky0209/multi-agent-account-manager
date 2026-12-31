@@ -101,6 +101,13 @@ class PrivateDelivery(unittest.TestCase):
         self.assertNotIn("原始建议",json.dumps(r,ensure_ascii=False))
         self.assertEqual(self.process({"action":"receipt","operationId":self.cmd["operationId"]}),r)
 
+    def test_async_receipt_transport_flag_preserves_idempotent_intent(self):
+        first=self.process(dict(self.cmd,asyncReceipt=True))
+        second=self.process(self.cmd)
+        self.assertEqual(first["status"],"verified",first.get("reason"))
+        self.assertEqual(second,first)
+        self.assertEqual(len(self.calls),1)
+
     def test_confirmation_account_recipient_device_and_text(self):
         for edit in [dict(confirmed=False),dict(confirmedAccount="account-two"),dict(confirmedRecipient="other"),
                      dict(_confirmedDevice="other-device"),dict(itemVersion="changed"),dict(accountRole="secondary"),
@@ -335,11 +342,15 @@ class PrivateDelivery(unittest.TestCase):
         cmd=self.combo()
         result=self.process(cmd)
         self.assertEqual(result["reason"],"sticker_pending")
+        self.assertTrue(result["text_verified"])
+        self.assertFalse(result["sticker_verified"])
         self.assertEqual(self.process(cmd),result)
         self.assertEqual(len(self.calls),1)
         self.assertEqual(self.events.count("/api/media/send"),1)
         late=self.process({"action":"receipt","operationId":cmd["operationId"]})
         self.assertEqual(late["status"],"verified")
+        self.assertTrue(late["text_verified"])
+        self.assertTrue(late["sticker_verified"])
         self.assertEqual(len(self.calls),1)
         self.assertEqual(self.events.count("/api/media/send"),1)
         self.assertEqual(self.process(cmd),late)

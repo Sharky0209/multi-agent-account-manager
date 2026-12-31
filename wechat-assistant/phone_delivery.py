@@ -298,8 +298,12 @@ def reconcile(path,receipt,db):
 
 
 def deliver(cmd,raw,db,item,device_id,log_path):
-    def result(status,reason):
-        return {"status":status,"reason":reason}
+    sticker_verified=False
+    def result(status,reason,*,text_verified=None):
+        if text_verified is None:
+            text_verified=bool(parts)
+        return {"status":status,"reason":reason,"text_verified":bool(text_verified),
+                "sticker_verified":bool(sticker_verified)}
     def stopped(reason):
         return result("unknown","partial_delivery") if parts else result("unavailable",reason)
 
@@ -396,13 +400,14 @@ def deliver(cmd,raw,db,item,device_id,log_path):
                     return result("unknown","sticker_pending")
                 if not sticker:
                     return result("unknown","sticker_failed" if sticker is False else "sticker_pending")
+                sticker_verified=True
                 receipt["sticker"]=sticker
                 receipt["mediaRecord"]=prepared[2]
             if not _finish(cmd,raw,receipt,db,item):
                 return result("unknown","readback_required")
             if proactive:
-                return {"status":"verified","reason":"delivery_verified","evidence":receipt}
-            return {"status":"verified","reason":"delivery_verified","evidence":receipt,"ledgerId":raw["id"]}
+                return result("verified","delivery_verified") | {"evidence":receipt}
+            return result("verified","delivery_verified") | {"evidence":receipt,"ledgerId":raw["id"]}
     except (OSError,RuntimeError,ValueError,KeyError,sqlite3.Error):
         return result("unknown","partial_delivery" if parts else "readback_required")
 

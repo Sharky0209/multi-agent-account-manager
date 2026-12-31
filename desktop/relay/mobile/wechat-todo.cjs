@@ -30,7 +30,8 @@ function run(script, payload, options={}) {
   });
 }
 function createAdapter({folder=data,execute=run,now=Date.now}={}) {
-  const pending=new Map(),events=require('./source-events.cjs').sourceEvents(()=>execute('session_paths.py',{}),undefined,folder);
+  const pending=new Map(), inflight=new Map(), eventReceipts=[];
+  const events=require('./source-events.cjs').sourceEvents(()=>execute('session_paths.py',{}),undefined,folder);
   let published,priorFocus;
   async function read(file) {
     const raw=await fs.readFile(file,'utf8');
@@ -72,9 +73,68 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
     if(cmd.action!=='receipt' && ['rowKey','accountRole','itemVersion','action'].some(k=>cmd[k]!==result[k]))throw failure();
     return result;
   }
+  function eventReceipt(command,result){
+    const status=result?.status;
+    const send=command.action==='send'||command.action==='proactive';
+    const sticker=typeof command.stickerId==='string' && command.stickerId.length>0;
+    const out={operationId:command.operationId,action:command.action,
+      accountRole:command.accountRole,rowKey:command.rowKey,itemVersion:command.itemVersion,
+      status,text_verified:typeof result?.text_verified==='boolean'?result.text_verified:(send&&status==='verified'),
+      sticker_verified:typeof result?.sticker_verified==='boolean'?result.sticker_verified:(sticker&&status==='verified')};
+    if(typeof command.contactKey==='string')out.contactKey=command.contactKey;
+    if(status!=='verified' && result?.reason)out.reason=result.reason;
+    return out;
+  }
+  function publishReceipt(command,result,deviceId){
+    const receipt=eventReceipt(command,result);
+    eventReceipts.push({deviceId,receipt});
+    events.change();
+    return receipt;
+  }
+  function intentOf(command){
+    const clean={};
+    for(const key of Object.keys(command).filter(key=>key!=='asyncReceipt'&&key!=='_confirmedDevice').sort())
+      clean[key]=command[key];
+    const stable=value=>Array.isArray(value)?value.map(stable):value&&typeof value==='object'?
+      Object.fromEntries(Object.keys(value).sort().map(key=>[key,stable(value[key])])):value;
+    return JSON.stringify(stable(clean));
+  }
+  function accepted(command,deviceId){
+    const prior=inflight.get(command.operationId);
+    if(prior){
+      if(prior.intent!==intentOf(command))throw failure(409);
+      return prior.accepted;
+    }
+    const acceptedResult={status:'accepted',operationId:command.operationId,action:command.action,
+      accountRole:command.accountRole,rowKey:command.rowKey,itemVersion:command.itemVersion,
+      receiptStatus:'pending'};
+    if(typeof command.contactKey==='string')acceptedResult.contactKey=command.contactKey;
+    const entry={intent:intentOf(command),accepted:acceptedResult,deviceId};
+    inflight.set(command.operationId,entry);
+    Promise.resolve().then(()=>execute('phone_command.py',command)).then(result=>{
+      if(!result || result.operationId!==command.operationId ||
+          !['verified','rejected','unavailable','stale','unknown'].includes(result.status))
+        result={operationId:command.operationId,status:'unknown',reason:'local_readback_required'};
+      if(result.status==='verified')events.change();
+      entry.result=result;
+      publishReceipt(command,result,deviceId);
+    }).catch(()=>{
+      entry.result={operationId:command.operationId,status:'unknown',reason:'local_readback_required'};
+      publishReceipt(command,entry.result,deviceId);
+    });
+    return acceptedResult;
+  }
+  async function eventWait(cursor,response,deviceId){
+    const event=await events.wait(cursor,response);
+    const receipts=[];
+    for(let i=eventReceipts.length-1;i>=0;i--){
+      if(eventReceipts[i].deviceId===deviceId){receipts.unshift(eventReceipts[i].receipt);eventReceipts.splice(i,1);}
+    }
+    return {...event,receipts};
+  }
   return {
     snapshot,
-    events:events.wait,
+    events:eventWait,
     async contact(body){
       const result=await execute('contact_reply.py',body);
       if(result?.ok!==true)throw failure(result?.error==='conflict'?409:400);
@@ -89,12 +149,30 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
         throw failure();
       return {ok:true,enabled,listener,overrideCount,epoch,operationId};
     },
-    receipt:operationId=>request({action:'receipt',operationId}),
+    receipt:async operationId=>{
+      const entry=inflight.get(operationId);
+      if(entry?.result)return entry.result;
+      if(entry)return {...entry.accepted,status:'pending',reason:'processing'};
+      return request({action:'receipt',operationId});
+    },
     async command(cmd,deviceId) {
       if(!cmd||Array.isArray(cmd)||!['regenerate','profile','send','ignore','defer','resume','pin','continuous','proactive'].includes(cmd.action))throw failure(400);
       if(!Number.isSafeInteger(cmd.createdAtMs)||Math.abs(cmd.createdAtMs-now())>120000)throw failure(409);
+      if(inflight.has(cmd.operationId))return accepted({...cmd,_confirmedDevice:deviceId},deviceId);
       const bound=typeof cmd.contactKey==='string'&&/^[a-f0-9]{32}$/.test(cmd.contactKey);
       if(['pin','continuous','proactive'].includes(cmd.action)&&!bound)throw failure(400);
+      // asyncReceipt is a transport hint for the confirmed single-contact send.
+      // The Python gate remains the source of truth and performs all binding and
+      // readback checks in the detached invocation.
+      if(cmd.asyncReceipt===true && (cmd.action==='send'||cmd.action==='proactive')){
+        if(!bound)throw failure(400);
+        if(typeof deviceId!=='string'||!/^[A-Za-z0-9_-]{8,100}$/.test(deviceId)||
+            cmd.confirmed!==true || !cmd.accountRole || !cmd.rowKey || !cmd.itemVersion ||
+            !cmd.confirmedAccount || !cmd.confirmedRecipient || !Array.isArray(cmd.bubbles))
+          throw failure(403);
+        if(cmd.action==='proactive'&&cmd.proactiveConfirmed!==true)throw failure(403);
+        return accepted({...cmd,_confirmedDevice:deviceId},deviceId);
+      }
       const s=await snapshot(deviceId,bound?{v:36,focus:cmd.contactKey}:{});
       if(!Array.isArray(s.enabledActions)||!s.enabledActions.includes(cmd.action))throw failure(403);
       const rows=s.items.filter(x=>x.rowKey===cmd.rowKey);

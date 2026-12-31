@@ -233,9 +233,19 @@ async function subscribe(){
   try{
     while(!document.hidden){
       try{
-        const event=await remote<{cursor:string;changed:boolean}>("events",{cursor});
+        const event=await remote<{cursor:string;changed:boolean;receipts?:Receipt[]}>("events",{cursor});
         if(!event||typeof event.changed!=="boolean"||!/^[a-f0-9-]{36}$/.test(event.cursor))throw Error("事件响应无效");
         if(document.hidden)break;
+        for(const receipt of event.receipts||[]){
+          const op=user.log.find(item=>item.operationId===receipt.operationId);
+          if(op&&unresolved(op)){
+            await finish(op,receipt);
+            if(op.status==="verified"&&sending(op.action)&&sameCard(op)){
+              key="";pane="list";message="发送结果已确认";
+            }
+            repaint();
+          }
+        }
         if(event.changed||!snapshot||!live||Date.now()-snapshot.sourceAtMs>=35000){
           wakePending=true;drainWake();
         }
@@ -929,6 +939,7 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
     if(count)command.bubbleCount=count;
     if(r.state==="continuous")command.chatIntent=chatIntent;
   }
+  if(sending(action))command.asyncReceipt=true;
   const before=visibleItems(),index=before.findIndex(i=>keyOf(i)===key);
   const next=before.slice(index+1).concat(before.slice(0,index)).find(i=>awaitingReply(i)&&!blocked(i));
   busy=true;pending=undefined;
@@ -952,7 +963,9 @@ async function submit(r:Item,action:Action,data:Record<string,unknown>,route=rep
         const code=String(e).match(/HTTP (400|403|409|413|429)$/)?.[1];
         result=code?{...op,status:code==="409"?"stale":"rejected"}:undefined;
       }
-      await finish(op,result);
+      if((result as unknown as {status?:string}|undefined)?.status==="accepted"){
+        op.status="unknown";op.inFlight=true;message="正在发送，结果会自动更新";await save();watchReceipt(op);repaint();
+      }else await finish(op,result);
     }
   }finally{
     busy=false;repaint();

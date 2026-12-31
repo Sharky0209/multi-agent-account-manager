@@ -114,4 +114,11 @@ def project(ledger, db, state, accounts, items, raw_messages, scopes, now):
                 item.update(assistantOptions=original, assistantOptionsVersion=version)
             item["options"] = body["options"] if isinstance(body, dict) else body
             item["suggestionSource"] = body.get("suggestionSource", "unknown") if isinstance(body, dict) else "unknown"
+            if isinstance(body, dict):
+                generated=body.get("suggestionGeneratedAtMs")
+                uses_memory=body.get("suggestionUsesMemory")
+                if type(generated) is int and generated > 0:
+                    item["suggestionGeneratedAtMs"] = generated
+                if type(uses_memory) is bool:
+                    item["suggestionUsesMemory"] = uses_memory
             item["optionsVersion"] = saved["options_version"]

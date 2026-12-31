@@ -30,6 +30,7 @@ VALID_DIRECTIONS = (
     "追问推进", "答应下来", "委婉拒绝", "拖延一下", "换个话题", "带表情包感",
 )
 ACTIONS = {"send", "ignore", "defer", "resume", "regenerate", "profile", "pin", "continuous", "proactive"}
+CLASSIFICATIONS = frozenset(("promote", "normal", "important", "auto"))
 ROLES = ("primary", "secondary")
 MUTATIONS = {"send", "ignore", "defer", "resume", "pin", "continuous", "proactive"}
 MEDIA_LABELS = {"image": "[图片]", "voice": "[语音·未转写]", "video": "[视频·未解析]",
@@ -156,7 +157,7 @@ def account_cards(accounts: Sequence[Mapping[str, Any]] | None) -> list[dict[str
 
 def is_promotion(messages):
     """Demote outbound pitches from a seller, never a customer's own request."""
-    if not messages or any(m["kind"]!="text" or m.get("masked") for m in messages):
+    if not messages or any(m.get("kind")!="text" or m.get("masked") for m in messages):
         return False
     body=" ".join(m["text"] for m in messages)
     if re.search(r"救命|急救|出血|不舒服|疼痛|红肿|过敏|发烧|术后|投诉|退款|退费|取消预约|"
@@ -290,6 +291,34 @@ class ReplyGenerator:
         return options
 
 
+def effective_classification(row: Mapping[str, Any] | None, messages: Sequence[Mapping[str, Any]] = ()) -> str:
+    """Resolve a current-turn classification from explicit policy or content only.
+
+    Contact names, nicknames and titles are deliberately excluded from this
+    decision. ``auto`` removes an explicit override and returns to the
+    promotion detector.
+    """
+    raw = row or {}
+    value = raw.get("classification") or raw.get("similarPolicy") or "auto"
+    if value not in CLASSIFICATIONS:
+        value = "auto"
+    if value == "auto":
+        return "promote" if is_promotion(messages) else "normal"
+    return value
+
+
+def _priority_for_classification(classification: str, previous: Any = None) -> dict[str, Any] | None:
+    if classification == "promote":
+        return {"code": 3, "label": "推广"}
+    if classification == "important":
+        return {"code": 4, "label": "重要"}
+    if classification == "normal":
+        if isinstance(previous, Mapping) and isinstance(previous.get("code"), int):
+            return dict(previous)
+        return {"code": 2, "label": "普通"}
+    return previous if isinstance(previous, Mapping) else None
+
+
 def profile_summary(profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
     if not isinstance(profile, Mapping):
         return None
@@ -306,7 +335,9 @@ def profile_summary(profile: Mapping[str, Any] | None) -> dict[str, Any] | None:
             "memoryCleared":profile.get("memoryCleared") is True,
             "updatedAtMs":max(0,int(profile.get("updatedAtMs") or 0)),
             "memorySources":clean_list("memorySources"),
-            "sampleCount":max(0,int(profile.get("sampleCount") or 0))}
+            "sampleCount":max(0,int(profile.get("sampleCount") or 0)),
+            **({"classification":profile["classification"]} if profile.get("classification") in CLASSIFICATIONS else {}),
+            **({"similarPolicy":profile["similarPolicy"]} if profile.get("similarPolicy") in CLASSIFICATIONS else {})}
 
 
 def sticker_allowed(profile: Mapping[str, Any] | None, last_sent_at: Any, *, now: int | None = None,
@@ -356,17 +387,27 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
         context = normalize_messages(row.get("context")) if row.get("_bound") else []
         if messages and context:
             messages[0]["gapBefore"]=messages[0]["atMs"]-context[-1]["atMs"]>=3600000
-        promotion = row.get("manual_priority") is None and is_promotion(messages)
+        profile = profile_summary(row.get("profile")) if row.get("_bound") else None
+        policy_row = {**row, **(profile or {})}
+        classification = effective_classification(policy_row, messages)
+        promotion = classification == "promote"
         complete = bool(messages and len(messages)==len(row.get("messages") or [])
                         and not any(m.get("masked") or m["text"]=="[内容暂不可读]" for m in messages))
-        profile = profile_summary(row.get("profile")) if row.get("_bound") else None
         opts = []
-        if complete and status == "complete" and row.get("state") == "open":
+        suggestion_generated_ms = None
+        suggestion_uses_memory = None
+        if complete and status == "complete" and row.get("state") == "open" and classification != "promote":
             opts, error = build_options(generator=generator, account_role=role,target_key=key,
                 messages=messages,context=context,profile=profile,
                 previous_text=messages[-1]["text"],previous_own=row.get("previous_own",[]))
             if error:
                 issues.append(error)
+            elif opts:
+                suggestion_generated_ms = time.time_ns() // 1_000_000
+                suggestion_uses_memory = bool(profile and not profile.get("memoryPaused")
+                                              and not profile.get("memoryCleared")
+                                              and (profile.get("memory") or profile.get("style")
+                                                   or profile.get("intimacy")))
         item = {"rowKey":key,"p":int(row["display_id"][1:]) if re.fullmatch(r"P\d+",row.get("display_id","")) else None,
                 "accountRole":role,"displayName":_private_text(row.get("display_name"),32)[0] or None,
                 "topic":_private_text(row.get("topic"),64)[0] or "待复核","topicMasked":bool(row.get("topic_masked")),
@@ -376,6 +417,8 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
                 "itemVersion":row.get("item_version"),"messages":messages,"messagesComplete":complete,
                 "bindingComplete":bool(row.get("_bound")),
                 "context":context,"contextComplete":row.get("contextComplete") is True,
+                "classification":classification,
+                "similarPolicy":profile.get("similarPolicy") if profile else None,
                 "promotion":promotion,
                 "suggestionSource":(generator.selected if isinstance(generator,ReplyGenerator) else "rules") if opts else "none",
                 "options":opts,"optionsVersion":version_of(row.get("item_version"),opts) if opts else None,
@@ -386,8 +429,16 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
         avatar=_preview(row.get("avatar")) if row.get("_bound") else None
         if avatar:
             item["avatar"]=avatar
-        if promotion:
-            item.update(priority={"code":3,"label":"推广"},topic="活动推广")
+        if suggestion_generated_ms is not None:
+            item["suggestionGeneratedAtMs"] = suggestion_generated_ms
+            item["suggestionUsesMemory"] = bool(suggestion_uses_memory)
+        effective_priority = _priority_for_classification(classification, row.get("priority"))
+        if effective_priority is not None:
+            item["priority"] = effective_priority
+        if classification == "promote":
+            item.update(topic="活动推广")
+        elif classification == "important":
+            item.update(topic="重要待办")
         out.append(item)
     out.sort(key=lambda item:item["promotion"])
     counts = None if status == "read_failed" else {"total":len(out),
@@ -565,6 +616,19 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
                     any(not isinstance(x,str) or not x.strip() or len(x)>180 or PRIVATE.search(x) for x in memory)):
                 return fail("invalid_memory")
             result["memory"]=[x.strip() for x in memory]
+        has_policy = "classification" in command or "similarPolicy" in command
+        for field in ("classification", "similarPolicy"):
+            if field in command:
+                value=command[field]
+                if not isinstance(value,str) or value not in CLASSIFICATIONS:
+                    return fail("invalid_profile")
+                result[field]=value
+        if has_policy:
+            contact=command.get("contactKey")
+            if (not scoped or not isinstance(contact,str) or not re.fullmatch(r"[a-f0-9]{32}",contact)
+                    or contact!=item.get("contactKey")):
+                return fail("contact_binding_changed","stale")
+            result["contactKey"]=contact
         for flag in ("memoryPaused","memoryCleared","resetStyle"):
             if flag in command:
                 if type(command[flag]) is not bool:
@@ -575,7 +639,9 @@ def validate_command(command: Mapping[str, Any], snapshot: Mapping[str, Any], *,
             if type(restore) is not int or not 1<=restore<version:
                 return fail("invalid_restore_version")
             result["restoreVersion"]=restore
-        if not any(field in result for field in ("style","intimacy","stickerFrequency","memory","memoryPaused","memoryCleared","resetStyle","restoreVersion")):
+        if not any(field in result for field in ("style","intimacy","stickerFrequency","memory",
+                                                 "memoryPaused","memoryCleared","resetStyle",
+                                                 "restoreVersion","classification","similarPolicy")):
             return fail("missing_profile")
     return {"ok":True,"status":"prepared","reason":"validated",**result}
 

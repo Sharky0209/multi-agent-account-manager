@@ -20,6 +20,12 @@ from wechat_todo_v3_producer import CommandGate
 
 
 def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
+    # ``asyncReceipt`` is transport metadata owned by the paired-device gateway.
+    # Excluding it from the command intent keeps retries idempotent when a client
+    # switches between the immediate and accepted response paths.  The confirmed
+    # device binding remains in the command for phone_delivery.
+    command=dict(command or {})
+    command.pop("asyncReceipt",None)
     operation=command.get("operationId")
     if not isinstance(operation,str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,100}",operation):
         return {"operationId":None,"status":"rejected","reason":"invalid_operation"}
@@ -89,7 +95,10 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                 refresh(db)
             return result
         if cmd["action"]=="profile":
-            profile=profiles.edit_profile(db,scope,cmd)
+            bound_raw=raw.get(key) or {}
+            profile=profiles.edit_profile(db,scope,cmd,
+                                          account=bound_raw.get("account"),
+                                          target=bound_raw.get("target"))
             if profile is None:
                 return {"status":"stale","reason":"profile_changed"}
             updated=refresh(db)[0]
@@ -135,7 +144,14 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
         if row["profile"]["version"]!=profile["version"] or (row["optionsVersion"]!=item["optionsVersion"] and not row.get("autoFilled")):
             return {"status":"stale","reason":"suggestions_changed"}
         opt_version=version_of(cmd["itemVersion"],options,operation)
-        body={"options":options,"suggestionSource":source}
+        generated_ms=time.time_ns()//1_000_000
+        suggestion_uses_memory=bool(use_memory and not profile.get("memoryPaused")
+                                    and not profile.get("memoryCleared")
+                                    and (profile.get("memory") or profile.get("style")
+                                         or profile.get("intimacy")))
+        body={"options":options,"suggestionSource":source,
+              "suggestionGeneratedAtMs":generated_ms,
+              "suggestionUsesMemory":suggestion_uses_memory}
         with db:
             db.execute("BEGIN IMMEDIATE")
             if profiles.load_profile(db,scope)["version"]!=profile["version"]:
@@ -152,7 +168,9 @@ def process(command,db,*,home=ds.HOME,refresh=ds.refresh,model=None):
                 or row.get("suggestionSource")!=source):
             return {"status":"unknown","reason":"suggestions_readback_required"}
         return {"status":"verified","reason":"new_suggestions","optionsVersion":opt_version,"options":options,
-                "suggestionSource":source,"attemptedRoutes":attempted}
+                "suggestionSource":source,"attemptedRoutes":attempted,
+                "suggestionGeneratedAtMs":generated_ms,
+                "suggestionUsesMemory":suggestion_uses_memory}
 
     def verify(cmd,value):
         if cmd["action"] in ("send","proactive"):

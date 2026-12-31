@@ -25,6 +25,24 @@ COMMITMENT = re.compile(r"我(等下|回去|明天|下周|稍后|晚点|一会|�
 PREFERENCE = re.compile(r"我(更喜欢|喜欢|不喜欢|讨厌|不吃|不喝|不想|不太喜欢)(.{1,14}?)(?:[，。！？,!?；;]|$)")
 CATEGORIES = {"fact":"事实","preference":"偏好","plan":"约定","relationship":"关系","person_reference":"称呼"}
 ALGORITHM = "dialogue-v3.2"
+CLASSIFICATIONS = frozenset(("promote", "normal", "important", "auto"))
+
+
+def _policy_tables(db):
+    db.executescript("""
+        CREATE TABLE IF NOT EXISTS profile_policies (
+          scope TEXT NOT NULL, item_version TEXT NOT NULL,
+          classification TEXT, similar_policy TEXT, updated INTEGER NOT NULL,
+          PRIMARY KEY(scope,item_version));
+        CREATE TABLE IF NOT EXISTS account_similar_policies (
+          account TEXT PRIMARY KEY, policy TEXT NOT NULL, updated INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS profile_scope_bindings (
+          scope TEXT PRIMARY KEY, account TEXT NOT NULL, target TEXT NOT NULL, updated INTEGER NOT NULL);
+    """)
+
+
+def _valid_policy(value):
+    return value if value in CLASSIFICATIONS else None
 
 
 def connect(path: Path):
@@ -52,33 +70,57 @@ def connect(path: Path):
           profile_version INTEGER NOT NULL, body TEXT NOT NULL, created INTEGER NOT NULL,
           PRIMARY KEY(scope,item_version,options_version));
     """)
+    _policy_tables(db)
     return db
 
 
-def load_profile(db,scope):
+def load_profile(db,scope, item_version=None, account=None):
     row=db.execute("SELECT value,manual,version,updated FROM profiles WHERE scope=?",(scope,)).fetchone()
-    p=json.loads(row["value"]) if row else {}
-    # Keep dates legible without matching the private phone-number pattern.
+    derived=json.loads(row["value"]) if row else {}
+    manual_payload=json.loads(row["manual"]) if row else {}
+    p=dict(derived)
+    # Phone evidence is derived, while manual fields always win over it.
     phone=p.get("phoneStyle")
-    if phone:
-        p["sampleCount"]=int(p.get("sampleCount",0))+phone["samples"]
-        p["style"]="。".join(filter(None,(phone["style"],p.get("style") if p.get("sampleCount",0)>phone["samples"] else "")))
-        p["evidence"]=[f"手机亲自编写并核验 {phone['samples']} 条，最近 {_date(phone['last'])}"]+p.get("evidence",[])
-    if row:
-        p.update(json.loads(row["manual"]))
-    p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
-                 for m in ([] if p.get("memoryCleared") else p.get("memory",[])) if isinstance(m,str)]
-    row_keys=set(row.keys()) if row else set()
-    manual_payload=json.loads(row["manual"]) if row and "manual" in row_keys else {}
-    p["updatedAtMs"]=(int(row["updated"])*1000 if row and "updated" in row_keys and row["updated"] else 0)
+    if isinstance(phone,dict):
+        phone_samples=max(0,int(phone.get("samples") or 0))
+        p["sampleCount"]=max(0,int(p.get("sampleCount") or 0))+phone_samples
+        phone_style=str(phone.get("style") or "")
+        if phone_style:
+            p["style"]="。".join(filter(None,(phone_style,p.get("style") or "")))
+        if phone.get("last"):
+            p["evidence"]=[f"手机亲自编写并核验 {phone_samples} 条，最近 {_date(phone['last'])}"]+list(p.get("evidence") or [])
+    p.update(manual_payload)
+    raw_memory=p.get("memory") if isinstance(p.get("memory"),list) else []
+    if p.get("memoryCleared") is True:
+        p["memory"]=[]
+    else:
+        p["memory"]=[re.sub(r"^(\d{4})-(\d{2})-(\d{2}) · ",r"\1年\2月\3日 · ",m)
+                      for m in raw_memory if isinstance(m,str)]
+    p["updatedAtMs"]=(int(row["updated"])*1000 if row and row["updated"] else 0)
     p["memorySources"]=(
-        (["user_edit"] if any(k in manual_payload for k in ("style","intimacy","memoryPaused","memoryCleared")) else [])
+        (["user_edit"] if any(k in manual_payload for k in
+                              ("style","intimacy","stickerFrequency","memory",
+                               "memoryPaused","memoryCleared","resetStyle")) else [])
         + (["verified_contact_messages"] if p.get("verifiedHints") else [])
-        + (["conversation_profile"] if p.get("sampleCount") or p.get("incomingCount") else [])
+        + (["conversation_profile"] if p.get("sampleCount") or p.get("incomingCount") or p.get("phoneStyle") else [])
     )
     p.update(scope=scope,version=row["version"] if row else 0)
     p["directions"]=[x[0] for x in db.execute(
         "SELECT direction FROM preferences WHERE scope=? ORDER BY uses DESC,direction",(scope,))]
+    if item_version:
+        policy=db.execute("""SELECT classification,similar_policy FROM profile_policies
+                            WHERE scope=? AND item_version=?""",(scope,item_version)).fetchone()
+        classification=_valid_policy(policy["classification"]) if policy else None
+        similar=_valid_policy(policy["similar_policy"]) if policy else None
+        if account and similar is None:
+            row2=db.execute("SELECT policy FROM account_similar_policies WHERE account=?",(account,)).fetchone()
+            similar=_valid_policy(row2[0]) if row2 else None
+        if classification is None:
+            classification=similar
+        if classification is not None:
+            p["classification"]=classification
+        if similar is not None:
+            p["similarPolicy"]=similar
     return p
 
 
@@ -90,7 +132,8 @@ def store(db,scope,generation,derived,manual,version):
     db.execute("INSERT OR REPLACE INTO profiles VALUES(?,?,?,?,?,?)",(scope,generation,version,data,overrides,now))
 
 
-def edit_profile(db,scope,command):
+def edit_profile(db,scope,command,*,account=None,target=None):
+    _policy_tables(db)
     with db:
         db.execute("BEGIN IMMEDIATE")
         prior=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
@@ -98,6 +141,9 @@ def edit_profile(db,scope,command):
             return None
         derived=json.loads(prior["value"]) if prior else {}
         manual=json.loads(prior["manual"]) if prior else {}
+        if account and target:
+            db.execute("INSERT OR REPLACE INTO profile_scope_bindings VALUES(?,?,?,?)",
+                       (scope,account,target,int(time.time()*1000)))
         if command.get("restoreVersion") is not None:
             old=db.execute("SELECT * FROM profile_versions WHERE scope=? AND version=?",
                            (scope,command["restoreVersion"])).fetchone()
@@ -117,12 +163,40 @@ def edit_profile(db,scope,command):
                         manual.pop(key,None)
             if "memory" in command:
                 manual["memory"]=list(command["memory"])
+            if command.get("memoryCleared") is True:
+                # This is a new learning epoch. The cutoff prevents a later
+                # rebuild from reviving summaries produced before the clear.
+                manual["memoryCleared"]=True
+                manual["memoryResetAtMs"]=int(time.time()*1000)
+                manual.pop("memory",None)
+                derived["memory"]=[]
             if command.get("resetStyle") is True:
                 manual.pop("style",None)
-            if command.get("memoryCleared") is True:
-                derived["memory"]=[]
-        store(db,scope,prior["generation"] if prior else "",derived,manual,command["profileVersion"]+1)
-    return profile_summary(load_profile(db,scope))
+                manual["resetStyle"]=True
+                derived["style"]=""
+                derived.pop("phoneStyle",None)
+            elif "resetStyle" in command and command["resetStyle"] is False:
+                manual.pop("resetStyle",None)
+            if command.get("memoryCleared") is False:
+                manual.pop("memoryCleared",None)
+            if command.get("memoryPaused") is False:
+                manual.pop("memoryPaused",None)
+        next_version=command["profileVersion"]+1
+        store(db,scope,prior["generation"] if prior else "",derived,manual,next_version)
+        item_version=command.get("itemVersion")
+        classification=_valid_policy(command.get("classification"))
+        similar=_valid_policy(command.get("similarPolicy"))
+        if item_version and (classification is not None or similar is not None):
+            old_policy=db.execute("""SELECT classification,similar_policy FROM profile_policies
+                                  WHERE scope=? AND item_version=?""",(scope,item_version)).fetchone()
+            saved_classification=classification if classification is not None else (old_policy[0] if old_policy else None)
+            saved_similar=similar if similar is not None else (old_policy[1] if old_policy else None)
+            db.execute("INSERT OR REPLACE INTO profile_policies VALUES(?,?,?,?,?)",
+                       (scope,item_version,saved_classification,saved_similar,int(time.time()*1000)))
+            if similar is not None and account:
+                db.execute("INSERT OR REPLACE INTO account_similar_policies VALUES(?,?,?)",
+                           (account,similar,int(time.time()*1000)))
+    return profile_summary(load_profile(db,scope,item_version=command.get("itemVersion"),account=account))
 
 
 def _date(stamp):
@@ -133,12 +207,12 @@ def _top(counts):
     return "、".join(k for k,n in counts.most_common(5) if n>=2)
 
 
-def _verified_hints(canonical,memory,account,target,now):
+def _verified_hints(canonical,memory,account,target,now,cutoff=0):
     """Read only explicit, active peer statements with one exact native source."""
     rows=memory.execute("""SELECT value,source_time,source_sort_seq,source_local_id FROM memory_items
         WHERE target_id=? AND status='active' AND source_role='contact' AND explicitness='explicit'
           AND (expires_at IS NULL OR expires_at>?) AND source_time BETWEEN ? AND ?
-        ORDER BY source_time DESC, source_sort_seq DESC LIMIT 12""",(target,now,now-180*86400,now))
+        ORDER BY source_time DESC, source_sort_seq DESC LIMIT 12""",(target,now,max(now-180*86400, int(cutoff or 0)),now))
     seen=set()
     hints=[]
     for raw,stamp,seq,local in rows:
@@ -161,7 +235,7 @@ def _verified_hints(canonical,memory,account,target,now):
 
 
 def analyse(canonical, memory, account, target, now, known_auto, curated, machine_filter, scene_of,
-            *, phone_ids=frozenset(), suggestions=()):
+            *, phone_ids=frozenset(), suggestions=(), memory_cutoff=0):
     """Reselect by account + peer, ordered native IDs and exact text. No nickname join."""
     examples={(r["sort_seq"],r["local_id"],r["create_time"]): r["text"]
               for r in memory.execute("SELECT * FROM reply_examples WHERE target_id=?",(target,))}
@@ -205,11 +279,11 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
             if title:
                 their_titles[title[1]]+=1
             for label,pattern in TOPICS.items():
-                if re.search(pattern,text):
+                if stamp >= int(memory_cutoff or 0) and re.search(pattern,text):
                     topics[label]+=1
                     recent_topics[label]=stamp
             match=PREFERENCE.search(text)
-            if match and now-stamp<=180*86400 and not re.search(r"吗|么|[？?]|如果|假如",text):
+            if stamp >= int(memory_cutoff or 0) and match and now-stamp<=180*86400 and not re.search(r"吗|么|[？?]|如果|假如",text):
                 pref.pop(match[2],None)
                 pref[match[2]]={"kind":"偏好线索","label":match[1]+match[2],"at":stamp,
                                 "sourceId":msg["local_id"],"role":"peer"}
@@ -240,7 +314,7 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
             human+=1
             if 4<=len(text)<=36 and not re.search(r"\d",text):
                 examples_kept.append({"text":text,"at":stamp,"sourceId":msg["local_id"],"role":"self"})
-            if COMMITMENT.search(text) and 0<=now-stamp<=14*86400:
+            if stamp >= int(memory_cutoff or 0) and COMMITMENT.search(text) and 0<=now-stamp<=14*86400:
                 commitments.append({"kind":"待核实承诺","at":stamp,"sourceId":msg["local_id"],"role":"self"})
             if recent_in and 0<=stamp-recent_in[1]<=3600:
                 scene=scene_of(recent_in[0])
@@ -282,7 +356,7 @@ def analyse(canonical, memory, account, target, now, known_auto, curated, machin
         else:
             intimacy="日常往来，保持自然"
     recent=sorted((k for k in recent_topics if now-recent_topics[k]<=90*86400),key=recent_topics.get,reverse=True)[:3]
-    verified=_verified_hints(canonical,memory,account,target,now)
+    verified=_verified_hints(canonical,memory,account,target,now,memory_cutoff)
     summary=[hint["label"] for hint in verified]
     summary.extend(f"{_date(recent_topics[k])} · {k}" for k in recent)
     if commitments:
@@ -333,7 +407,7 @@ def record_delivery(db,raw,cmd,proof):
             proposed={"".join(text.split()) for text in proposed}
             custom=(cmd.get("choice")=="D" and cmd.get("draftOrigin")!="brain" and "".join("".join(cmd["bubbles"]).split()) not in proposed)
             current_profile=load_profile(db,scope)
-            learning_allowed=not current_profile.get("memoryPaused") and not current_profile.get("memoryCleared")
+            learning_allowed=not current_profile.get("memoryPaused")
             inserted=0
             for i,part in enumerate(parts):
                 seq,local_id=map(int,str(part["messageId"]).split(":"))
@@ -431,7 +505,7 @@ def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay
         generation=_generation(db,canonical,memory,account,target,specialized,now)
         prior=db.execute("SELECT * FROM profiles WHERE scope=?",(scope,)).fetchone()
         prior_manual=json.loads(prior["manual"]) if prior else {}
-        if prior and prior_manual.get("memoryPaused") is True and not replay:
+        if prior and prior_manual.get("memoryPaused") is True:
             value=json.loads(prior["value"])
             stats["unchanged"]+=1
         elif prior and prior["generation"]==generation and not replay:
@@ -440,9 +514,10 @@ def train(db,canonical,memory,account,targets,now,curated,evaluate=None,*,replay
         else:
             phone_ids={tuple(r) for r in db.execute(
                 "SELECT sort_seq,local_id,stamp FROM phone_reply_evidence WHERE scope=?",(scope,))}
+            cutoff=int(prior_manual.get("memoryResetAtMs") or 0)//1000
             value,cases=analyse(canonical,memory,account,target,now,known_auto,specialized,
                                 _style_training_example_eligible,_scene,phone_ids=phone_ids,
-                                suggestions=_suggested_texts(db,scope))
+                                suggestions=_suggested_texts(db,scope),memory_cutoff=cutoff)
             if evaluate:
                 for case in cases:
                     evaluate(case)

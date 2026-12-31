@@ -389,7 +389,7 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
           if(method==='GET'&&route==='/v1/wechat-todo/events'){
             const cursor=req.headers['x-wechat-cursor']||'';
             if(cursor&&!/^[a-f0-9-]{36}$/.test(cursor))throw new ApiError(400,'INVALID_CURSOR');
-            const event=await wechatTodo.events(cursor,res);
+            const event=await wechatTodo.events(cursor,res,deviceId);
             if(res.destroyed)return;
             if(!devices.authenticate(deviceId,supplied))throw new ApiError(403,'DEVICE_REQUIRED');
             return respond(200,event);
@@ -413,7 +413,8 @@ function createGateway({ stateDir = ROOT, discoveryFile = DISCOVERY, upstream, p
             const command=await jsonBody(req);
             if(typeof command?.operationId!=='string'||!/^[A-Za-z0-9_-]{1,100}$/.test(command.operationId))
               throw new ApiError(400,'INVALID_OPERATION_ID');
-            return respond(200,await wechatTodo.command(command,deviceId));
+            const result=await wechatTodo.command(command,deviceId);
+            return respond(result?.status==='accepted'?202:200,result);
           }
         }catch(e){
           if(e instanceof ApiError)throw e;

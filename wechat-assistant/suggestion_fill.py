@@ -50,7 +50,8 @@ def _eligible(snapshot, now_ms):
             and 0 <= now_ms-(a.get("lastScanMs") or 0) < ds.TTL*1000}
     for item in snapshot["items"]:
         messages = item.get("messages") or []
-        if (item.get("accountRole") not in live or item.get("state") not in ("open","live") or item.get("promotion")
+        if (item.get("accountRole") not in live or item.get("state") not in ("open","live")
+                or item.get("promotion") or item.get("classification") == "promote"
                 or item.get("state")=="live" and not (item.get("liveOnly") and item.get("currentHead"))
                 or item.get("bindingComplete") is not True or item.get("messagesComplete") is not True
                 or not item.get("itemVersion") or not item.get("rowKey") or not item.get("profile")
@@ -156,6 +157,8 @@ def _fill(db, key, version, token):
         return isinstance(text,str) and not PRIVATE.search(text) and not SENSITIVE.search(text)
     source = card["profile"]
     profile = dict(source,memory=[m for m in source.get("memory",[]) if permitted(m)][:4])
+    uses_memory = bool(not profile.get("memoryPaused") and not profile.get("memoryCleared")
+                       and (profile.get("memory") or profile.get("style") or profile.get("intimacy")))
     if not all(permitted(profile.get(k,"")) for k in ("style","intimacy")):
         return "skipped","sensitive_style"
     context = [m for m in card.get("context",[])[-6:] if m.get("kind")=="text"
@@ -181,7 +184,9 @@ def _fill(db, key, version, token):
                               (scope,version,profile["version"])).fetchone()):
             return "skipped","profile_or_options_changed"
         source = getattr(generator,"selected",None) or "assistant"
-        body = {"options":options,"suggestionSource":source,"autoFilled":True}
+        body = {"options":options,"suggestionSource":source,"autoFilled":True,
+                "suggestionGeneratedAtMs":time.time_ns()//1_000_000,
+                "suggestionUsesMemory":uses_memory}
         db.execute("INSERT INTO suggestions VALUES(?,?,?,?,?,?)",
             (scope,version,version_of(version,options,token),profile["version"],
              json.dumps(body,ensure_ascii=False),time.time_ns()//1_000_000))

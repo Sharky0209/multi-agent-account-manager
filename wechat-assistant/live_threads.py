@@ -6,6 +6,7 @@ import sqlite3
 import time
 
 from wechat_todo_v3 import (MEDIA, normalize_messages, is_promotion, profile_summary,
+                            effective_classification, _priority_for_classification,
                             version_of, _preview)
 from wechat_todo_readonly import _display_name
 
@@ -87,19 +88,23 @@ def special(role,a,t,display,flag,messages,current,live):
 
 
 def project(raw,profile):
+    profile=profile or {}
     incoming=raw["liveOnly"]
     messages=normalize_messages(raw["messages"])
-    promo=incoming and is_promotion(messages)
+    summary=profile_summary(profile) or {}
+    classification=effective_classification(summary,messages) if incoming else "normal"
+    promo=incoming and classification=="promote"
     safe=bool(messages and len(messages)==len(raw["messages"]) and
               not any(m.get("masked") or m.get("truncated") or m["text"]=="[内容暂不可读]" for m in messages))
     item={k:raw[k] for k in ("rowKey","contactKey","itemVersion","accountRole","pinned","continuousChat",
                              "liveOnly","displayName","contextComplete")}
+    priority=_priority_for_classification(classification,{"code":2,"label":"新消息" if incoming else "持续聊"})
     item.update(continuityOnly=not incoming,state="live" if incoming else "continuous",
         currentHead=raw["current"],waitingSinceMs=messages[0]["atMs"] if messages else raw["stamp"]*1000,
         bindingComplete=True,messagesComplete=safe,context=normalize_messages(raw["context"]),messages=messages,
-        priority={"code":3 if promo else 2,"label":"推广" if promo else "新消息" if incoming else "持续聊"},
+        classification=classification,similarPolicy=summary.get("similarPolicy"),priority=priority,
         topic="活动推广" if promo else "新消息" if incoming else "持续对话",promotion=promo,
-        profile=profile_summary(profile),directions=profile.get("directions",[]),
+        profile=summary,directions=profile.get("directions",[]),
         enabledActions=[],options=[],optionsVersion=None,suggestionSource="none")
     if (avatar:=_preview(raw.get("avatar"))):
         item["avatar"]=avatar

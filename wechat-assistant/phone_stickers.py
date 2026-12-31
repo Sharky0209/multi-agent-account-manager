@@ -227,7 +227,8 @@ def reconcile(path,receipt):
                     tuple(record[k] for k in ("id","account","target","mid","stamp"))).fetchone()
                 if not row or row[0] in ("open","new"):
                     return receipt
-        verified=dict(receipt,status="verified",reason="delivery_verified")
+        verified=dict(receipt,status="verified",reason="delivery_verified",
+                      text_verified=True,sticker_verified=True)
         with closing(sqlite3.connect(path)) as log,log:
             log.execute("UPDATE operations SET receipt=? WHERE id=? AND guarded=1 AND row_key=? AND version=?",
                         (json.dumps(verified),op,record["rowKey"],record["itemVersion"]))
