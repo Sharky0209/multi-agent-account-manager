@@ -437,6 +437,8 @@ def to_phone_snapshot(snapshot: Mapping[str, Any], *, accounts: Sequence[Mapping
             item["suggestionGeneratedAtMs"] = suggestion_generated_ms
             item["suggestionUsesMemory"] = bool(suggestion_uses_memory)
         effective_priority = _priority_for_classification(effective, row.get("priority"))
+        if classification == "normal":
+            effective_priority = {"code": 2, "label": "普通"}
         if effective_priority is not None:
             item["priority"] = effective_priority
         if effective == "promote":

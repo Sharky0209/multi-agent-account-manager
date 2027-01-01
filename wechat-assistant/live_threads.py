@@ -101,7 +101,8 @@ def project(raw,profile):
               not any(m.get("masked") or m.get("truncated") or m["text"]=="[内容暂不可读]" for m in messages))
     item={k:raw[k] for k in ("rowKey","contactKey","itemVersion","accountRole","pinned","continuousChat",
                              "liveOnly","displayName","contextComplete")}
-    priority=_priority_for_classification(effective,{"code":2,"label":"新消息" if incoming else "持续聊"})
+    priority=({"code": 2, "label": "普通"} if classification == "normal" else
+              _priority_for_classification(effective,{"code":2,"label":"新消息" if incoming else "持续聊"}))
     item.update(continuityOnly=not incoming,state="live" if incoming else "continuous",
         currentHead=raw["current"],waitingSinceMs=messages[0]["atMs"] if messages else raw["stamp"]*1000,
         bindingComplete=True,messagesComplete=safe,context=normalize_messages(raw["context"]),messages=messages,
