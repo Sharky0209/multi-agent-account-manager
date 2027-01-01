@@ -758,17 +758,17 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       proxyUrl: nextVal,
       timezone: old.timezone,
       timezoneInitScript: old.timezoneInitScript,
+      museSidebarScript: old.museSidebarScript,
       switchSeq: old.switchSeq,
       viewInstanceId: old.viewInstanceId,
       isColdStart: old.isColdStart,
-      desktopBridgeScript: old.desktopBridgeScript,
-      museSidebarScript: old.museSidebarScript,
       prewarmOnly: old.prewarmOnly,
       revealMuseSidebar: old.revealMuseSidebar,
       navigate: old.navigate,
       poolRevision: old.poolRevision,
       keepUuids: old.keepUuids,
-      drawerHtml: old.drawerHtml
+      drawerHtml: old.drawerHtml,
+      desktopBridgeScript: old.desktopBridgeScript
     )
     guard let wv = mainWebView else { return }
     if let raw = nextVal, let cfg = Self.buildHttpConnectProxyConfig(raw: raw) {
