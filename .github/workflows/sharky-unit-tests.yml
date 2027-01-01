@@ -1,0 +1,42 @@
+name: Sharky unit tests
+
+on:
+  pull_request:
+    paths:
+      - "desktop/relay/mobile/**"
+      - "src/ui/fleetModel.ts"
+      - "src-tauri/src/protocol_muse/**"
+      - "scripts/fleetModel-tombstone.test.mjs"
+      - "sync-server-cf/**"
+      - "package.json"
+      - "package-lock.json"
+      - ".github/workflows/sharky-unit-tests.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Node suites (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Handoff relay (work.test.cjs)
+        run: node --no-warnings --test --test-timeout=20000 --test-force-exit desktop/relay/mobile/work.test.cjs
+      - name: Fleet tombstone model
+        run: node --no-warnings --test --test-timeout=20000 --test-force-exit scripts/fleetModel-tombstone.test.mjs
+      - name: Sync hub
+        run: node --no-warnings --test --test-timeout=20000 --test-force-exit sync-server-cf/tests/sync-hub.test.mjs

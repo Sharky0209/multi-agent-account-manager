@@ -39,6 +39,12 @@ jobs:
           workspaces: ./src-tauri -> target
       - run: npm ci
       - run: npm run test:assets
+      - name: Run node unit suites (Windows)
+        shell: bash
+        run: |
+          node --no-warnings --test --test-timeout=20000 --test-force-exit desktop/relay/mobile/work.test.cjs
+          node --no-warnings --test --test-timeout=20000 --test-force-exit scripts/fleetModel-tombstone.test.mjs
+          node --no-warnings --test --test-timeout=20000 --test-force-exit sync-server-cf/tests/sync-hub.test.mjs
       - run: node scripts/fetch-sing-box.mjs --targets x86_64-pc-windows-msvc
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.desktop.conf.json --ci
       - name: Verify Windows installer, NSIS archive and SHA256

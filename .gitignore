@@ -21,6 +21,12 @@ keystore.properties
 .wrangler/
 promo-video/
 
+# 构建产物导出目录（IPA + 校验解包残留，不入版本库）
+outputs/
+
+# 本地 codegraph 索引数据库（64M，不入版本库）
+.codegraph/
+
 src-tauri/binaries
 qq-support-bot/
 sync-server/target
