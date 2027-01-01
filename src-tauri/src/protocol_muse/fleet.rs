@@ -64,7 +64,9 @@ pub(crate) async fn read_board(
   }
   Ok(
     json!({"updatedAt":dash["updatedAt"],"basics":dash["basics"],"groups":dash["groups"],
-    "agenda":dash["agenda"],"blockers":blockers["blockers"],"serverVersion":blockers["serverVersion"]}),
+    "agenda":dash["agenda"],"blockers":blockers["blockers"],
+    "resolvedRecent":blockers["resolvedRecent"],
+    "serverVersion":blockers["serverVersion"]}),
   )
 }
 
