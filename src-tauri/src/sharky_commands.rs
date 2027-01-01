@@ -1,5 +1,6 @@
 use session_manager::group_tasks::BoardChange;
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn upsert_group_task_card(
   app: AppHandle,
@@ -30,6 +31,7 @@ async fn upsert_group_task_card(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn update_group_task_card_status(
   app: AppHandle,
@@ -70,6 +72,7 @@ async fn update_group_task_card_handoff(
   mgr.change_board(&app, group_id, BoardChange::Handoff { id: card_id, handoff, expected_revision }).await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn delete_group_task_card(
   app: AppHandle,
@@ -86,6 +89,7 @@ async fn delete_group_task_card(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn save_task_as_relay_template(
   app: AppHandle,
@@ -110,6 +114,7 @@ async fn save_task_as_relay_template(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn save_group_relay_template(
   app: AppHandle,
@@ -126,6 +131,7 @@ async fn save_group_relay_template(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn delete_group_relay_template(
   app: AppHandle,
@@ -142,6 +148,7 @@ async fn delete_group_relay_template(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn update_group_automation(
   app: AppHandle,
@@ -158,6 +165,7 @@ async fn update_group_automation(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 async fn trigger_group_daily_report(
   app: AppHandle,
@@ -171,6 +179,7 @@ async fn trigger_group_daily_report(
   mgr.change_board(&app, group_id, BoardChange::Report).await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn batch_import_accounts(
@@ -202,6 +211,7 @@ async fn batch_import_accounts(
     .await
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 #[cfg_attr(mobile, allow(unused_variables))]
 async fn get_local_gateway_status(
@@ -221,6 +231,7 @@ async fn get_local_gateway_status(
   }
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 #[cfg_attr(mobile, allow(unused_variables))]
 async fn update_local_gateway_config(
@@ -243,6 +254,7 @@ async fn update_local_gateway_config(
   }
 }
 
+#[cfg(not(has_local_extensions))]
 #[tauri::command]
 #[cfg_attr(mobile, allow(unused_variables))]
 async fn test_local_gateway_pool(

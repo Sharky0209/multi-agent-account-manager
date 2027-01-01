@@ -374,6 +374,10 @@ impl SessionManager {
       port: cfg.port,
       allow_lan: false,
       api_key: cfg.api_key.clone(),
+      media_enabled: cfg.media_enabled,
+      min_account_interval_secs: cfg.min_account_interval_secs,
+      error_cooldown_secs: cfg.error_cooldown_secs,
+      cooling_accounts: 0,
       running: server
         .current
         .as_ref()

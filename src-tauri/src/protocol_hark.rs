@@ -13,6 +13,8 @@ const HARK_API_BASE: &str = "https://app.hark.com/api";
 
 #[derive(Debug, Clone)]
 pub struct HarkAccountStatus {
+  pub quota_error: Option<String>,
+  pub avatar_url: Option<String>,
   pub email: Option<String>,
   pub name: Option<String>,
   pub quota_text: Option<String>,
@@ -464,6 +466,8 @@ pub async fn fetch_account_status(
   }
 
   ProtocolOutcome::Ok(HarkAccountStatus {
+    quota_error: None,
+    avatar_url: None,
     email,
     name,
     quota_text,

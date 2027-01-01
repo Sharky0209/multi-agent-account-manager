@@ -16,7 +16,7 @@ async fn call(ws_url: &str, method: &str, params: Value) -> Result<Value, String
     .map_err(|e| format!("CDP 连接失败: {e}"))?;
 
   let req = json!({ "id": 1, "method": method, "params": params });
-  ws.send(Message::Text(req.to_string()))
+  ws.send(Message::Text(req.to_string().into()))
     .await
     .map_err(|e| format!("CDP 发送失败: {e}"))?;
 

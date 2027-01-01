@@ -1,6 +1,6 @@
 #[cfg(has_local_extensions)]
 #[path = "extensions_local/mod.rs"]
-mod local;
+pub(crate) mod local;
 
 #[cfg_attr(not(has_local_extensions), allow(dead_code))]
 pub struct InboundRemoteToolCall {
@@ -54,6 +54,19 @@ pub fn spawn_inbound_remote_tool_call(
   #[cfg(not(has_local_extensions))]
   {
     let _ = (app, webdav, rt, cu_settings, local_dev_id, call);
+  }
+}
+
+pub async fn is_group_automation_available(app: &tauri::AppHandle) -> bool {
+  #[cfg(has_local_extensions)]
+  {
+    let _ = app;
+    true
+  }
+  #[cfg(not(has_local_extensions))]
+  {
+    let _ = app;
+    false
   }
 }
 

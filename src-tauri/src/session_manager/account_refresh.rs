@@ -445,10 +445,9 @@ impl SessionManager {
         crate::protocol_dot::fetch_dot_avatar_data_url(p, &s, thread.as_deref()),
         crate::protocol_dot::fetch_dot_quota(p, &s),
       );
-      let q = q.map_err(RefreshError::Login)?;
       (
         s.email.or(s.display_name),
-        avatar.map_err(RefreshError::Login)?,
+        avatar,
         q.summary,
         q.remaining_percent,
         q.detail,

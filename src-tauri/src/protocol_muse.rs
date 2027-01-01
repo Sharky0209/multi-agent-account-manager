@@ -1256,6 +1256,7 @@ struct MuseNoiseConn {
   assemblies: HashMap<u64, HashMap<usize, Vec<u8>>>,
   next_stream_id: u64,
   stream_line_bufs: HashMap<u64, Vec<u8>>,
+  sub_line_buf: String,
   queued_sub_lines: VecDeque<String>,
   ended_stream_ids: HashSet<u64>,
   stream_errors: HashMap<u64, String>,
@@ -1358,6 +1359,24 @@ fn extract_muse_daemon_payload_bytes(
 }
 
 impl MuseNoiseConn {
+  fn push_sub_bytes(&mut self, bytes: &[u8]) {
+    if bytes.is_empty() {
+      return;
+    }
+    self.sub_line_buf.push_str(&String::from_utf8_lossy(bytes));
+    while let Some(pos) = self.sub_line_buf.find('\n') {
+      let line: String = self.sub_line_buf.drain(..=pos).collect();
+      let trimmed = line.trim();
+      if !trimmed.is_empty() {
+        self.queued_sub_lines.push_back(trimmed.to_string());
+      }
+    }
+    let trimmed = self.sub_line_buf.trim();
+    if !trimmed.is_empty() && trimmed.ends_with('}') && serde_json::from_str::<Value>(trimmed).is_ok() {
+      let whole = std::mem::take(&mut self.sub_line_buf);
+      self.queued_sub_lines.push_back(whole.trim().to_string());
+    }
+  }
   fn alloc_stream_id(&mut self) -> u64 {
     let id = self.next_stream_id;
     self.next_stream_id = self.next_stream_id.saturating_add(1);
@@ -3325,6 +3344,7 @@ async fn connect_muse_noise_with_refresh(
     };
 
     return ProtocolOutcome::Ok(MuseNoiseConn {
+      group_turn: None,
       ws,
       transport,
       send_nonce: 0,
@@ -3332,6 +3352,7 @@ async fn connect_muse_noise_with_refresh(
       assemblies: HashMap::new(),
       next_stream_id: 2,
       stream_line_bufs: HashMap::new(),
+      sub_line_buf: String::new(),
       queued_sub_lines: VecDeque::new(),
       ended_stream_ids: HashSet::new(),
       stream_errors: HashMap::new(),

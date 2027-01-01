@@ -1952,6 +1952,16 @@ fn parse_remote_thanks_config(val: serde_json::Value) -> Result<RemoteThanksConf
     .map_err(|e| format!("解析特别感谢名单失败: {e}"))
 }
 
+fn server_thanks_url() -> Option<String> {
+  let clean = RAW_SERVER_URL.trim().trim_end_matches('/');
+  let parsed = Url::parse(clean).ok()?;
+  if parsed.scheme() == "https" || is_allowed_http_loopback(&parsed) {
+    Some(format!("{clean}/v1/thanks/latest"))
+  } else {
+    None
+  }
+}
+
 async fn load_remote_special_thanks() -> Result<SpecialThanksInfo, String> {
   let override_url = std::env::var("MAAM_SPECIAL_THANKS_URL")
     .ok()

@@ -1520,11 +1520,26 @@ pub struct DotRoomMessage {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DotFollowupMeta {
+  #[serde(default)]
+  #[serde(alias = "submittedAtMs")]
+  pub submitted_at_ms: u64,
+  #[serde(default)]
+  #[serde(alias = "promptDigest")]
+  pub prompt_digest: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  #[serde(alias = "asbThreadId")]
+  pub asb_thread_id: Option<String>,
+  #[serde(alias = "roomId")]
   pub room_id: String,
+  #[serde(alias = "sentMsgId")]
   pub sent_msg_id: Option<String>,
+  #[serde(alias = "sentReqId")]
   pub sent_req_id: String,
+  #[serde(alias = "dotMemberUserIds")]
   pub dot_member_user_ids: HashSet<String>,
+  #[serde(alias = "baselineMsgIds")]
   pub baseline_msg_ids: HashSet<String>,
+  #[serde(alias = "initialRemoteIds")]
   pub initial_remote_ids: Vec<String>,
 }
 
@@ -1537,6 +1552,7 @@ pub struct DotSendResult {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RoomReplySnapshot {
+  pub diagnostic: Option<String>,
   pub text: String,
   pub in_progress: bool,
   pub messages: Vec<DotRoomMessage>,
@@ -1805,6 +1821,7 @@ fn extract_room_dot_reply_inner(
   }
 
   RoomReplySnapshot {
+    diagnostic: None,
     text: parts.join("\n\n"),
     in_progress,
     messages,
@@ -2055,6 +2072,12 @@ async fn send_and_receive_via_messaging_room(
 
   let req_id = Uuid::new_v4().to_string();
   let mut receipt = DotFollowupMeta {
+    submitted_at_ms: std::time::SystemTime::now()
+      .duration_since(std::time::UNIX_EPOCH)
+      .map(|d| d.as_millis() as u64)
+      .unwrap_or(0),
+    prompt_digest: String::new(),
+    asb_thread_id: None,
     room_id: room_id.to_string(),
     sent_msg_id: None,
     sent_req_id: req_id.clone(),
@@ -4353,6 +4376,73 @@ async fn send_and_stream_with_session(
 }
 
 #[allow(clippy::too_many_arguments)]
+fn draft_profile(profiles: &[DotProfile]) -> Option<&DotProfile> {
+  let mut primary = profiles.iter().filter(|p| p.is_primary);
+  let profile = match (primary.next(), primary.next()) {
+    (Some(p), None) => p,
+    (None, None) if profiles.len() == 1 => &profiles[0],
+    _ => return None,
+  };
+  if profile.is_paused
+    || matches!(
+      profile.status.as_deref(),
+      Some("deleting" | "disabled" | "paused")
+    )
+    || profile
+      .messaging_room_id
+      .as_deref()
+      .is_none_or(|r| r.trim().is_empty())
+  {
+    return None;
+  }
+  Some(profile)
+}
+
+pub(crate) async fn draft_in_existing_room(
+  profile_dir: &Path,
+  proxy_url: Option<&Url>,
+  cookie_header: &str,
+  prompt: &str,
+) -> Result<String, String> {
+  let session = match resolve_session_info(profile_dir, proxy_url, cookie_header).await {
+    ProtocolOutcome::Ok(s) => s,
+    _ => return Err("无法核实所选 Dot 账号的登录状态".into()),
+  };
+  let client = build_protocol_http_client(proxy_url, 90).map_err(|_| "无法连接 Dot")?;
+  let profiles = match fetch_dot_profiles(&client, proxy_url, &session).await {
+    ProtocolOutcome::Ok(p) => p,
+    _ => return Err("无法读取所选账号的 Dot 列表".into()),
+  };
+  let p = draft_profile(&profiles).ok_or("需要唯一且可用的主 Dot 会话")?;
+  let room = p.messaging_room_id.as_deref().ok_or("缺少 Dot 会话")?;
+  match send_and_receive_via_messaging_room(
+    &client,
+    proxy_url,
+    &session,
+    &p.id,
+    room,
+    prompt,
+    &[],
+    None,
+    None,
+    false,
+    false,
+    false,
+  )
+  .await
+  {
+    ProtocolOutcome::Ok(result)
+      if result.complete
+        && result.reply.media.is_empty()
+        && !result.reply.text.trim().is_empty() =>
+    {
+      Ok(result.reply.text)
+    }
+    ProtocolOutcome::NeedsAuth(_) => Err("所选 Dot 账号需要登录".into()),
+    _ => Err("未确认本轮完整的 Dot 草稿，请核对原会话".into()),
+  }
+}
+
 pub async fn send_and_stream_reply_with_attachments_and_meta(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
@@ -5136,6 +5226,9 @@ mod tests {
 
     // 2. sent_msg_id 为 None 且无 request_id 回显时，借助 baseline_msg_ids 提取本轮新回复
     let meta_no_sent = DotFollowupMeta {
+      submitted_at_ms: 0,
+      prompt_digest: String::new(),
+      asb_thread_id: None,
       room_id: "room_1".into(),
       sent_msg_id: None,
       sent_req_id: "req_1".into(),
@@ -5150,6 +5243,9 @@ mod tests {
 
     // 3. after_query == false 且列表未包含 sent_msg_id 时，借助 baseline_msg_ids 正常提取
     let meta_with_sent = DotFollowupMeta {
+      submitted_at_ms: 0,
+      prompt_digest: String::new(),
+      asb_thread_id: None,
       room_id: "room_1".into(),
       sent_msg_id: Some("msg_sent_not_in_page".into()),
       sent_req_id: "req_1".into(),
@@ -5224,6 +5320,9 @@ mod tests {
       }),
     ];
     let meta = DotFollowupMeta {
+      submitted_at_ms: 0,
+      prompt_digest: String::new(),
+      asb_thread_id: None,
       room_id: "room_1".into(),
       sent_msg_id: Some("msg_user".into()),
       sent_req_id: "req_dot_1".into(),

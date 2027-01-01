@@ -3301,7 +3301,7 @@ impl SessionManager {
     };
     let response = tokio::time::timeout(
       std::time::Duration::from_secs(38),
-      crate::protocol_dot::poll_room_dot_messages(&profile_dir, proxy.as_ref(), &cookie, receipt),
+      crate::protocol_dot::poll_room_dot_messages(&profile_dir, proxy.as_ref(), &cookie, receipt, false),
     )
     .await
     .map_err(|_| "查询 Dot 原请求超时，请检查网络或账号代理")?;

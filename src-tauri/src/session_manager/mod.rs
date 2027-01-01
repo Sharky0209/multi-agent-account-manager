@@ -1622,21 +1622,7 @@ impl SessionManager {
       let mut locked = self.inner.lock().await;
       locked.recent_muse_activity_ms.insert(base_key.clone(), now_ms());
     }
-    let muse_auto = crate::protocol_muse::MuseInlineAutoApprove {
-      enabled: &self.auto_approve,
-      max_rounds: MAX_PROTOCOL_AUTO_APPROVALS,
-      pick_decision: &pick_muse_auto_approve_decision,
-    };
-    let res = Box::pin(crate::protocol_muse::send_and_stream_reply_with_auto_approve(
-      proxy_url,
-      cookie_header,
-      prompt,
-      attachments,
-      progress_tx,
-      Some(&muse_auto),
-      checkpoint,
-    ))
-    .await;
+    let res = request.await;
     drop(_in_flight_guard);
     let mut locked = self.inner.lock().await;
     let now = now_ms();
@@ -2516,7 +2502,7 @@ impl SessionManager {
     cache.remove(&key_str);
   }
 
-  fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
+  pub(crate) fn send_system_notification(app: &AppHandle, notif_id: i32, title: &str, body: &str) {
     use tauri_plugin_notification::{NotificationExt, PermissionState};
     let notif = app.notification();
     let mut perm = notif.permission_state().unwrap_or(PermissionState::Denied);

@@ -3308,7 +3308,7 @@ impl SessionManager {
     stage_instruction: Option<&str>,
     fallback_stage_instruction: Option<&str>,
     attachment: Option<&GroupAttachment>,
-    hop_depth: u8,
+    hop_depth: u64,
   ) -> Option<String> {
     let stop_ver = self.group_stop_version(group_id);
     if !self

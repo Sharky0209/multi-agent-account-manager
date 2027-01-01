@@ -36,6 +36,21 @@ mod updater;
 mod welfare;
 
 include!("sharky_commands.rs");
+#[cfg(has_local_extensions)]
+use crate::extensions::local::command_impl::{
+  upsert_group_task_card,
+  update_group_task_card_status,
+  delete_group_task_card,
+  save_task_as_relay_template,
+  save_group_relay_template,
+  delete_group_relay_template,
+  update_group_automation,
+  trigger_group_daily_report,
+  batch_import_accounts,
+  get_local_gateway_status,
+  update_local_gateway_config,
+  test_local_gateway_pool,
+};
 
 use platform::ProxyTestResult;
 use session_manager::{

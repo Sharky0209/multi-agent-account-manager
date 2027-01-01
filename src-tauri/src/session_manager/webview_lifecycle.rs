@@ -441,8 +441,8 @@ impl SessionManager {
       }
     }
     #[cfg(mobile)]
-    mobile_pool::DARK.store(effective_dark, Ordering::Relaxed);
     {
+      mobile_pool::DARK.store(effective_dark, Ordering::Relaxed);
       let _ = mode;
       let _ = crate::platform::mobile::set_ui_theme(app, effective_dark).await;
     }
@@ -5950,7 +5950,7 @@ impl SessionManager {
         &key.uuid,
         "auth_state",
         "logged_out",
-        reason,
+        "guarded_logged_out",
       );
       self.emit_snapshot(app, &snap);
       self.check_and_alert_account_health(app, &key).await;

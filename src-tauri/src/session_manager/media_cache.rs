@@ -1173,7 +1173,7 @@ impl SessionManager {
     group_id: &str,
     msg_id: &str,
     user_msg_id: &str,
-    hop_depth: u8,
+    hop_depth: u64,
     load_bytes: bool,
   ) -> Vec<(crate::protocol_client::DirectUploadAttachment, std::path::PathBuf)> {
     let (app_data_dir, collected) = {
@@ -1944,6 +1944,7 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           &meta,
+          false,
         )
         .await
         {
@@ -2291,6 +2292,7 @@ impl SessionManager {
           proxy_url.as_ref(),
           &cookie_header,
           &meta,
+          false,
         )
         .await
         {
