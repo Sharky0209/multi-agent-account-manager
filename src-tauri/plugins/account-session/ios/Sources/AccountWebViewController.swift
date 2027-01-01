@@ -761,7 +761,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       switchSeq: old.switchSeq,
       viewInstanceId: old.viewInstanceId,
       isColdStart: old.isColdStart,
-      desktopBridgeScript: old.desktopBridgeScript
+      desktopBridgeScript: old.desktopBridgeScript,
+      museSidebarScript: old.museSidebarScript,
+      prewarmOnly: old.prewarmOnly,
+      revealMuseSidebar: old.revealMuseSidebar,
+      navigate: old.navigate,
+      poolRevision: old.poolRevision,
+      keepUuids: old.keepUuids,
+      drawerHtml: old.drawerHtml
     )
     guard let wv = mainWebView else { return }
     if let raw = nextVal, let cfg = Self.buildHttpConnectProxyConfig(raw: raw) {
@@ -1260,7 +1267,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     page.navigationDelegate = self
     page.uiDelegate = self
     page.allowsBackForwardNavigationGestures = spec.providerId != "muse"
-    page.customUserAgent = Self.safariUserAgent
+    page.customUserAgent = Self.userAgent(desktop: desktopModeEnabled)
     page.translatesAutoresizingMaskIntoConstraints = false
     contentContainer.addSubview(page)
     NSLayoutConstraint.activate([

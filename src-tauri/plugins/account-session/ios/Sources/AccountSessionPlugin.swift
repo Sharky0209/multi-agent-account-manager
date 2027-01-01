@@ -562,8 +562,7 @@ public class AccountSessionPlugin: Plugin {
             return
           }
           guard let theme = result as? String, theme == "dark" || theme == "light" else { return }
-          let themedBg = Self.shellBackgroundColor(themeOverride: theme)
-          Self.applyShellBackgroundColor(themedBg, to: wv)
+          SharkyShellPalette(mode: theme, effectiveDark: theme == "dark").apply(to: wv)
         }
       }
     }
