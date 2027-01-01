@@ -183,7 +183,7 @@ impl SessionManager {
     let missing_auth = if key.provider_id.is_dot() {
       !has_dot_auth
     } else {
-      cookie_header.trim().is_empty()
+      (cookie_header.trim().is_empty() && !crate::agent_backend::uses_cookie_free_auth(&key.provider_id))
         || (key.provider_id.is_cue() && crate::protocol_cue::extract_cue_token(&cookie_header).is_none())
         || (key.provider_id.is_xiaodou()
           && crate::protocol_xiaodou::extract_xiaodou_session(&cookie_header).is_none())
@@ -197,7 +197,7 @@ impl SessionManager {
     let outcome = tokio::select! {
       _ = &mut cancel_rx => return Err("__CANCELLED__".to_string()),
       out = async {
-        let _muse_turn = self.lock_muse_turn(&key).await;
+        let _channel_guard = self.acquire_account_protocol_channel(&key).await;
         let initial = if key.provider_id.is_hark() {
           crate::protocol_hark::send_and_poll_reply(
             proxy_url.as_ref(),
@@ -259,6 +259,24 @@ impl SessionManager {
             progress_tx.clone(),
           )
           .await
+        } else if crate::agent_backend::is_plugin_protocol_capable(&key.provider_id) {
+          let backend = crate::agent_backend::resolve_backend(&key.provider_id)
+            .expect("plugin protocol backend");
+          let dir = self.app_data_dir().await;
+          backend
+            .send(crate::agent_backend::BackendSendRequest {
+              app_data_dir: &dir,
+              account_uuid: &key.uuid,
+              proxy_url: proxy_url.as_ref(),
+              timezone: None,
+              cookie_header: &cookie_header,
+              prompt,
+              attachments: &[],
+              thread_id: None,
+              dot_profile_dir: None,
+              progress_tx: progress_tx.clone(),
+            })
+            .await
         } else if key.provider_id.is_dot() {
           crate::protocol_dot::send_and_stream_reply_with_profile(
             &dot_profile_dir,

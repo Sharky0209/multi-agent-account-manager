@@ -7,14 +7,31 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.drawable.ColorDrawable
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.Uri
+import android.net.http.SslError
 import android.os.Build
+import android.os.Message
 import android.os.PersistableBundle
 import android.os.SystemClock
 import android.provider.Settings
+import android.view.KeyEvent
+import android.view.View
+import android.view.WindowManager
+import android.webkit.ClientCertRequest
+import android.webkit.HttpAuthHandler
+import android.webkit.RenderProcessGoneDetail
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -24,8 +41,12 @@ import androidx.browser.customtabs.CustomTabsClient
 import androidx.browser.customtabs.CustomTabsIntent
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.ProfileStore
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -51,14 +72,14 @@ internal object AccountSessionLanguage {
     private const val PREF_ENGLISH_KEY = "ui_english"
 
     @Volatile
-    var english = Locale.getDefault().language != "zh"
+    var english = !Locale.getDefault().language.equals("zh", ignoreCase = true)
 
     fun init(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         english = if (prefs.contains(PREF_ENGLISH_KEY)) {
             prefs.getBoolean(PREF_ENGLISH_KEY, english)
         } else {
-            Locale.getDefault().language != "zh"
+            !Locale.getDefault().language.equals("zh", ignoreCase = true)
         }
     }
 
@@ -89,23 +110,12 @@ class UiLanguageArgs {
 
 @InvokeArg
 class UiThemeArgs {
-    var mode: String = "system"
-    var effectiveDark: Boolean = true
-}
-
-@InvokeArg
-class HapticArgs {
-    var kind: String = "light"
+    var dark: Boolean = false
 }
 
 @InvokeArg
 class SubscribeEventsArgs {
     lateinit var channel: Channel
-}
-
-@InvokeArg
-class MuseMessageGestureArgs {
-    var enabled: Boolean = false
 }
 
 @InvokeArg
@@ -123,29 +133,7 @@ class OpenSessionArgs {
     var switchSeq: Long = 0L
     var viewInstanceId: Long = 0L
     var isColdStart: Boolean = false
-    var prewarmOnly: Boolean = false
-    var revealMuseSidebar: Boolean = false
-    var navigate: Boolean = false
-    var poolRevision: Long = 0L
-    var keepUuids: Array<String> = emptyArray()
-    var drawerHtml: String = ""
     var desktopBridgeScript: String? = null
-}
-
-@InvokeArg
-class PortraitArgs {
-    var uuid: String = ""
-    var entryUrl: String = ""
-    var proxyUrl: String? = null
-    var timezoneInitScript: String? = null
-    var script: String = ""
-}
-
-@InvokeArg
-class PanelArgs {
-    var switchSeq: Long = 0L
-    var panel: String = ""
-    var rawJson: String = ""
 }
 
 @InvokeArg
@@ -240,90 +228,69 @@ class DownloadApkArgs {
     var userAgent: String = ""
 }
 
-@TauriPlugin(permissions = [app.tauri.annotation.Permission(strings = [android.Manifest.permission.ACCESS_COARSE_LOCATION], alias = "coast")])
+internal object ExternalBrowserLauncher {
+    private val INTERNAL_HOSTS = setOf(
+        "tauri.localhost",
+        "hotdist.localhost",
+        "musespace.localhost",
+        "ipc.localhost",
+        "localhost",
+        "127.0.0.1",
+        "[::1]",
+    )
+
+    fun isExternalHttpUrl(rawUrl: String): Boolean {
+        val uri = runCatching { Uri.parse(rawUrl.trim()) }.getOrNull() ?: return false
+        val scheme = uri.scheme?.lowercase() ?: return false
+        if (scheme != "http" && scheme != "https") return false
+        if (!uri.userInfo.isNullOrEmpty()) return false
+        val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+        return host !in INTERNAL_HOSTS
+    }
+
+    fun open(context: Context, rawUrl: String): Result<Unit> {
+        val cleaned = rawUrl.trim()
+        val uri = runCatching { Uri.parse(cleaned) }.getOrNull()
+            ?: return Result.failure(IllegalArgumentException(AccountSessionLanguage.text("无效的外部链接", "Invalid external URL")))
+        val scheme = uri.scheme?.lowercase() ?: ""
+        if (scheme != "http" && scheme != "https") {
+            return Result.failure(IllegalArgumentException(AccountSessionLanguage.text("仅允许打开 http/https 外部链接", "Only http/https external URLs are allowed")))
+        }
+        if (!uri.userInfo.isNullOrEmpty()) {
+            return Result.failure(IllegalArgumentException(AccountSessionLanguage.text("链接不能包含认证信息", "URL must not contain user info")))
+        }
+        val needNewTask = context !is Activity
+        val attempts = listOf(
+            Intent(Intent.ACTION_VIEW, uri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                if (needNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, uri).apply {
+                if (needNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent.createChooser(Intent(Intent.ACTION_VIEW, uri), null).apply {
+                if (needNewTask) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+        var lastError: Throwable? = null
+        for (intent in attempts) {
+            try {
+                context.startActivity(intent)
+                return Result.success(Unit)
+            } catch (t: Throwable) {
+                lastError = t
+            }
+        }
+        return Result.failure(
+            lastError ?: IllegalStateException(
+                AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser")
+            )
+        )
+    }
+}
+
+@TauriPlugin
 class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
-    @InvokeArg
-    class LinkData { var action = ""; var value = "" }
-
-    @Command
-    fun linkVault(invoke: Invoke) {
-        try {
-            val args = invoke.parseArgs(LinkData::class.java)
-            val vault = activity.getSharedPreferences("SharkyLink", Context.MODE_PRIVATE)
-            val alias = "SharkyLink.mobile"
-            var value = ""
-            if (args.action == "forget") {
-                check(vault.edit().clear().commit())
-            } else if (args.action == "save" || vault.contains("data")) {
-                val store = java.security.KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-                val key = store.getKey(alias, null) ?: javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore").run {
-                    init(android.security.keystore.KeyGenParameterSpec.Builder(alias, 3)
-                        .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build())
-                    generateKey()
-                }
-                val cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding")
-                if (args.action == "save") {
-                    cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, key)
-                    check(cipher.iv.size == 12)
-                    val blob = cipher.iv + cipher.doFinal(args.value.toByteArray())
-                    check(vault.edit().putString("data", android.util.Base64.encodeToString(blob, 2)).commit())
-                } else {
-                    val blob = android.util.Base64.decode(vault.getString("data", ""), 2)
-                    cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key, javax.crypto.spec.GCMParameterSpec(128, blob, 0, 12))
-                    value = String(cipher.doFinal(blob, 12, blob.size - 12), Charsets.UTF_8)
-                }
-            }
-            invoke.resolve(JSObject().apply { put("value", value) })
-        } catch (_: Exception) { invoke.reject("安全存储不可用") }
-    }
-    @Command
-    fun coastLocation(invoke: Invoke) {
-        activity.runOnUiThread {
-            if (activity.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) == 0)
-                locateCoast(invoke)
-            else requestPermissionForAlias("coast", invoke, "locateCoast")
-        }
-    }
-
-    @app.tauri.annotation.PermissionCallback
-    fun locateCoast(invoke: Invoke) {
-        if (activity.checkSelfPermission(android.Manifest.permission.ACCESS_COARSE_LOCATION) != 0) {
-            invoke.reject("请在系统设置允许定位")
-            return
-        }
-        val service = activity.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager
-        val provider = listOf("fused","network").firstOrNull { service.isProviderEnabled(it) }
-        if (provider == null) { invoke.reject("请开启网络定位"); return }
-        val done = java.util.concurrent.atomic.AtomicBoolean()
-        val listener = object: android.location.LocationListener {
-            override fun onLocationChanged(p: android.location.Location) {
-                if (!done.compareAndSet(false,true)) return
-                service.removeUpdates(this)
-                Thread {
-                    val place = runCatching {
-                        android.location.Geocoder(activity).getFromLocation(p.latitude,p.longitude,1)?.firstOrNull()
-                    }.getOrNull()
-                    invoke.resolve(JSObject().apply {
-                        put("lat",p.latitude); put("lon",p.longitude)
-                        put("city",place?.locality ?: place?.adminArea ?: "当前位置")
-                        put("zone",java.util.TimeZone.getDefault().id)
-                    })
-                }.start()
-            }
-            override fun onProviderEnabled(provider: String) {}
-            override fun onProviderDisabled(provider: String) {}
-            override fun onStatusChanged(provider: String, status: Int, extras: android.os.Bundle?) {}
-        }
-        try {
-            service.requestLocationUpdates(provider,0L,0f,listener,android.os.Looper.getMainLooper())
-            android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
-                if (done.compareAndSet(false,true)) {
-                    service.removeUpdates(listener)
-                    invoke.reject("定位超时")
-                }
-            },25000)
-        } catch (_: Exception) { invoke.reject("定位不可用") }
-    }
     init {
         AccountSessionLanguage.init(activity)
     }
@@ -339,66 +306,255 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Volatile
     private var backCallbackInstalled: Boolean = false
+    private var bypassCallbackRegistered: Boolean = false
+    @Volatile
+    private var lastBypassNetworkHandle: String = "0"
+    @Volatile
+    private var lastBypassVpnActive: Boolean = false
+
+    @Volatile
+    private var lastImeVisible: Boolean? = null
 
     private val localNetPermSeq = AtomicInteger(0)
+
+    private class CrashSafeWebViewClient(
+        private val delegate: WebViewClient,
+        private val hostActivity: Activity,
+    ) : WebViewClient() {
+        override fun shouldInterceptRequest(
+            view: WebView,
+            request: WebResourceRequest,
+        ): WebResourceResponse? = delegate.shouldInterceptRequest(view, request)
+
+        @Suppress("DEPRECATION")
+        override fun shouldInterceptRequest(
+            view: WebView,
+            url: String,
+        ): WebResourceResponse? = delegate.shouldInterceptRequest(view, url)
+
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            request: WebResourceRequest,
+        ): Boolean {
+            val url = request.url?.toString().orEmpty()
+            if (request.isForMainFrame && ExternalBrowserLauncher.isExternalHttpUrl(url)) {
+                ExternalBrowserLauncher.open(hostActivity, url).onFailure { t ->
+                    Toast.makeText(
+                        hostActivity,
+                        t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                return true
+            }
+            return delegate.shouldOverrideUrlLoading(view, request)
+        }
+
+        @Suppress("DEPRECATION")
+        override fun shouldOverrideUrlLoading(
+            view: WebView,
+            url: String,
+        ): Boolean {
+            if (ExternalBrowserLauncher.isExternalHttpUrl(url)) {
+                ExternalBrowserLauncher.open(hostActivity, url).onFailure { t ->
+                    Toast.makeText(
+                        hostActivity,
+                        t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser"),
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+                return true
+            }
+            return delegate.shouldOverrideUrlLoading(view, url)
+        }
+
+        override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+            delegate.onPageStarted(view, url, favicon)
+        }
+
+        override fun onPageFinished(view: WebView, url: String?) {
+            delegate.onPageFinished(view, url)
+        }
+
+        override fun onPageCommitVisible(view: WebView, url: String?) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                delegate.onPageCommitVisible(view, url)
+            }
+        }
+
+        override fun onLoadResource(view: WebView, url: String?) {
+            delegate.onLoadResource(view, url)
+        }
+
+        override fun onReceivedError(
+            view: WebView,
+            request: WebResourceRequest,
+            error: WebResourceError,
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                delegate.onReceivedError(view, request, error)
+            }
+        }
+
+        @Suppress("DEPRECATION")
+        override fun onReceivedError(
+            view: WebView,
+            errorCode: Int,
+            description: String?,
+            failingUrl: String?,
+        ) {
+            delegate.onReceivedError(view, errorCode, description, failingUrl)
+        }
+
+        override fun onReceivedHttpError(
+            view: WebView,
+            request: WebResourceRequest,
+            errorResponse: WebResourceResponse,
+        ) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                delegate.onReceivedHttpError(view, request, errorResponse)
+            }
+        }
+
+        override fun onReceivedSslError(
+            view: WebView,
+            handler: SslErrorHandler,
+            error: SslError,
+        ) {
+            delegate.onReceivedSslError(view, handler, error)
+        }
+
+        override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) {
+            delegate.doUpdateVisitedHistory(view, url, isReload)
+        }
+
+        override fun onFormResubmission(view: WebView, dontResend: Message, resend: Message) {
+            delegate.onFormResubmission(view, dontResend, resend)
+        }
+
+        override fun onReceivedHttpAuthRequest(
+            view: WebView,
+            handler: HttpAuthHandler,
+            host: String,
+            realm: String,
+        ) {
+            delegate.onReceivedHttpAuthRequest(view, handler, host, realm)
+        }
+
+        override fun onReceivedClientCertRequest(view: WebView, request: ClientCertRequest) {
+            delegate.onReceivedClientCertRequest(view, request)
+        }
+
+        override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
+            delegate.onScaleChanged(view, oldScale, newScale)
+        }
+
+        override fun onUnhandledKeyEvent(view: WebView, event: KeyEvent) {
+            delegate.onUnhandledKeyEvent(view, event)
+        }
+
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+            runCatching { RecentAccountPages.discardAll() }
+            if (!hostActivity.isFinishing && !hostActivity.isDestroyed) {
+                hostActivity.runOnUiThread {
+                    if (!hostActivity.isFinishing && !hostActivity.isDestroyed) {
+                        runCatching { hostActivity.recreate() }
+                    }
+                }
+            }
+            return true
+        }
+    }
 
     override fun load(webView: WebView) {
         if (backCallbackInstalled) return
         val compActivity = activity as? ComponentActivity ?: return
         backCallbackInstalled = true
+        registerBypassNetworkCallback(activity.applicationContext)
         activity.runOnUiThread {
-            compActivity.onBackPressedDispatcher.addCallback(
-                compActivity,
-                object : OnBackPressedCallback(true) {
-                    override fun handleOnBackPressed() {
-                        webView.evaluateJavascript(
-                            "(function(){ try { return typeof window.__maamHandleAndroidBack === 'function' ? Boolean(window.__maamHandleAndroidBack()) : false; } catch (_) { return false; } })()"
-                        ) { result ->
-                            if (result != "true") {
-                                val now = SystemClock.elapsedRealtime()
-                                if (lastBackPressMs > 0L && now - lastBackPressMs <= 2000L) {
-                                    lastBackPressMs = 0L
-                                    activity.moveTaskToBack(true)
-                                } else {
-                                    lastBackPressMs = now
-                                    Toast.makeText(
-                                        activity,
-                                        AccountSessionLanguage.text("再按一次返回退出应用", "Press back again to exit"),
-                                        Toast.LENGTH_SHORT
-                                    ).show()
+            if (activity.isFinishing || activity.isDestroyed) return@runOnUiThread
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                runCatching {
+                    webView.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+                }
+            }
+            runCatching {
+                val existing = WebViewCompat.getWebViewClient(webView)
+                if (existing !is CrashSafeWebViewClient) {
+                    webView.webViewClient = CrashSafeWebViewClient(existing, activity)
+                }
+            }
+            runCatching {
+                activity.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+                val contentView = activity.window?.decorView?.findViewById<View>(android.R.id.content)
+                if (contentView != null) {
+                    ViewCompat.setOnApplyWindowInsetsListener(contentView) { v, insets ->
+                        val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+                        val imeVisible = insets.isVisible(WindowInsetsCompat.Type.ime()) && ime.bottom > 0
+                        val padBottom = if (imeVisible) ime.bottom else 0
+                        if (v.paddingBottom != padBottom) {
+                            v.setPadding(v.paddingLeft, v.paddingTop, v.paddingRight, padBottom)
+                        }
+                        if (lastImeVisible != imeVisible) {
+                            lastImeVisible = imeVisible
+                            val jsFlag = if (imeVisible) "true" else "false"
+                            webView.post {
+                                webView.evaluateJavascript(
+                                    "window.__maamSetNativeKbOpen&&window.__maamSetNativeKbOpen($jsFlag);",
+                                    null,
+                                )
+                            }
+                        }
+                        if (imeVisible) {
+                            val nav = insets.getInsets(WindowInsetsCompat.Type.navigationBars())
+                            val sys = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+                            WindowInsetsCompat.Builder(insets)
+                                .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+                                .setInsets(
+                                    WindowInsetsCompat.Type.navigationBars(),
+                                    Insets.of(nav.left, nav.top, nav.right, 0),
+                                )
+                                .setInsets(
+                                    WindowInsetsCompat.Type.systemBars(),
+                                    Insets.of(sys.left, sys.top, sys.right, 0),
+                                )
+                                .build()
+                        } else {
+                            insets
+                        }
+                    }
+                    ViewCompat.requestApplyInsets(contentView)
+                }
+            }
+            runCatching {
+                compActivity.onBackPressedDispatcher.addCallback(
+                    compActivity,
+                    object : OnBackPressedCallback(true) {
+                        override fun handleOnBackPressed() {
+                            runCatching {
+                                webView.evaluateJavascript(
+                                    "(function(){ try { return typeof window.__maamHandleAndroidBack === 'function' ? Boolean(window.__maamHandleAndroidBack()) : false; } catch (_) { return false; } })()"
+                                ) { result ->
+                                    if (result != "true") {
+                                        val now = SystemClock.elapsedRealtime()
+                                        if (lastBackPressMs > 0L && now - lastBackPressMs <= 2000L) {
+                                            lastBackPressMs = 0L
+                                            activity.moveTaskToBack(true)
+                                        } else {
+                                            lastBackPressMs = now
+                                            Toast.makeText(
+                                                activity,
+                                                AccountSessionLanguage.text("再按一次返回退出应用", "Press back again to exit"),
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
-                }
-            )
-        }
-    }
-
-    @Command
-    fun setUiTheme(invoke: Invoke) {
-        val dark = invoke.parseArgs(UiThemeArgs::class.java).effectiveDark
-        activity.runOnUiThread {
-            // Only the manager activity. The page header and its separate
-            // status bar remain dark when switching to a provider.
-            val window = activity.window
-            val top = Color.parseColor(if (dark) "#0a2133" else "#dcecee")
-            val bottom = Color.parseColor(if (dark) "#0a1726" else "#deeff4")
-            window.setBackgroundDrawable(ColorDrawable(top))
-            // On Android 15+ edge-to-edge is enforced. Leave insets and
-            // transparent system bars to the existing activity layout.
-            if (Build.VERSION.SDK_INT < 35) {
-                @Suppress("DEPRECATION")
-                window.statusBarColor = top
-                @Suppress("DEPRECATION")
-                window.navigationBarColor =
-                    if (Build.VERSION.SDK_INT < 26) Color.parseColor("#0a1726") else bottom
+                )
             }
-            WindowCompat.getInsetsController(window, window.decorView).apply {
-                isAppearanceLightStatusBars = !dark
-                if (Build.VERSION.SDK_INT >= 26) isAppearanceLightNavigationBars = !dark
-            }
-            invoke.resolve(JSObject())
         }
     }
 
@@ -409,21 +565,27 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     @Command
-    fun hapticFeedback(invoke: Invoke) {
-        val args = invoke.parseArgs(HapticArgs::class.java)
-        // WebView's Vibration API needs the VIBRATE permission; use the system
-        // haptic channel so the shell's touch feedback respects device settings.
-        val effect = when (args.kind) {
-            "selection" -> android.view.HapticFeedbackConstants.CLOCK_TICK
-            "medium" -> android.view.HapticFeedbackConstants.KEYBOARD_TAP
-            "success" -> if (Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.CONFIRM else android.view.HapticFeedbackConstants.LONG_PRESS
-            "warning", "error" -> if (Build.VERSION.SDK_INT >= 30) android.view.HapticFeedbackConstants.REJECT else android.view.HapticFeedbackConstants.LONG_PRESS
-            else -> android.view.HapticFeedbackConstants.VIRTUAL_KEY
-        }
+    fun setUiTheme(invoke: Invoke) {
+        val dark = invoke.parseArgs(UiThemeArgs::class.java).dark
+        activity.applicationContext
+            .getSharedPreferences("maam_ui_prefs", Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean("effective_dark", dark)
+            .apply()
         activity.runOnUiThread {
-            activity.window?.decorView?.performHapticFeedback(effect)
-            invoke.resolve(JSObject())
+            runCatching {
+                val window = activity.window ?: return@runCatching
+                val bgColor = if (dark) Color.parseColor("#0F141F") else Color.parseColor("#F5F7FB")
+                window.decorView.setBackgroundColor(bgColor)
+                window.statusBarColor = Color.TRANSPARENT
+                window.navigationBarColor = Color.TRANSPARENT
+                WindowCompat.getInsetsController(window, window.decorView).apply {
+                    isAppearanceLightStatusBars = !dark
+                    isAppearanceLightNavigationBars = !dark
+                }
+            }
         }
+        invoke.resolve(JSObject())
     }
 
     @Command
@@ -437,15 +599,26 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     fun checkCapabilities(invoke: Invoke) {
         activity.runOnUiThread {
             try {
-                val supported = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                val hasMultiProfile = runCatching {
+                    WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                }.getOrDefault(false)
                 val profiles = JSArray()
-                if (supported) {
-                    for (name in ProfileStore.getInstance().allProfileNames) {
+                var loadedFromProfileStore = false
+                if (hasMultiProfile) {
+                    loadedFromProfileStore = runCatching {
+                        for (name in ProfileStore.getInstance().allProfileNames) {
+                            profiles.put(name)
+                        }
+                        true
+                    }.getOrDefault(false)
+                }
+                if (!loadedFromProfileStore) {
+                    for (name in LegacyCookieVault.allProfileNames(activity)) {
                         profiles.put(name)
                     }
                 }
                 val ret = JSObject().apply {
-                    put("multiProfileSupported", supported)
+                    put("multiProfileSupported", true)
                     put("profileNames", profiles)
                 }
                 invoke.resolve(ret)
@@ -455,58 +628,29 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    private var museMessageRail: android.graphics.Rect? = null
-    private val museMessageRailLayout = android.view.View.OnLayoutChangeListener { view, _, _, _, _, _, _, _, _ ->
-        setMuseMessageRail(view, true)
-    }
-
-    private fun setMuseMessageRail(view: android.view.View, enabled: Boolean) {
-        if (Build.VERSION.SDK_INT < 29) return
-        val other = view.systemGestureExclusionRects.filterNot { it == museMessageRail }.toMutableList()
-        val density = view.resources.displayMetrics.density
-        val middle = view.height / 2
-        val halfHeight = (90 * density).toInt()
-        val railWidth = (26 * density).toInt()
-        museMessageRail = if (enabled && view.width >= railWidth && view.height >= halfHeight * 2) {
-            val target = android.graphics.Rect(0, middle - halfHeight, railWidth, middle + halfHeight)
-            if (other.contains(target)) null else target.also { other.add(it) }
-        } else null
-        view.systemGestureExclusionRects = other
-    }
-
-    @Command
-    fun setMuseMessageGestureArea(invoke: Invoke) {
-        val args = invoke.parseArgs(MuseMessageGestureArgs::class.java)
-        activity.runOnUiThread {
-            val content = activity.findViewById<android.view.View>(android.R.id.content)
-            if (Build.VERSION.SDK_INT >= 29 && content != null) {
-                content.removeOnLayoutChangeListener(museMessageRailLayout)
-                setMuseMessageRail(content, args.enabled)
-                if (args.enabled) content.addOnLayoutChangeListener(museMessageRailLayout)
-            }
-            invoke.resolve(JSObject())
-        }
-    }
-
     @Command
     fun openAccountSession(invoke: Invoke) {
         try {
             val args = invoke.parseArgs(OpenSessionArgs::class.java)
             activity.runOnUiThread {
                 try {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                        return@runOnUiThread
-                    }
-                    if (args.isColdStart) {
-                        val allNames = ProfileStore.getInstance().allProfileNames
-                        if (!allNames.contains(args.uuid)) {
+                    val hasMultiProfile = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
+                    if (hasMultiProfile) {
+                        if (args.isColdStart) {
+                            val allNames = ProfileStore.getInstance().allProfileNames
+                            if (!allNames.contains(args.uuid)) {
+                                invoke.reject(AccountSessionLanguage.text("已提交账号的 Profile 不存在", "Account profile does not exist"))
+                                return@runOnUiThread
+                            }
+                        }
+                    } else {
+                        if (args.isColdStart && !LegacyCookieVault.allProfileNames(activity).contains(args.uuid)) {
                             invoke.reject(AccountSessionLanguage.text("已提交账号的 Profile 不存在", "Account profile does not exist"))
                             return@runOnUiThread
                         }
+                        LegacyCookieVault.ensureProfile(activity, args.uuid)
                     }
 
-                    SharkyPortrait.cancel(args.uuid)
                     val spec = AndroidAccountSessionSpec(
                         providerId = args.providerId,
                         providerName = args.providerName,
@@ -521,21 +665,9 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         switchSeq = args.switchSeq,
                         viewInstanceId = args.viewInstanceId,
                         isColdStart = args.isColdStart,
-                        prewarmOnly = args.prewarmOnly,
-                        revealMuseSidebar = args.revealMuseSidebar,
-                        navigate = args.navigate,
-                        poolRevision = args.poolRevision,
-                        keepUuids = args.keepUuids.toList(),
-                        drawerHtml = args.drawerHtml,
                         desktopBridgeScript = args.desktopBridgeScript,
                     )
 
-                    RecentAccountPages.update(spec.poolRevision, spec.keepUuids)
-                    if (spec.prewarmOnly) {
-                        RecentAccountPages.prewarm(activity, spec)
-                        invoke.resolve(JSObject())
-                        return@runOnUiThread
-                    }
                     val existing = AccountSessionCoordinator.beginSession(spec)
                     if (!AccountSessionCoordinator.isCurrent(spec.switchSeq, spec.viewInstanceId)) {
                         invoke.reject(AccountSessionLanguage.text("切换请求已过期", "Switch request expired"))
@@ -558,38 +690,6 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         } catch (t: Throwable) {
             val detail = t.message ?: t.javaClass.simpleName
             invoke.reject(AccountSessionLanguage.text("打开账号会话失败: $detail", "Failed to open account session: $detail"))
-        }
-    }
-
-    @Command
-    fun probePortrait(invoke: Invoke) {
-        val args = invoke.parseArgs(PortraitArgs::class.java)
-        activity.runOnUiThread {
-            SharkyPortrait.read(activity, args) { data ->
-                val ret = JSObject()
-                ret.put("portrait", data)
-                invoke.resolve(ret)
-            }
-        }
-    }
-
-    @Command
-    fun deliverMobileUi(invoke: Invoke) {
-        val args = invoke.parseArgs(PanelArgs::class.java)
-        activity.runOnUiThread {
-            try {
-                val body = org.json.JSONObject(args.rawJson)
-                if (args.panel == "pool") {
-                    val uuids = body.getJSONArray("keep")
-                    SharkyPortrait.cancel()
-                    RecentAccountPages.update(body.getLong("revision"), List(uuids.length()) { uuids.getString(it) })
-                } else {
-                    AccountSessionCoordinator.currentActivityIfMatching(args.switchSeq)?.receivePanel(args.panel, body)
-                }
-                invoke.resolve(JSObject())
-            } catch (_: Throwable) {
-                invoke.reject("Invalid panel arguments")
-            }
         }
     }
 
@@ -629,6 +729,8 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    RecentAccountPages.discardProfile(args.uuid)
+                    LegacyCookieVault.deleteProfile(activity, args.uuid)
                     invoke.resolve(JSObject())
                     return@runOnUiThread
                 }
@@ -636,7 +738,6 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject(AccountSessionLanguage.text("目标 Profile 视图尚未销毁", "Target profile view is still active"))
                     return@runOnUiThread
                 }
-                SharkyPortrait.cancel(args.uuid)
                 RecentAccountPages.discardProfile(args.uuid)
                 val store = ProfileStore.getInstance()
                 if (store.allProfileNames.contains(args.uuid)) {
@@ -660,11 +761,9 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 val cookies = if (!args.text.isNullOrEmpty()) {
                     args.text!!
+                } else if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    LegacyCookieVault.getCookieForUrl(activity, args.uuid, args.url)
                 } else {
-                    if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                        invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                        return@runOnUiThread
-                    }
                     ProfileStore.getInstance().getProfile(args.uuid)
                         ?.cookieManager?.getCookie(args.url)
                 }
@@ -685,7 +784,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 }
                 clipboard.setPrimaryClip(clip)
                 invoke.resolve(JSObject())
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 invoke.reject(AccountSessionLanguage.text("复制 Cookie 失败，请稍后重试", "Failed to copy cookies. Please retry later."))
             }
         }
@@ -696,12 +795,6 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         val args = invoke.parseArgs(ImportProfileCookiesArgs::class.java)
         activity.runOnUiThread {
             try {
-                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
-                    return@runOnUiThread
-                }
-                val cookieManager = ProfileStore.getInstance().getOrCreateProfile(args.uuid).cookieManager
-                cookieManager.setAcceptCookie(true)
                 val pairs = ArrayList<Pair<String, String>>()
                 if (args.cookieSpecs.isNotEmpty()) {
                     for (spec in args.cookieSpecs) {
@@ -744,8 +837,15 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     invoke.reject(AccountSessionLanguage.text("未生成可写入 Android 容器的 Cookie，请检查格式", "No valid cookies found for Android profile. Check format."))
                     return@runOnUiThread
                 }
-                SharkyPortrait.cancel(args.uuid)
                 RecentAccountPages.discardProfile(args.uuid)
+                if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
+                    LegacyCookieVault.setCookies(activity, args.uuid, pairs, args.clearHosts.toList()) {
+                        invoke.resolve(JSObject())
+                    }
+                    return@runOnUiThread
+                }
+                val cookieManager = ProfileStore.getInstance().getOrCreateProfile(args.uuid).cookieManager
+                cookieManager.setAcceptCookie(true)
                 val clearOps = ArrayList<Pair<String, String>>()
                 for (rawHost in args.clearHosts) {
                     val host = rawHost.trim().trimStart('.').lowercase()
@@ -788,7 +888,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                         }
                     }
                 }
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 invoke.reject(AccountSessionLanguage.text("导入 Cookie 失败，请检查格式后重试", "Failed to import cookies. Check format and retry."))
             }
         }
@@ -814,7 +914,10 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         activity.runOnUiThread {
             try {
                 if (!WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)) {
-                    invoke.reject(AccountSessionLanguage.text("系统 WebView 不支持 MULTI_PROFILE", "System WebView does not support MULTI_PROFILE"))
+                    val ret = JSObject().apply {
+                        put("cookies", LegacyCookieVault.exportCookies(activity, args.uuid, args.urls.toList(), args.allowedHosts.toList()))
+                    }
+                    invoke.resolve(ret)
                     return@runOnUiThread
                 }
                 val profileStore = ProfileStore.getInstance()
@@ -831,15 +934,31 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     .toSet()
                 if (cookieManager != null) {
                     val seen = HashSet<String>()
-                    for (rawUrl in args.urls) {
-                        val u = rawUrl.trim()
-                        if (u.isEmpty()) continue
+                    val parentExported = HashMap<String, String>()
+                    val orderedUrls = args.urls
+                        .map { it.trim() }
+                        .filter { it.isNotEmpty() }
+                        .sortedBy { rawUrl ->
+                            val h = try {
+                                Uri.parse(rawUrl).host?.lowercase()?.trimStart('.') ?: ""
+                            } catch (_: Throwable) {
+                                ""
+                            }
+                            if (allowedSet.contains(h)) 0 else 1
+                        }
+                    for (u in orderedUrls) {
                         val host = try {
                             Uri.parse(u).host?.lowercase()?.trimStart('.') ?: ""
-                        } catch (_: Exception) {
+                        } catch (_: Throwable) {
                             ""
                         }
                         if (host.isEmpty()) continue
+                        val isRootAllowed = allowedSet.contains(host)
+                        val parentRoot = if (!isRootAllowed) {
+                            allowedSet.firstOrNull { root -> host.endsWith(".$root") }
+                        } else {
+                            null
+                        }
                         val rawCookie = cookieManager.getCookie(u) ?: continue
                         for (pair in rawCookie.split(';')) {
                             val trimmed = pair.trim()
@@ -848,9 +967,15 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             val name = trimmed.substring(0, eqIdx).trim()
                             val value = trimmed.substring(eqIdx + 1).trim()
                             if (name.isEmpty()) continue
+                            if (parentRoot != null && parentExported["$parentRoot|$name"] == value) {
+                                continue
+                            }
                             val dedupKey = "$host|$name"
                             if (!seen.add(dedupKey)) continue
-                            val exportedDomain = if (!name.startsWith("__Host-") && allowedSet.contains(host)) {
+                            if (isRootAllowed) {
+                                parentExported["$host|$name"] = value
+                            }
+                            val exportedDomain = if (!name.startsWith("__Host-") && isRootAllowed) {
                                 ".$host"
                             } else {
                                 host
@@ -872,7 +997,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                     put("cookies", arr)
                 }
                 invoke.resolve(ret)
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 invoke.reject(AccountSessionLanguage.text("导出 Cookie 失败，请稍后重试", "Failed to export cookies. Please retry later."))
             }
         }
@@ -882,22 +1007,11 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
     fun openExternalUrl(invoke: Invoke) {
         val args = invoke.parseArgs(OpenExternalUrlArgs::class.java)
         activity.runOnUiThread {
-            try {
-                val uri = Uri.parse(args.url)
-                val scheme = uri.scheme?.lowercase() ?: ""
-                if (scheme != "http" && scheme != "https") {
-                    invoke.reject(AccountSessionLanguage.text("仅允许打开 http/https 外部链接", "Only http/https external URLs are allowed"))
-                    return@runOnUiThread
+            ExternalBrowserLauncher.open(activity, args.url)
+                .onSuccess { invoke.resolve(JSObject()) }
+                .onFailure { t ->
+                    invoke.reject(t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser"))
                 }
-                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                    addCategory(Intent.CATEGORY_BROWSABLE)
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                activity.startActivity(intent)
-                invoke.resolve(JSObject())
-            } catch (t: Throwable) {
-                invoke.reject(t.message ?: AccountSessionLanguage.text("无法调用系统浏览器打开链接", "Failed to open URL in system browser"))
-            }
         }
     }
 
@@ -915,17 +1029,22 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 val customTabPkg = runCatching {
                     CustomTabsClient.getPackageName(activity, null)
                 }.getOrNull()
-                val customTabsIntent = CustomTabsIntent.Builder()
-                    .setShowTitle(true)
-                    .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
-                    .setInstantAppsEnabled(false)
-                    .build()
                 if (!customTabPkg.isNullOrBlank()) {
+                    val customTabsIntent = CustomTabsIntent.Builder()
+                        .setShowTitle(true)
+                        .setShareState(CustomTabsIntent.SHARE_STATE_OFF)
+                        .setInstantAppsEnabled(false)
+                        .build()
                     customTabsIntent.intent.`package` = customTabPkg
-                }
-                try {
-                    customTabsIntent.launchUrl(activity, uri)
-                } catch (_: Throwable) {
+                    try {
+                        customTabsIntent.launchUrl(activity, uri)
+                    } catch (_: Throwable) {
+                        val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
+                            addCategory(Intent.CATEGORY_BROWSABLE)
+                        }
+                        activity.startActivity(fallback)
+                    }
+                } else {
                     val fallback = Intent(Intent.ACTION_VIEW, uri).apply {
                         addCategory(Intent.CATEGORY_BROWSABLE)
                     }
@@ -998,7 +1117,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 conn = (parsed.openConnection() as HttpURLConnection).apply {
                     instanceFollowRedirects = false
                     connectTimeout = 15_000
-                    readTimeout = 60_000
+                    readTimeout = 180_000
                     requestMethod = method
                     useCaches = false
                     args.headers?.forEach { (k, v) ->
@@ -1022,7 +1141,7 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                             val n = input.read(buf)
                             if (n <= 0) break
                             totalRead += n
-                            if (totalRead > 24 * 1024 * 1024) {
+                            if (totalRead > 128 * 1024 * 1024) {
                                 throw IllegalStateException(AccountSessionLanguage.text("响应内容过大", "Response body too large"))
                             }
                             out.write(buf, 0, n)
@@ -1294,21 +1413,26 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
         thread {
             try {
                 val mediaCache = File(context.applicationInfo.dataDir, "media_cache").canonicalFile
+                val filesMediaCache = File(context.filesDir, "media_cache").canonicalFile
                 val staging = File(context.cacheDir, "download_staging").canonicalFile
                 val source = File(args.source).canonicalFile
-                require((source.parentFile == mediaCache || source.parentFile == staging) && source.isFile) {
+                require(
+                    (source.parentFile == mediaCache ||
+                        source.parentFile == filesMediaCache ||
+                        source.parentFile == staging) && source.isFile
+                ) {
                     AccountSessionLanguage.text("缓存文件不存在", "Cached file not found")
                 }
                 val saved = AndroidDownloads.save(context, args.filename, args.mimeType) { out ->
                     source.inputStream().use { input -> input.copyTo(out) }
                 }
-                val location = if (saved.publicDownloads) {
-                    "Download/${saved.filename}"
-                } else {
-                    saved.directory?.resolve(saved.filename)?.absolutePath ?: saved.filename
+                val location = when {
+                    saved.inGallery -> "${saved.gallerySubdir ?: "Pictures/Diehao"}/${saved.filename}"
+                    saved.publicDownloads -> "Download/${saved.filename}"
+                    else -> saved.directory?.resolve(saved.filename)?.absolutePath ?: saved.filename
                 }
                 invoke.resolve(JSObject().apply { put("location", location) })
-            } catch (error: Exception) {
+            } catch (error: Throwable) {
                 invoke.reject(error.message ?: AccountSessionLanguage.text("保存文件失败", "Could not save file"))
             }
         }
@@ -1387,6 +1511,123 @@ class AccountSessionPlugin(private val activity: Activity) : Plugin(activity) {
                 )
             }
         }
+    }
+
+    private fun resolvePhysicalBypassNetwork(context: Context): JSObject {
+        val result = JSObject().apply {
+            put("vpnActive", false)
+            put("networkHandle", "0")
+            put("interfaceName", "")
+        }
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return result
+        var vpnActive = false
+        var bestNetwork: Network? = null
+        var bestScore = -1
+        var bestIface = ""
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val active = runCatching { cm.activeNetwork }.getOrNull()
+            val activeCaps = active?.let { runCatching { cm.getNetworkCapabilities(it) }.getOrNull() }
+            if (active != null && activeCaps != null) {
+                if (activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    vpnActive = true
+                } else if (activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                    activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+                ) {
+                    bestNetwork = active
+                    bestScore = 1000
+                    bestIface = runCatching { cm.getLinkProperties(active)?.interfaceName.orEmpty() }.getOrDefault("")
+                }
+            }
+        }
+        val networks = runCatching { cm.allNetworks }.getOrNull().orEmpty()
+        for (net in networks) {
+            val caps = runCatching { cm.getNetworkCapabilities(net) }.getOrNull() ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                vpnActive = true
+                continue
+            }
+            if (bestNetwork != null && bestScore >= 1000) {
+                continue
+            }
+            if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+                !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            ) {
+                continue
+            }
+            val validatedBonus = if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)) 100 else 0
+            val transportScore = when {
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> 30
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> 25
+                caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> 15
+                else -> 5
+            }
+            val score = validatedBonus + transportScore
+            if (score > bestScore) {
+                bestScore = score
+                bestNetwork = net
+                bestIface = runCatching { cm.getLinkProperties(net)?.interfaceName.orEmpty() }.getOrDefault("")
+            }
+        }
+        val handleStr = if (bestNetwork != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            java.lang.Long.toUnsignedString(bestNetwork.networkHandle)
+        } else {
+            "0"
+        }
+        result.put("vpnActive", vpnActive)
+        result.put("networkHandle", handleStr)
+        result.put("interfaceName", bestIface)
+        return result
+    }
+
+    private fun registerBypassNetworkCallback(context: Context) {
+        if (bypassCallbackRegistered || Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        val cm = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+        bypassCallbackRegistered = true
+        val req = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val notifyUpdate = {
+            runCatching {
+                val info = resolvePhysicalBypassNetwork(context)
+                val nextHandle = info.getString("networkHandle") ?: "0"
+                val vpnActive = info.getBoolean("vpnActive", false)
+                if (nextHandle != lastBypassNetworkHandle || vpnActive != lastBypassVpnActive) {
+                    lastBypassNetworkHandle = nextHandle
+                    lastBypassVpnActive = vpnActive
+                    AccountSessionCoordinator.emitBypassNetworkChanged(nextHandle, vpnActive)
+                }
+            }
+        }
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) { notifyUpdate() }
+            override fun onLost(network: Network) { notifyUpdate() }
+            override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { notifyUpdate() }
+        }
+        runCatching { cm.registerNetworkCallback(req, callback) }
+        val vpnReq = NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        runCatching {
+            cm.registerNetworkCallback(vpnReq, object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) { notifyUpdate() }
+                override fun onLost(network: Network) { notifyUpdate() }
+                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) { notifyUpdate() }
+            })
+        }
+    }
+
+    @Command
+    fun getBypassNetwork(invoke: Invoke) {
+        runCatching {
+            val info = resolvePhysicalBypassNetwork(activity.applicationContext)
+            lastBypassNetworkHandle = info.getString("networkHandle") ?: "0"
+            lastBypassVpnActive = info.getBoolean("vpnActive", false)
+            info
+        }.onSuccess { invoke.resolve(it) }
+            .onFailure { invoke.reject(it.message ?: "getBypassNetwork failed") }
     }
 
     @Command

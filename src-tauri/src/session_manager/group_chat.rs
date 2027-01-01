@@ -23,6 +23,16 @@ impl SessionManager {
         provider_id: raw.provider_id.clone(),
         uuid,
       })
+    } else if raw.provider_id.is_plugin() {
+      let (base, mode) = parse_cue_role_uuid(&raw.uuid)?;
+      let uuid = match mode.as_deref() {
+        Some(m) if m.eq_ignore_ascii_case("agent") => format!("{base}#agent"),
+        _ => base,
+      };
+      Some(AccountKey {
+        provider_id: raw.provider_id.clone(),
+        uuid,
+      })
     } else {
       normalize_uuid(&raw.uuid).map(|uuid| AccountKey {
         provider_id: raw.provider_id.clone(),
@@ -60,6 +70,9 @@ impl SessionManager {
             return Some(format!("{}·{}", role_name, acc.alias.trim()));
           }
         }
+      }
+      if crate::storage::plugin_mode_from_key(key) == Some("agent") {
+        return Some(format!("{}·Agent", acc.alias.trim()));
       }
       Some(acc.alias.clone())
     }
@@ -117,6 +130,15 @@ impl SessionManager {
       if let Some(role_uid) = cue_role_uid_from_key(&key) {
         if !already_member && !acc.cue_agents.iter().any(|p| p.agent_uid == role_uid) {
           return Err(format!("账号「{}」中未找到所选 Cue 角色", acc.alias));
+        }
+      }
+      if crate::storage::plugin_mode_from_key(&key) == Some("agent") && !already_member {
+        let supports_fp = resolve_provider(&key.provider_id).is_some_and(|spec| {
+          spec.info.require_fingerprint_browser
+            || spec.info.plugin_browser.is_some_and(|b| b.allows_fingerprint())
+        });
+        if !supports_fp {
+          return Err(format!("账号「{}」暂不支持以 Agent 模式加入群聊", acc.alias));
         }
       }
       members.push(key);
@@ -549,6 +571,7 @@ impl SessionManager {
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        muse_session_mode: None,
       };
       let new_id = record.id.clone();
       let group_payload = Self::group_metadata_event_payload(&record);
@@ -642,6 +665,7 @@ impl SessionManager {
         .group_member_context_ids
         .retain(|(gid, k), _| gid != &group_id || valid_members.contains(k));
 
+      self.mark_store_dirty();
       Self::spawn_self_hosted_event_push(
         app,
         &locked.store.settings.webdav,
@@ -674,6 +698,7 @@ impl SessionManager {
     shared_context: String,
     shared_skills: Vec<GroupSharedSkill>,
     member_roles: Vec<GroupMemberRole>,
+    muse_session_mode: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let clean_context: String = shared_context.trim().chars().take(8000).collect();
 
@@ -715,6 +740,7 @@ impl SessionManager {
     let prev_ctx = locked.store.group_chats[idx].shared_context.clone();
     let prev_skills = locked.store.group_chats[idx].shared_skills.clone();
     let prev_roles = locked.store.group_chats[idx].member_roles.clone();
+    let prev_muse_mode = locked.store.group_chats[idx].muse_session_mode.clone();
 
     let role_update_ts = now_ms();
     let mut clean_roles: Vec<GroupMemberRole> = Vec::new();
@@ -722,7 +748,7 @@ impl SessionManager {
       let Some(key) = Self::normalize_group_member_key(&mr.member) else {
         continue;
       };
-      let role_str: String = mr.role.trim().chars().take(120).collect();
+      let role_str: String = mr.role.trim().chars().take(2000).collect();
       let cue_agent_uid = mr
         .cue_agent_uid
         .as_deref()
@@ -730,7 +756,15 @@ impl SessionManager {
         .filter(|s| !s.is_empty())
         .map(ToString::to_string);
       let work_note: String = mr.work_note.trim().chars().take(4000).collect();
-      if (role_str.is_empty() && cue_agent_uid.is_none() && work_note.is_empty())
+      let member_muse_mode = if key.provider_id.is_muse() {
+        crate::storage::normalize_muse_session_mode(mr.muse_session_mode.as_deref())
+      } else {
+        None
+      };
+      if (role_str.is_empty()
+        && cue_agent_uid.is_none()
+        && work_note.is_empty()
+        && member_muse_mode.is_none())
         || !members.contains(&key)
         || clean_roles.iter().any(|existing| existing.member == key)
       {
@@ -750,6 +784,7 @@ impl SessionManager {
         cue_agent_uid,
         work_note,
         work_note_updated_at_ms,
+        muse_session_mode: member_muse_mode,
       });
     }
     let mut changed_cue_role_members: HashSet<(ProviderId, String)> = HashSet::new();
@@ -765,6 +800,10 @@ impl SessionManager {
     locked.store.group_chats[idx].shared_context = clean_context;
     locked.store.group_chats[idx].shared_skills = clean_skills;
     locked.store.group_chats[idx].member_roles = clean_roles;
+    if muse_session_mode.is_some() {
+      locked.store.group_chats[idx].muse_session_mode =
+        crate::storage::normalize_muse_session_mode(muse_session_mode.as_deref());
+    }
     if !changed_cue_role_members.is_empty() {
       locked.store.group_chats[idx].thread_bindings.retain(|tb| {
         !changed_cue_role_members.contains(&(tb.member.provider_id.clone(), tb.member.uuid.clone()))
@@ -774,15 +813,14 @@ impl SessionManager {
       locked.store.group_chats[idx].shared_context = prev_ctx;
       locked.store.group_chats[idx].shared_skills = prev_skills;
       locked.store.group_chats[idx].member_roles = prev_roles;
+      locked.store.group_chats[idx].muse_session_mode = prev_muse_mode;
       return Err(err);
     }
 
     locked
       .group_context_synced
       .retain(|(gid, _), _| gid != &group_id);
-    locked
-      .group_member_context_ids
-      .retain(|(gid, _), _| gid != &group_id);
+    self.mark_store_dirty();
 
     Ok(Self::snapshot_from_locked(&locked))
   }
@@ -827,9 +865,7 @@ impl SessionManager {
     locked
       .group_context_synced
       .retain(|(gid, _), _| gid != &group_id);
-    locked
-      .group_member_context_ids
-      .retain(|(gid, _), _| gid != &group_id);
+    self.mark_store_dirty();
 
     Ok(Self::snapshot_from_locked(&locked))
   }
@@ -902,6 +938,7 @@ impl SessionManager {
       let _ = crate::desktop_tools::take_group_followup_attachments(&m.id);
     }
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     if is_group_view {
       Self::set_group_window_title(app, next_title.as_deref());
@@ -946,7 +983,7 @@ impl SessionManager {
     self.emit_snapshot(app, &snap);
     self
       .local_mcp
-      .sync_with_config(Arc::clone(self), next_cfg)
+      .sync_with_config(app.clone(), Arc::clone(self), next_cfg)
       .await;
     Ok((snap, self.local_mcp.status()))
   }
@@ -1141,6 +1178,7 @@ impl SessionManager {
     provider_preset: Option<String>,
     supports_vision: Option<bool>,
     enable_computer_use: Option<bool>,
+    avatar_url: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
     let mut locked = self.inner.lock().await;
     let existing_pos = id
@@ -1162,6 +1200,7 @@ impl SessionManager {
       provider_preset.as_deref().unwrap_or(""),
       supports_vision.unwrap_or(false),
       enable_computer_use.unwrap_or(false),
+      avatar_url.as_deref(),
       created_at,
     )?;
 
@@ -1401,6 +1440,7 @@ impl SessionManager {
     &self,
     group_id: String,
   ) -> Result<ManagerSnapshot, String> {
+    self.bump_group_stop_version(&group_id);
     let mut locked = self.inner.lock().await;
     let idx = locked
       .store
@@ -1413,6 +1453,7 @@ impl SessionManager {
       locked.store.group_chats[idx].messages = prev;
       return Err(err);
     }
+    self.mark_store_dirty();
     if let Ok(mut map) = self.group_webview_interactions.lock() {
       for m in &prev {
         map.remove(&m.id);
@@ -1427,6 +1468,7 @@ impl SessionManager {
     let snap = Self::snapshot_from_locked(&locked);
     drop(locked);
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     Ok(snap)
   }
@@ -1449,6 +1491,7 @@ impl SessionManager {
         GroupReplyStatus::Queued
           | GroupReplyStatus::Sending
           | GroupReplyStatus::Streaming
+          | GroupReplyStatus::Reconciling
           | GroupReplyStatus::WaitingApproval
       )
     }) {
@@ -1467,6 +1510,7 @@ impl SessionManager {
       g.shared_context = prev_ctx;
       return Err(err);
     }
+    self.mark_store_dirty();
     if let Ok(mut map) = self.group_webview_interactions.lock() {
       for m in &prev_msgs {
         if let Some(tx) = map.remove(&m.id) {
@@ -1475,6 +1519,7 @@ impl SessionManager {
       }
     }
     self.cancel_group_cue_watchers_for_group(&group_id);
+    self.cancel_group_muse_watchers_for_group(&group_id);
     self.cancel_group_dot_watchers_for_group(&group_id);
     locked
       .group_context_synced
@@ -1597,14 +1642,6 @@ impl SessionManager {
 
     let mut usable: Vec<Candidate> = Vec::new();
     for (key, alias) in channel_members {
-      let latest_msg = group_messages
-        .iter()
-        .rev()
-        .find(|m| m.role == "assistant" && m.sender.as_ref() == Some(&key));
-      if latest_msg.is_some_and(|m| m.status == GroupReplyStatus::NeedsAuth) {
-        continue;
-      }
-
       let quota = if key.provider_id.is_external() {
         AccountQuotaEval {
           depleted: false,
@@ -1613,6 +1650,9 @@ impl SessionManager {
           effective_used_pct: 50,
         }
       } else if let Some(acc) = Self::find_group_member_account_locked(locked, &key) {
+        if acc.auth_state == AuthState::LoggedOut {
+          continue;
+        }
         evaluate_account_quota(acc)
       } else {
         continue;
@@ -1832,6 +1872,7 @@ impl SessionManager {
     reply_to_id: Option<String>,
     template_id: Option<String>,
   ) -> Result<ManagerSnapshot, String> {
+    crate::observability::record_feature("chat.group.send");
     self
       .send_group_message_inner(app, group_id, content, target_members, auto_channels, None, attachments, reply_to_id, template_id, None)
       .await
@@ -1925,6 +1966,8 @@ impl SessionManager {
         .unwrap_or("我")
         .to_string();
 
+      let group_automation_allowed = crate::extensions::is_group_automation_available(app).await;
+      crate::observability::record_feature("chat.group.send");
       let (snap, user_msg_id, workflow_mode, dispatch_jobs) = {
         let mut locked = self.inner.lock().await;
         if !locked.conflicts.is_empty() {
@@ -2027,7 +2070,7 @@ impl SessionManager {
             locked.store.group_chats[g_idx]
               .messages
               .iter()
-              .any(|m| m.id == *rid && !m.content.trim().is_empty())
+              .any(|m| m.id == *rid && (!m.content.trim().is_empty() || !m.media.is_empty()))
           })
           .map(ToString::to_string);
         let user_id = Uuid::new_v4().hyphenated().to_string();
@@ -2260,7 +2303,7 @@ impl SessionManager {
             let raw_content = effective_raw_content.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
+                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 150))
                   .await;
               }
               mgr
@@ -2292,7 +2335,7 @@ impl SessionManager {
             let raw_content = effective_raw_content.clone();
             tauri::async_runtime::spawn(async move {
               if order_idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 40))
+                tokio::time::sleep(std::time::Duration::from_millis((order_idx as u64) * 150))
                   .await;
               }
               let _ = mgr
@@ -2365,11 +2408,15 @@ impl SessionManager {
       return None;
     }
 
-    if let Some(reply) = self
-      .run_group_member_turn(
+    let initial_stop_ver = self.group_stop_version(group_id);
+    let mut current_key = member_key.clone();
+    let mut excluded: Vec<AccountKey> = Vec::new();
+
+    for attempt in 0..4usize {
+      if let Some(reply) = Box::pin(self.run_group_member_turn(
         app,
         group_id,
-        member_key,
+        &current_key,
         msg_id,
         user_msg_id,
         raw_user_content,
@@ -2377,25 +2424,28 @@ impl SessionManager {
         fallback_stage_instruction,
         attachment,
         hop_depth,
-      )
+      ))
       .await
-    {
-      let mut locked = self.inner.lock().await;
-      locked.group_channel_last_account.insert(
-        (group_id.to_string(), member_key.provider_id.clone()),
-        member_key.clone(),
-      );
-      locked.account_cooldown_until_ms.remove(member_key);
-      return Some((member_key.clone(), reply));
-    }
+      {
+        let mut locked = self.inner.lock().await;
+        locked.group_channel_last_account.insert(
+          (group_id.to_string(), current_key.provider_id.clone()),
+          current_key.clone(),
+        );
+        locked.account_cooldown_until_ms.remove(&current_key);
+        return Some((current_key, reply));
+      }
 
-    let now = now_ms();
-    let failover_snap = {
-      let mut locked = self.inner.lock().await;
-      locked
-        .account_cooldown_until_ms
-        .insert(member_key.clone(), now + AUTO_ROUTE_COOLDOWN_MS);
-      if let Some(channel_pid) = auto_channel {
+      let now = now_ms();
+      excluded.push(current_key.clone());
+      let failover_snap = {
+        let mut locked = self.inner.lock().await;
+        locked
+          .account_cooldown_until_ms
+          .insert(current_key.clone(), now + AUTO_ROUTE_COOLDOWN_MS);
+        let Some(channel_pid) = auto_channel.filter(|_| attempt < 3) else {
+          return None;
+        };
         let Some(g_idx) = locked
           .store
           .group_chats
@@ -2404,8 +2454,7 @@ impl SessionManager {
         else {
           return None;
         };
-        let stop_ver = self.group_stop_version(group_id);
-        let can_failover = self.group_stop_version(group_id) == stop_ver
+        let can_failover = self.group_stop_version(group_id) == initial_stop_ver
           && locked.store.group_chats[g_idx]
             .messages
             .iter()
@@ -2420,7 +2469,6 @@ impl SessionManager {
           return None;
         }
         let eligible_members = Self::collect_group_eligible_members_locked(&locked, g_idx);
-        let excluded = [member_key.clone()];
         let Ok((next_key, next_alias)) = Self::select_auto_channel_account_locked(
           &locked,
           group_id,
@@ -2451,46 +2499,19 @@ impl SessionManager {
           .iter_mut()
           .find(|m| m.id == user_msg_id && m.role == "user")
         {
-          if let Some(slot) = um.targets.iter_mut().find(|t| *t == member_key) {
+          if let Some(slot) = um.targets.iter_mut().find(|t| *t == &current_key) {
             *slot = next_key.clone();
           }
         }
         locked.persist_or_notify(MessageWrites::All);
         Some((next_key, Self::snapshot_from_locked(&locked)))
-      } else {
-        None
-      }
-    };
+      };
 
-    if let Some((next_key, snap)) = failover_snap {
-      self.emit_snapshot(app, &snap);
-      if let Some(reply) = self
-        .run_group_member_turn(
-          app,
-          group_id,
-          &next_key,
-          msg_id,
-          user_msg_id,
-          raw_user_content,
-          stage_instruction,
-          fallback_stage_instruction,
-          attachment,
-          hop_depth,
-        )
-        .await
-      {
-        let mut locked = self.inner.lock().await;
-        locked.group_channel_last_account.insert(
-          (group_id.to_string(), next_key.provider_id.clone()),
-          next_key.clone(),
-        );
-        locked.account_cooldown_until_ms.remove(&next_key);
-        return Some((next_key, reply));
+      if let Some((next_key, snap)) = failover_snap {
+        self.emit_snapshot(app, &snap);
+        current_key = next_key;
       } else {
-        let mut locked = self.inner.lock().await;
-        locked
-          .account_cooldown_until_ms
-          .insert(next_key, now_ms() + AUTO_ROUTE_COOLDOWN_MS);
+        return None;
       }
     }
 
@@ -2581,7 +2602,10 @@ impl SessionManager {
     while let Some(reply) = replies.get(next).copied() {
       if matches!(
         reply.status,
-        GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+        GroupReplyStatus::Queued
+          | GroupReplyStatus::Sending
+          | GroupReplyStatus::Streaming
+          | GroupReplyStatus::Reconciling
           | GroupReplyStatus::WaitingApproval
       ) {
         return None;
@@ -2593,11 +2617,44 @@ impl SessionManager {
       }));
       next += 1;
     }
-    Some(replies.into_iter()
-      .filter(|reply| reply.status == GroupReplyStatus::Done && !reply.content.trim().is_empty())
-      .map(|reply| reply.content.as_str())
-      .collect::<Vec<_>>()
-      .join("\n\n"))
+    let mut media_names: Vec<String> = Vec::new();
+    let mut text_parts: Vec<&str> = Vec::new();
+    for reply in replies {
+      if reply.status != GroupReplyStatus::Done {
+        continue;
+      }
+      if !reply.content.trim().is_empty() {
+        text_parts.push(reply.content.as_str());
+      }
+      for m in &reply.media {
+        if m.local_path.as_deref().is_some_and(|s| !s.trim().is_empty())
+          || m.name.as_deref().is_some_and(|s| !s.trim().is_empty())
+        {
+          let label = m
+            .name
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .or_else(|| m.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()))
+            .unwrap_or("attachment");
+          let tagged = format!("{label} ({})", m.kind);
+          if !media_names.contains(&tagged) {
+            media_names.push(tagged);
+          }
+        }
+      }
+    }
+    let mut joined = text_parts.join("\n\n");
+    if !media_names.is_empty() {
+      let note = format!("[已附带产出文件: {}]", media_names.join(", "));
+      if joined.is_empty() {
+        joined = note;
+      } else {
+        joined.push_str("\n\n");
+        joined.push_str(&note);
+      }
+    }
+    Some(joined)
   }
 
   pub(super) fn commander_worker_results(
@@ -2697,6 +2754,7 @@ impl SessionManager {
       },
       Serial(String),
       Commander,
+      CommanderParent(String),
     }
     let action = {
       let locked = self.inner.lock().await;
@@ -2772,6 +2830,40 @@ impl SessionManager {
               remaining_jobs,
             });
           }
+          if task.kind == GroupTaskKind::CommanderWorker {
+            let parent_hop = message.hop_depth.saturating_sub(1);
+            let round_done = group
+              .messages
+              .iter()
+              .filter(|m| {
+                m.hop_depth == message.hop_depth
+                  && m.task.as_ref().is_some_and(|t| {
+                    t.user_msg_id == task.user_msg_id && t.kind == GroupTaskKind::CommanderWorker
+                  })
+              })
+              .all(|m| {
+                !matches!(
+                  m.status,
+                  GroupReplyStatus::Queued
+                    | GroupReplyStatus::Sending
+                    | GroupReplyStatus::Streaming
+                    | GroupReplyStatus::Reconciling
+                    | GroupReplyStatus::WaitingApproval
+                )
+              });
+            if round_done {
+              if let Some(parent_id) = group.messages.iter().find_map(|m| {
+                let t = m.task.as_ref()?;
+                (m.hop_depth == parent_hop
+                  && t.user_msg_id == task.user_msg_id
+                  && matches!(t.kind, GroupTaskKind::CommanderPlan | GroupTaskKind::CommanderSummary))
+                .then(|| m.id.clone())
+              }) {
+                return Some(ResumeWorkflow::CommanderParent(parent_id));
+              }
+            }
+            return None;
+          }
           Some(ResumeWorkflow::Commander)
         })
     };
@@ -2814,10 +2906,13 @@ impl SessionManager {
           app.clone(), group_id.to_string(), user_msg_id,
         ));
       }
-      None => {}
-      _ => {
+      Some(ResumeWorkflow::CommanderParent(parent_id)) => {
+        let _ = self.continue_group_commander(app, group_id, &parent_id).await;
+      }
+      Some(ResumeWorkflow::Commander) => {
         let _ = self.continue_group_commander(app, group_id, msg_id).await;
       }
+      _ => {}
     }
   }
 
@@ -3121,7 +3216,7 @@ impl SessionManager {
         .filter(|message| {
           matches!(
             message.status,
-            GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+            GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth | GroupReplyStatus::Reconciling
           ) && message.error.as_deref() != Some("已手动停止接力")
         })
         .and_then(|message| {
@@ -3279,7 +3374,7 @@ impl SessionManager {
       if message.task.as_deref() != Some(&task)
         || !matches!(
           message.status,
-          GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
+          GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth | GroupReplyStatus::Reconciling
         )
       {
         return Ok(Some(Self::snapshot_from_locked(&locked)));
@@ -3292,6 +3387,9 @@ impl SessionManager {
       }
       if !media.is_empty() {
         message.media = media;
+      }
+      if message.stage_label.as_deref() == Some("断连自动同步中…") {
+        message.stage_label = None;
       }
       message.status = GroupReplyStatus::Streaming;
       message.hop_depth
@@ -3344,12 +3442,15 @@ impl SessionManager {
     group_id: String,
     msg_id: String,
     resume_commander: bool,
+    force_retry: bool,
   ) -> Result<ManagerSnapshot, String> {
       if resume_commander {
         return self.continue_group_commander(app, &group_id, &msg_id).await;
       }
-      if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await? {
-        return Ok(snapshot);
+      if !force_retry {
+        if let Some(snapshot) = self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await? {
+          return Ok(snapshot);
+        }
       }
       let (snap, member_key, task, hop_depth, auto_ch, run_msg_id) = {
         let mut locked = self.inner.lock().await;
@@ -3374,13 +3475,17 @@ impl SessionManager {
         }
         let summarize_again = target_msg.status == GroupReplyStatus::Done
           && target_msg.task.as_ref().is_some_and(|task| task.kind == GroupTaskKind::CommanderSummary);
-        if !summarize_again && !matches!(
-          target_msg.status,
-          GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth
-        ) {
+        let regenerate_done = force_retry && target_msg.status == GroupReplyStatus::Done;
+        if !summarize_again
+          && !regenerate_done
+          && !matches!(
+            target_msg.status,
+            GroupReplyStatus::Error | GroupReplyStatus::NeedsAuth | GroupReplyStatus::Reconciling
+          )
+        {
           return Err("仅支持重试失败的任务或重新汇总".to_string());
         }
-        if target_msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed) {
+        if !force_retry && target_msg.task.as_ref().is_some_and(|task| task.submission_unconfirmed) {
           return Err("原请求可能已提交，请先在原会话确认执行结果".to_string());
         }
         let member_key = target_msg
@@ -3404,7 +3509,7 @@ impl SessionManager {
             return Err("这条记录缺少原任务指令，请从原问题重新开始".to_string());
           }
           let parent = group.messages[..msg_idx].iter().rev().find(|message| message.role == "user")
-            .filter(|message| message.targets.contains(&member_key))
+            .filter(|message| message.targets.is_empty() || message.targets.contains(&member_key) || force_retry)
             .ok_or_else(|| "找不到对应的原始提问消息，请重新发送".to_string())?;
           let prompt = if parent.content.trim().is_empty() {
             "请查看并处理我上传的附件。"
@@ -3413,6 +3518,11 @@ impl SessionManager {
           };
           GroupReplyTask::new(&parent.id, prompt, GroupTaskKind::Reply)
         };
+        if force_retry {
+          task.submission_unconfirmed = false;
+          task.dot_receipt = None;
+          task.submitted_prompt = None;
+        }
         let stage_label = target_msg.stage_label.as_deref();
         if task.instruction.is_none() && Self::is_group_review_stage(stage_label) {
           let mut earlier_stages = group.messages[..msg_idx].iter().filter(|message| {
@@ -3484,17 +3594,30 @@ impl SessionManager {
         let msg_mut = &mut locked.store.group_chats[g_idx].messages[msg_idx];
         let prev_status = msg_mut.status;
         let prev_content = std::mem::take(&mut msg_mut.content);
+        let prev_media = if force_retry {
+          std::mem::take(&mut msg_mut.media)
+        } else {
+          msg_mut.media.clone()
+        };
         let prev_error = msg_mut.error.take();
         let prev_approval = msg_mut.pending_approval.take();
         let prev_task = msg_mut.task.replace(Box::new(task.clone()));
+        let prev_stage_label = msg_mut.stage_label.clone();
+        if msg_mut.stage_label.as_deref() == Some("断连自动同步中…") {
+          msg_mut.stage_label = None;
+        }
         msg_mut.status = GroupReplyStatus::Queued;
         if let Err(err) = locked.persist() {
           let msg_revert = &mut locked.store.group_chats[g_idx].messages[msg_idx];
           msg_revert.status = prev_status;
           msg_revert.content = prev_content;
+          if force_retry {
+            msg_revert.media = prev_media;
+          }
           msg_revert.error = prev_error;
           msg_revert.pending_approval = prev_approval;
           msg_revert.task = prev_task;
+          msg_revert.stage_label = prev_stage_label;
           return Err(err);
         }
         if let Ok(mut map) = self.group_webview_interactions.lock() {
@@ -3547,8 +3670,45 @@ impl SessionManager {
             auto_ch.as_ref(),
           )
           .await;
-        if reply.is_some() && task.kind == GroupTaskKind::CommanderSummary {
-          let _ = mgr.continue_group_commander(&app_handle, &gid, &mid).await;
+        if reply.is_some() {
+          if task.kind == GroupTaskKind::CommanderSummary {
+            let _ = mgr.continue_group_commander(&app_handle, &gid, &mid).await;
+          } else if task.kind == GroupTaskKind::CommanderWorker {
+            mgr.resume_group_workflow_after_recovery(&app_handle, &gid, &mid).await;
+          } else if task.kind == GroupTaskKind::Reply {
+            let reset_snap = {
+              let mut locked = mgr.inner.lock().await;
+              let mut changed = false;
+              if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == gid) {
+                for m in &mut g.messages {
+                  let matches_review = m.role == "assistant"
+                    && m.id != mid
+                    && Self::is_group_review_stage(m.stage_label.as_deref())
+                    && m.task.as_ref().is_some_and(|t| {
+                      t.user_msg_id == task.user_msg_id && t.kind == GroupTaskKind::Reply
+                    })
+                    && m.status == GroupReplyStatus::Error
+                    && m.error.as_deref().is_some_and(|e| e.contains("前序"));
+                  if matches_review {
+                    m.status = GroupReplyStatus::Queued;
+                    m.error = None;
+                    m.content.clear();
+                    changed = true;
+                  }
+                }
+              }
+              if changed {
+                locked.persist_or_notify(MessageWrites::All);
+                Some(Self::snapshot_from_locked(&locked))
+              } else {
+                None
+              }
+            };
+            if let Some(s) = reset_snap {
+              mgr.emit_snapshot(&app_handle, &s);
+            }
+            mgr.resume_group_workflow_after_recovery(&app_handle, &gid, &mid).await;
+          }
         }
       });
 
@@ -3571,6 +3731,218 @@ impl SessionManager {
     if protocol_recovery {
       return self.recover_unconfirmed_group_reply(app, &group_id, &msg_id).await?
         .ok_or_else(|| "当前消息没有待同步的群会话请求".to_string());
+    }
+    let muse_sync_ctx = {
+      let mut locked = self.inner.lock().await;
+      let candidate = locked
+        .store
+        .group_chats
+        .iter()
+        .find(|group| group.id == group_id)
+        .and_then(|group| {
+          let message = group.messages.iter().find(|m| m.id == msg_id && m.role == "assistant")?;
+          let member_key = message.sender.clone()?;
+          if !member_key.provider_id.is_muse() && !member_key.provider_id.is_xiaodou() {
+            return None;
+          }
+          let previous_status = message.status;
+          let bound_url = if member_key.provider_id.is_muse()
+            && group.effective_muse_session_mode(&member_key) == "main"
+          {
+            None
+          } else {
+            group
+              .thread_bindings
+              .iter()
+              .find(|tb| tb.member == member_key)
+              .map(|tb| tb.thread_url.clone())
+          };
+          Some((member_key, previous_status, bound_url))
+        });
+      if let Some((member_key, previous_status, bound_url)) = candidate {
+        if !locked.conflicts.is_empty() {
+          return Err("存在 UUID 归属冲突，请先处理冲突后再同步".to_string());
+        }
+        let acc = Self::find_group_member_account_locked(&locked, &member_key)
+          .ok_or_else(|| "未找到该成员对应的账号记录".to_string())?
+          .clone();
+        if acc.auth_state == AuthState::LoggedOut {
+          return Err("该成员当前未登录，请先完成登录授权".to_string());
+        }
+        let proxy_url = Self::resolve_account_effective_proxy(&locked.store, &acc)?;
+        let app_data_dir = locked.app_data_dir.clone();
+        let member_lock = Arc::clone(
+          locked
+            .group_member_locks
+            .entry(base_account_key(&member_key))
+            .or_default(),
+        );
+        Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock))
+      } else {
+        None
+      }
+    };
+    if let Some((member_key, previous_status, bound_url, proxy_url, app_data_dir, member_lock)) =
+      muse_sync_ctx
+    {
+      if matches!(
+        previous_status,
+        GroupReplyStatus::Queued | GroupReplyStatus::Sending | GroupReplyStatus::Streaming
+      ) {
+        return Err("该消息仍在生成中，请稍候".to_string());
+      }
+      let _member_guard = member_lock
+        .try_lock()
+        .map_err(|_| "该成员正在处理其他任务，请稍后再同步".to_string())?;
+      let base_key = base_account_key(&member_key);
+      let is_xiaodou = member_key.provider_id.is_xiaodou();
+      let cookie_header = if is_xiaodou {
+        self
+          .read_xiaodou_cookie_header_for_key(app, &base_key)
+          .await
+          .unwrap_or_default()
+      } else {
+        self
+          .read_protocol_cookie_header_for_key(app, &base_key)
+          .await
+          .unwrap_or_default()
+      };
+      if cookie_header.trim().is_empty() {
+        return Err(if is_xiaodou {
+          "未读取到小豆登录 Cookie，请先检查账号登录状态".to_string()
+        } else {
+          "未读取到 Muse 登录 Cookie，请先检查账号登录状态".to_string()
+        });
+      }
+      let outcome = if is_xiaodou {
+        crate::protocol_xiaodou::fetch_latest_reply_for_thread(
+          proxy_url.as_ref(),
+          &cookie_header,
+          bound_url.as_deref(),
+        )
+        .await
+      } else {
+        let session_id = bound_url
+          .as_deref()
+          .and_then(crate::protocol_muse::parse_muse_session_id_from_thread_url);
+        crate::protocol_muse::sync_session_reply_or_approval(
+          proxy_url.as_ref(),
+          &cookie_header,
+          session_id.as_deref(),
+        )
+        .await
+      };
+      match outcome {
+        crate::protocol_client::ProtocolOutcome::NeedsApproval {
+          thread_url,
+          approval,
+          ..
+        } => {
+          if let Some(new_thread) = thread_url {
+            self
+              .save_group_thread_url_binding(app, &group_id, &member_key, new_thread)
+              .await;
+          }
+          {
+            let mut locked = self.inner.lock().await;
+            if let Some(m) = locked
+              .store
+              .group_chats
+              .iter_mut()
+              .find(|g| g.id == group_id)
+              .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+            {
+              if m.stage_label.as_deref() == Some("断连自动同步中…") {
+                m.stage_label = None;
+              }
+            }
+          }
+          self
+            .update_group_message_approval_state(
+              app,
+              &group_id,
+              &msg_id,
+              GroupReplyStatus::WaitingApproval,
+              None,
+              Some(None),
+              Some(Some(approval)),
+              true,
+            )
+            .await;
+          return Ok(self.get_snapshot().await);
+        }
+        crate::protocol_client::ProtocolOutcome::Ok(reply) => {
+          if let Some(new_thread) = reply.thread_url {
+            self
+              .save_group_thread_url_binding(app, &group_id, &member_key, new_thread)
+              .await;
+          }
+          let has_media = !reply.media.is_empty();
+          let cached_media = if has_media {
+            Self::cache_group_media_attachments(
+              &app_data_dir,
+              &member_key.provider_id,
+              proxy_url.as_ref(),
+              &cookie_header,
+              reply.media,
+            )
+            .await
+          } else {
+            Vec::new()
+          };
+          let final_text = reply.text.trim().to_string();
+          if final_text.is_empty() && !has_media {
+            return Err("Muse 服务端暂未生成可同步的回复内容".to_string());
+          }
+          {
+            let mut locked = self.inner.lock().await;
+            let Some(m) = locked
+              .store
+              .group_chats
+              .iter_mut()
+              .find(|g| g.id == group_id)
+              .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+            else {
+              return Err("未找到可同步的回复消息".to_string());
+            };
+            if m.status != previous_status || m.error.as_deref() == Some("已手动停止接力") {
+              return Err("任务状态已更新，请刷新后再同步".to_string());
+            }
+            if m.stage_label.as_deref() == Some("断连自动同步中…") {
+              m.stage_label = None;
+            }
+          }
+          if !cached_media.is_empty() {
+            self
+              .update_group_message_media(app, &group_id, &msg_id, cached_media)
+              .await;
+          }
+          let updated_ok = self
+            .update_group_message_state(
+              app,
+              &group_id,
+              &msg_id,
+              GroupReplyStatus::Done,
+              Some(final_text),
+              Some(None),
+              true,
+            )
+            .await;
+          drop(_member_guard);
+          if updated_ok && previous_status != GroupReplyStatus::Done {
+            self
+              .resume_group_workflow_after_recovery(app, &group_id, &msg_id)
+              .await;
+          }
+          return Ok(self.get_snapshot().await);
+        }
+        crate::protocol_client::ProtocolOutcome::NeedsAuth(msg) => {
+          return Err(msg);
+        }
+        crate::protocol_client::ProtocolOutcome::FallbackWebView(msg) => {
+          return Err(msg);
+        }
+      }
     }
     #[cfg(not(desktop))]
     {
@@ -3721,7 +4093,7 @@ impl SessionManager {
     let tx_inner = Arc::clone(&tx_cell);
     webview
       .eval_with_callback(js, move |raw| {
-        if let Some(sender) = tx_inner.lock().unwrap().take() {
+        if let Some(sender) = tx_inner.lock().unwrap_or_else(|e| e.into_inner()).take() {
           let _ = sender.send(raw);
         }
       })
@@ -3885,11 +4257,12 @@ impl SessionManager {
           );
         }
       }
-      (Some(Self::snapshot_from_locked(&locked)), notify_info)
+      let patched_msg = locked.store.group_chats[group_index].messages[message_index].clone();
+      (Some(patched_msg), notify_info)
     };
 
-    if let Some(snap) = snap_opt {
-      self.emit_snapshot(app, &snap);
+    if let Some(patched_msg) = snap_opt {
+      Self::emit_group_message_patch(app, group_id, &patched_msg);
       if let Some((title, body)) = notify_info {
         self
           .notify_ai_reply(
@@ -3987,7 +4360,6 @@ impl SessionManager {
     Ok((webview, view_id))
   }
 
-  #[cfg(desktop)]
   pub(super) fn normalize_url_for_thread(url: &Url) -> String {
     let scheme = url.scheme().to_ascii_lowercase();
     let host = url.host_str().unwrap_or("").to_ascii_lowercase();
@@ -4115,6 +4487,23 @@ impl SessionManager {
     }
   }
 
+  pub(super) fn is_valid_group_thread_binding_url(member_key: &AccountKey, thread_url: &str) -> bool {
+    if member_key.provider_id.is_muse()
+      && crate::protocol_muse::parse_muse_session_id_from_thread_url(thread_url).is_some()
+    {
+      return true;
+    }
+    let Ok(parsed_url) = Url::parse(thread_url) else {
+      return false;
+    };
+    resolve_provider(&member_key.provider_id).is_some_and(|spec| {
+      matches!(
+        classify_top_level_url(&spec, &parsed_url, false),
+        NavigationDecision::AllowHttps
+      )
+    })
+  }
+
   pub(super) async fn save_group_thread_url_binding(
     &self,
     app: &AppHandle,
@@ -4122,20 +4511,11 @@ impl SessionManager {
     member_key: &AccountKey,
     thread_url: String,
   ) {
-    let Ok(parsed_url) = Url::parse(&thread_url) else {
+    if !Self::is_valid_group_thread_binding_url(member_key, &thread_url) {
       return;
-    };
+    }
     let snap_opt = {
       let mut locked = self.inner.lock().await;
-      let valid_url = resolve_provider(&member_key.provider_id).is_some_and(|spec| {
-        matches!(
-          classify_top_level_url(&spec, &parsed_url, false),
-          NavigationDecision::AllowHttps
-        )
-      });
-      if !valid_url {
-        return;
-      }
       let Some(g) = locked
         .store
         .group_chats
@@ -4596,6 +4976,26 @@ impl SessionManager {
     let is_webview_parallel = !member_key.provider_id.is_external()
       && group.workflow_mode == GroupWorkflowMode::Parallel
       && stage_clean.is_none();
+    let cur_user_text = group
+      .messages
+      .iter()
+      .find(|m| m.id == user_msg_id)
+      .map(|m| m.content.as_str())
+      .unwrap_or("");
+    let recent_group_users: Vec<&str> = group
+      .messages
+      .iter()
+      .rev()
+      .filter(|m| m.role == "user" && m.id != user_msg_id)
+      .take(2)
+      .map(|m| m.content.as_str())
+      .collect();
+    let workflow_section =
+      if Self::should_inject_studio_workflow_prompt(cur_user_text, &recent_group_users) {
+        Some(Self::build_studio_workflow_prompt().to_string())
+      } else {
+        None
+      };
     let note_section = if locked.store.settings.ai_note_access_enabled {
       Some(note_agent::build_note_index_prompt(&locked.store.notes))
     } else {
@@ -4612,8 +5012,9 @@ impl SessionManager {
       .iter()
       .position(|m| m.id == msg_id)
       .unwrap_or(group.messages.len());
-    if matches!(group.workflow_mode, GroupWorkflowMode::Review | GroupWorkflowMode::Serial)
-      && stage_clean.is_some()
+    if (matches!(group.workflow_mode, GroupWorkflowMode::Review | GroupWorkflowMode::Serial)
+      && stage_clean.is_some())
+      || (group.workflow_mode == GroupWorkflowMode::Parallel && stage_clean.is_none())
     {
       if let Some(user_pos) = group.messages.iter().position(|m| m.id == user_msg_id) {
         cutoff = cutoff.min(user_pos);
@@ -4625,7 +5026,7 @@ impl SessionManager {
       .and_then(|um| um.reply_to_id.as_deref())
       .and_then(|rid| group.messages[..cutoff].iter().find(|m| m.id == rid));
     let quoted_block = quoted_msg_opt.and_then(|qm| {
-      let text = if qm.role == "user" {
+      let mut text_opt = if qm.role == "user" {
         let stripped = Self::strip_routing_mentions(&qm.content, &member_pairs);
         let trimmed = stripped.trim();
         if trimmed.is_empty() {
@@ -4635,7 +5036,29 @@ impl SessionManager {
         }
       } else {
         Self::sanitize_history_assistant_text_with_limit(&qm.content, 2000)
-      }?;
+      };
+      if !qm.media.is_empty() {
+        let media_summary = qm
+          .media
+          .iter()
+          .map(|m| {
+            let lbl = m
+              .name
+              .as_deref()
+              .map(str::trim)
+              .filter(|s| !s.is_empty())
+              .unwrap_or("attachment");
+            format!("{lbl} ({})", m.kind)
+          })
+          .collect::<Vec<_>>()
+          .join(", ");
+        let media_note = format!("[附带媒体: {media_summary}]");
+        text_opt = Some(match text_opt {
+          Some(existing) if !existing.trim().is_empty() => format!("{existing}\n{media_note}"),
+          _ => media_note,
+        });
+      }
+      let text = text_opt?;
       let speaker = if qm.role == "user" {
         "用户".to_string()
       } else {
@@ -4655,7 +5078,7 @@ impl SessionManager {
 
     let mut mentioned_blocks: Vec<String> = Vec::new();
     let mut mentioned_msg_ids: HashSet<String> = HashSet::new();
-    if quoted_block.is_none() && group.cross_member_context && stage_clean.is_none() {
+    if group.cross_member_context && stage_clean.is_none() {
       let q_lower = clean_question.to_lowercase();
       let mut candidates: Vec<(&AccountKey, String)> = member_pairs
         .iter()
@@ -4692,10 +5115,32 @@ impl SessionManager {
               && m.id != msg_id
               && m.status == GroupReplyStatus::Done
               && m.sender.as_ref().is_some_and(|s| s == mk)
-              && !m.content.trim().is_empty()
+              && (!m.content.trim().is_empty() || !m.media.is_empty())
           })
         {
-          if let Some(full_text) = Self::sanitize_history_assistant_text_with_limit(&latest.content, 2000) {
+          let mut block_text = Self::sanitize_history_assistant_text_with_limit(&latest.content, 2000);
+          if !latest.media.is_empty() {
+            let media_summary = latest
+              .media
+              .iter()
+              .map(|m| {
+                let lbl = m
+                  .name
+                  .as_deref()
+                  .map(str::trim)
+                  .filter(|s| !s.is_empty())
+                  .unwrap_or("attachment");
+                format!("{lbl} ({})", m.kind)
+              })
+              .collect::<Vec<_>>()
+              .join(", ");
+            let media_note = format!("[产出媒体: {media_summary}]");
+            block_text = Some(match block_text {
+              Some(existing) if !existing.trim().is_empty() => format!("{existing}\n{media_note}"),
+              _ => media_note,
+            });
+          }
+          if let Some(full_text) = block_text {
             seen_speakers.insert(base_mk);
             mentioned_msg_ids.insert(latest.id.clone());
             mentioned_blocks.push(if is_hark {
@@ -4782,6 +5227,9 @@ impl SessionManager {
       if let Some(ref ns) = note_section {
         sys_sections.push(ns.clone());
       }
+      if let Some(ref wf) = workflow_section {
+        sys_sections.push(wf.clone());
+      }
       if let Some(ref ds) = desktop_section {
         sys_sections.push(ds.clone());
       }
@@ -4856,44 +5304,61 @@ impl SessionManager {
       return Some((system_section, user_section, full_prompt, fingerprint, context_ids));
     }
 
-    let include_general_history = quoted_block.is_none() && (group.cross_member_context || stage_clean.is_some());
+    let is_external = member_key.provider_id.is_external();
+    let include_general_history =
+      is_external || group.cross_member_context || stage_clean.is_some();
     let history_lines = if include_general_history {
-      group.messages[..cutoff]
-        .iter()
-        .rev()
-        .filter(|m| {
-          m.id != user_msg_id
-            && m.id != msg_id
-            && !mentioned_msg_ids.contains(&m.id)
-            && (stage_clean.is_some() || !was_delivered(m))
-            && m.status == GroupReplyStatus::Done
-            && !m.content.trim().is_empty()
-        })
-        .filter_map(|m| {
-          if m.role == "user" {
-            let q = Self::strip_routing_mentions(&m.content, &member_pairs);
-            let snip: String = q.trim().chars().take(200).collect();
-            if snip.is_empty() {
-              None
-            } else {
-              Some((&m.id, format!("- 提问: {snip}")))
-            }
-          } else {
-            let snip = Self::sanitize_history_assistant_text_with_limit(&m.content, 400)?;
+      let own_only = is_external && !group.cross_member_context && stage_clean.is_none();
+      let max_items = if is_external { 12usize } else { 6usize };
+      let user_limit = if is_external { 1200usize } else { 200usize };
+      let asst_limit = if is_external { 1800usize } else { 400usize };
+      let char_budget = if is_external { 16_000usize } else { 4_000usize };
+      let mut used_chars = 0usize;
+      let mut out_rev = Vec::new();
+      for m in group.messages[..cutoff].iter().rev() {
+        if out_rev.len() >= max_items {
+          break;
+        }
+        if m.id == user_msg_id
+          || m.id == msg_id
+          || mentioned_msg_ids.contains(&m.id)
+          || (!is_external && stage_clean.is_none() && was_delivered(m))
+          || m.status != GroupReplyStatus::Done
+          || m.content.trim().is_empty()
+        {
+          continue;
+        }
+        if own_only
+          && m.role != "user"
+          && m.sender.as_ref().map(base_account_key) != Some(base_account_key(member_key))
+        {
+          continue;
+        }
+        let line_opt = if m.role == "user" {
+          let q = Self::strip_routing_mentions(&m.content, &member_pairs);
+          let snip: String = q.trim().chars().take(user_limit).collect();
+          (!snip.is_empty()).then(|| (&m.id, format!("- 提问: {snip}")))
+        } else {
+          Self::sanitize_history_assistant_text_with_limit(&m.content, asst_limit).map(|snip| {
             let raw_speaker = m
               .sender
               .as_ref()
               .and_then(|sk| Self::resolve_member_alias_locked(&locked, sk))
               .unwrap_or_else(|| m.sender_name.clone());
             let label = Self::format_safe_speaker_label(&raw_speaker, m.sender.as_ref());
-            Some((&m.id, format!("- {label}: {snip}")))
+            (&m.id, format!("- {label}: {snip}"))
+          })
+        };
+        if let Some((mid, line)) = line_opt {
+          let len = line.chars().count();
+          if !out_rev.is_empty() && used_chars + len > char_budget {
+            break;
           }
-        })
-        .take(6)
-        .collect::<Vec<_>>()
-        .into_iter()
-        .rev()
-        .collect::<Vec<_>>()
+          used_chars += len;
+          out_rev.push((mid, line));
+        }
+      }
+      out_rev.into_iter().rev().collect::<Vec<_>>()
     } else {
       Vec::new()
     };
@@ -4964,6 +5429,9 @@ impl SessionManager {
       if let Some(ns) = note_section {
         sys_sections.push(ns);
       }
+      if let Some(wf) = workflow_section {
+        sys_sections.push(wf);
+      }
       if let Some(ds) = desktop_section {
         sys_sections.push(ds);
       }
@@ -4972,26 +5440,25 @@ impl SessionManager {
     let mut user_sections: Vec<String> = Vec::new();
     if let Some(ref qb) = quoted_block {
       user_sections.push(qb.clone());
-    } else {
-      for mb in &mentioned_blocks {
-        user_sections.push(mb.clone());
-      }
-      if !history_lines.is_empty() && (!is_commander_stage || hop_depth == 0) {
-        let history = history_lines
-          .into_iter()
-          .map(|(id, line)| {
-            context_ids.push(id.clone());
-            line
-          })
-          .collect::<Vec<_>>()
-          .join("\n");
-        if is_commander_stage && is_hark {
-          user_sections.push(format!("此前讨论背景：\n{history}"));
-        } else if is_hark {
-          user_sections.push(format!("此前讨论参考：\n{history}"));
-        } else {
-          user_sections.push(format!("[上文纪要]\n{history}"));
-        }
+    }
+    for mb in &mentioned_blocks {
+      user_sections.push(mb.clone());
+    }
+    if !history_lines.is_empty() && (!is_commander_stage || hop_depth == 0) {
+      let history = history_lines
+        .into_iter()
+        .map(|(id, line)| {
+          context_ids.push(id.clone());
+          line
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+      if is_commander_stage && is_hark {
+        user_sections.push(format!("此前讨论背景：\n{history}"));
+      } else if is_hark {
+        user_sections.push(format!("此前讨论参考：\n{history}"));
+      } else {
+        user_sections.push(format!("[上文纪要]\n{history}"));
       }
     }
 
@@ -5039,7 +5506,7 @@ impl SessionManager {
       ));
     }
 
-    let system_section = sys_sections.join("\n\n");
+      let system_section = sys_sections.join("\n\n");
     let user_section = user_sections.join("\n\n");
     let full_prompt = if system_section.is_empty() {
       user_section.clone()
@@ -5047,5 +5514,444 @@ impl SessionManager {
       format!("{system_section}\n\n{user_section}")
     };
     Some((system_section, user_section, full_prompt, fingerprint, context_ids))
+  }
+
+  pub(super) fn spawn_group_auto_reconcile(
+    self: &Arc<Self>,
+    app: AppHandle,
+    group_id: String,
+    msg_id: String,
+    fallback_error: String,
+  ) {
+    let mgr = Arc::clone(self);
+    tauri::async_runtime::spawn(async move {
+      let mut stop_rx = mgr.subscribe_group_stop(&group_id);
+      let is_webview = {
+        let locked = mgr.inner.lock().await;
+        locked
+          .store
+          .group_chats
+          .iter()
+          .find(|g| g.id == group_id)
+          .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
+          .and_then(|m| m.sender.as_ref())
+          .is_some_and(|s| {
+            !s.provider_id.is_muse()
+              && !s.provider_id.is_dot()
+              && !s.provider_id.is_xiaodou()
+              && !s.provider_id.is_cue()
+              && !s.provider_id.is_external()
+          })
+      };
+      let delays: &[u64] = if is_webview {
+        &[10, 25, 45]
+      } else {
+        &[3, 8, 15, 30]
+      };
+      for delay_secs in delays {
+        tokio::select! {
+          _ = stop_rx.changed() => return,
+          _ = tokio::time::sleep(std::time::Duration::from_secs(*delay_secs)) => {}
+        }
+        let still_reconciling = {
+          let locked = mgr.inner.lock().await;
+          locked
+            .store
+            .group_chats
+            .iter()
+            .find(|g| g.id == group_id)
+            .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
+            .is_some_and(|m| m.status == GroupReplyStatus::Reconciling)
+        };
+        if !still_reconciling {
+          return;
+        }
+        if mgr
+          .sync_group_message_reply(&app, group_id.clone(), msg_id.clone())
+          .await
+          .is_ok()
+        {
+          return;
+        }
+      }
+      let should_fail = {
+        let mut locked = mgr.inner.lock().await;
+        if let Some(m) = locked
+          .store
+          .group_chats
+          .iter_mut()
+          .find(|g| g.id == group_id)
+          .and_then(|g| g.messages.iter_mut().find(|m| m.id == msg_id))
+        {
+          if m.status == GroupReplyStatus::Reconciling {
+            if m.stage_label.as_deref() == Some("断连自动同步中…") {
+              m.stage_label = None;
+            }
+            true
+          } else {
+            false
+          }
+        } else {
+          false
+        }
+      };
+      if should_fail {
+        mgr
+          .update_group_message_state(
+            &app,
+            &group_id,
+            &msg_id,
+            GroupReplyStatus::Error,
+            None,
+            Some(Some(fallback_error)),
+            true,
+          )
+          .await;
+      }
+    });
+  }
+
+  pub async fn reconcile_group_unconfirmed_messages(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: Option<String>,
+  ) -> Result<usize, String> {
+    let cutoff = now_ms().saturating_sub(15 * 60 * 1000);
+    let targets: Vec<(String, String)> = {
+      let locked = self.inner.lock().await;
+      let mut out = Vec::new();
+      for g in &locked.store.group_chats {
+        if let Some(ref only_gid) = group_id {
+          if &g.id != only_gid {
+            continue;
+          }
+        }
+        for m in g.messages.iter().rev() {
+          if m.role != "assistant" {
+            continue;
+          }
+          let is_reconciling = m.status == GroupReplyStatus::Reconciling;
+          let is_recent_unconfirmed = m.status == GroupReplyStatus::Error
+            && m.created_at_ms >= cutoff
+            && m.task.as_ref().is_some_and(|t| t.submission_unconfirmed);
+          if is_reconciling || is_recent_unconfirmed {
+            out.push((g.id.clone(), m.id.clone()));
+            if out.len() >= 6 {
+              break;
+            }
+          }
+        }
+        if out.len() >= 6 {
+          break;
+        }
+      }
+      out
+    };
+    let count = targets.len();
+    for (gid, mid) in targets {
+      let mgr = Arc::clone(self);
+      let app_c = app.clone();
+      tauri::async_runtime::spawn(async move {
+        let _ = mgr.sync_group_message_reply(&app_c, gid, mid).await;
+      });
+    }
+    Ok(count)
+  }
+
+  pub(super) async fn build_external_chat_history_messages(
+    &self,
+    group_id: &str,
+    member_key: &AccountKey,
+    msg_id: &str,
+    user_msg_id: &str,
+    stage_instruction: Option<&str>,
+  ) -> Vec<(String, String)> {
+    let locked = self.inner.lock().await;
+    let Some(group) = locked.store.group_chats.iter().find(|g| g.id == group_id) else {
+      return Vec::new();
+    };
+    let member_pairs: Vec<(AccountKey, String)> = group
+      .members
+      .iter()
+      .map(|mk| {
+        let alias = Self::resolve_member_alias_locked(&locked, mk)
+          .unwrap_or_else(|| mk.uuid.chars().take(6).collect());
+        (mk.clone(), alias)
+      })
+      .collect();
+    let stage_clean = stage_instruction
+      .map(str::trim)
+      .filter(|s| !s.is_empty());
+    let mut cutoff = group
+      .messages
+      .iter()
+      .position(|m| m.id == msg_id)
+      .unwrap_or(group.messages.len());
+    if (group.workflow_mode == GroupWorkflowMode::Review && stage_clean.is_some())
+      || (group.workflow_mode == GroupWorkflowMode::Parallel && stage_clean.is_none())
+    {
+      if let Some(user_pos) = group.messages.iter().position(|m| m.id == user_msg_id) {
+        cutoff = cutoff.min(user_pos);
+      }
+    }
+    let own_only = !group.cross_member_context && stage_clean.is_none();
+    let base_self = base_account_key(member_key);
+    let mut used_chars = 0usize;
+    let mut out_rev: Vec<(String, String)> = Vec::new();
+    for m in group.messages[..cutoff].iter().rev() {
+      if out_rev.len() >= 12 {
+        break;
+      }
+      if m.id == user_msg_id
+        || m.id == msg_id
+        || m.status != GroupReplyStatus::Done
+        || m.content.trim().is_empty()
+      {
+        continue;
+      }
+      let pair = if m.role == "user" {
+        let q = Self::strip_routing_mentions(&m.content, &member_pairs);
+        let text: String = q.trim().chars().take(1200).collect();
+        (!text.is_empty()).then(|| ("user".to_string(), text))
+      } else {
+        let is_own = m.sender.as_ref().map(base_account_key) == Some(base_self.clone());
+        if own_only && !is_own {
+          continue;
+        }
+        Self::sanitize_history_assistant_text_with_limit(&m.content, 1800).map(|text| {
+          if is_own {
+            ("assistant".to_string(), text)
+          } else {
+            let raw_speaker = m
+              .sender
+              .as_ref()
+              .and_then(|sk| Self::resolve_member_alias_locked(&locked, sk))
+              .unwrap_or_else(|| m.sender_name.clone());
+            let label = Self::format_safe_speaker_label(&raw_speaker, m.sender.as_ref());
+            ("user".to_string(), format!("[{label} 的回复]\n{text}"))
+          }
+        })
+      };
+      if let Some((role, content)) = pair {
+        let len = content.chars().count();
+        if !out_rev.is_empty() && used_chars + len > 16_000 {
+          break;
+        }
+        used_chars += len;
+        out_rev.push((role, content));
+      }
+    }
+    out_rev.into_iter().rev().collect()
+  }
+
+  pub async fn delete_group_message(
+    &self,
+    app: &AppHandle,
+    group_id: String,
+    msg_id: String,
+  ) -> Result<ManagerSnapshot, String> {
+    let snap = {
+      let mut locked = self.inner.lock().await;
+      let g_idx = locked
+        .store
+        .group_chats
+        .iter()
+        .position(|g| g.id == group_id)
+        .ok_or_else(|| "未找到对应的群聊".to_string())?;
+      let prev = locked.store.group_chats[g_idx].messages.clone();
+      let Some(target_msg) = prev.iter().find(|m| m.id == msg_id) else {
+        return Err("未找到要删除的消息".to_string());
+      };
+      if matches!(
+        target_msg.status,
+        GroupReplyStatus::Queued
+          | GroupReplyStatus::Sending
+          | GroupReplyStatus::Streaming
+          | GroupReplyStatus::Reconciling
+          | GroupReplyStatus::WaitingApproval
+      ) {
+        return Err("该消息仍在生成或同步中，请先停止后再删除".to_string());
+      }
+      locked.store.group_chats[g_idx]
+        .messages
+        .retain(|m| m.id != msg_id);
+      if let Err(err) = locked.persist() {
+        locked.store.group_chats[g_idx].messages = prev;
+        return Err(err);
+      }
+      self.mark_store_dirty();
+      Self::snapshot_from_locked(&locked)
+    };
+    self.emit_snapshot(app, &snap);
+    Ok(snap)
+  }
+
+  pub async fn edit_and_resend_group_message(
+    self: &Arc<Self>,
+    app: &AppHandle,
+    group_id: String,
+    msg_id: String,
+    new_content: String,
+  ) -> Result<ManagerSnapshot, String> {
+    let trimmed = new_content.trim().to_string();
+    if trimmed.is_empty() {
+      return Err("编辑后的消息不能为空".to_string());
+    }
+    let (targets_opt, reply_to_id, prev_messages) = {
+      let mut locked = self.inner.lock().await;
+      let g_idx = locked
+        .store
+        .group_chats
+        .iter()
+        .position(|g| g.id == group_id)
+        .ok_or_else(|| "未找到对应的群聊".to_string())?;
+      let pos = locked.store.group_chats[g_idx]
+        .messages
+        .iter()
+        .position(|m| m.id == msg_id && m.role == "user")
+        .ok_or_else(|| "未找到要编辑的用户消息".to_string())?;
+      let has_running_turn = locked.store.group_chats[g_idx].messages.iter().any(|m| {
+        m.role == "assistant"
+          && m.task.as_ref().is_some_and(|t| t.user_msg_id == msg_id)
+          && matches!(
+            m.status,
+            GroupReplyStatus::Queued
+              | GroupReplyStatus::Sending
+              | GroupReplyStatus::Streaming
+              | GroupReplyStatus::Reconciling
+              | GroupReplyStatus::WaitingApproval
+          )
+      });
+      if has_running_turn {
+        return Err("该轮回复仍在生成中，请先停止后再编辑重发".to_string());
+      }
+      let targets = locked.store.group_chats[g_idx].messages[pos].targets.clone();
+      let reply_to = locked.store.group_chats[g_idx].messages[pos].reply_to_id.clone();
+      let prev = locked.store.group_chats[g_idx].messages.clone();
+      let mut remove_ids: HashSet<String> = HashSet::new();
+      remove_ids.insert(msg_id.clone());
+      for m in &locked.store.group_chats[g_idx].messages {
+        if m.role == "assistant" && m.task.as_ref().is_some_and(|t| t.user_msg_id == msg_id) {
+          remove_ids.insert(m.id.clone());
+        }
+      }
+      for m in locked.store.group_chats[g_idx].messages.iter().skip(pos + 1) {
+        if m.role == "user" {
+          break;
+        }
+        if m.role == "assistant" && m.task.is_none() {
+          remove_ids.insert(m.id.clone());
+        }
+      }
+      locked.store.group_chats[g_idx]
+        .messages
+        .retain(|m| !remove_ids.contains(&m.id));
+      if let Err(err) = locked.persist() {
+        locked.store.group_chats[g_idx].messages = prev;
+        return Err(err);
+      }
+      self.mark_store_dirty();
+      let targets_opt = (!targets.is_empty()).then_some(targets);
+      (targets_opt, reply_to, prev)
+    };
+    match self
+      .send_group_message(app, group_id.clone(), trimmed, targets_opt, None, None, reply_to_id, None)
+      .await
+    {
+      Ok(snap) => Ok(snap),
+      Err(err) => {
+        let rollback_snap = {
+          let mut locked = self.inner.lock().await;
+          if let Some(g) = locked.store.group_chats.iter_mut().find(|g| g.id == group_id) {
+            g.messages = prev_messages;
+            let _ = locked.persist();
+            self.mark_store_dirty();
+            Some(Self::snapshot_from_locked(&locked))
+          } else {
+            None
+          }
+        };
+        if let Some(snap) = rollback_snap {
+          self.emit_snapshot(app, &snap);
+        }
+        Err(err)
+      }
+    }
+  }
+
+  pub async fn search_group_messages(
+    &self,
+    group_id: String,
+    query: String,
+    limit: Option<usize>,
+  ) -> Result<Vec<GroupChatMessage>, String> {
+    let q = query.trim().to_lowercase();
+    if q.is_empty() {
+      return Ok(Vec::new());
+    }
+    let cap = limit.unwrap_or(60).clamp(1, 100);
+    let (mut db_hits, hot_hits) = {
+      let locked = self.inner.lock().await;
+      let db_hits = locked
+        .storage
+        .search_group_messages(&group_id, &q, cap)
+        .unwrap_or_default();
+      let hot_hits: Vec<GroupChatMessage> = locked
+        .store
+        .group_chats
+        .iter()
+        .find(|g| g.id == group_id)
+        .map(|g| {
+          g.messages
+            .iter()
+            .filter(|m| {
+              m.content.to_lowercase().contains(&q) || m.sender_name.to_lowercase().contains(&q)
+            })
+            .cloned()
+            .collect()
+        })
+        .unwrap_or_default();
+      (db_hits, hot_hits)
+    };
+    let mut by_id: HashMap<String, GroupChatMessage> = HashMap::new();
+    for m in db_hits.drain(..) {
+      by_id.insert(m.id.clone(), m);
+    }
+    for m in hot_hits {
+      by_id.insert(m.id.clone(), m);
+    }
+    let mut merged: Vec<GroupChatMessage> = by_id.into_values().collect();
+    merged.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+    merged.truncate(cap);
+    Ok(merged)
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn valid_group_thread_binding_url_accepts_muse_custom_scheme_only_for_muse() {
+    let muse_key = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "u-muse".to_string(),
+    };
+    let hark_key = AccountKey {
+      provider_id: ProviderId::hark(),
+      uuid: "u-hark".to_string(),
+    };
+    assert!(SessionManager::is_valid_group_thread_binding_url(
+      &muse_key,
+      "muse://session/abc123"
+    ));
+    assert!(!SessionManager::is_valid_group_thread_binding_url(
+      &hark_key,
+      "muse://session/abc123"
+    ));
+    assert!(SessionManager::is_valid_group_thread_binding_url(
+      &hark_key,
+      "https://app.hark.com/chat/conv-1"
+    ));
   }
 }

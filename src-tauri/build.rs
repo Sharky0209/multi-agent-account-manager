@@ -1,9 +1,11 @@
 const APP_COMMANDS: &[&str] = &[
   "get_manager_state",
+  "mark_manager_ui_painted",
   "select_provider",
   "add_account",
   "rename_account",
   "test_account_proxy",
+  "check_ip_purity",
   "update_relay_proxy_settings",
   "fetch_subscription_nodes",
   "check_accounts_proxy_health",
@@ -51,18 +53,33 @@ const APP_COMMANDS: &[&str] = &[
   "set_protocol_capture_enabled",
   "export_protocol_capture",
   "remove_account",
+  "batch_remove_accounts",
   "reorder_accounts",
+  "batch_set_account_group",
+  "rename_account_group",
   "reorder_providers",
   "reorder_group_chats",
   "reload_account",
   "clear_account_data",
+  "clear_account_video_cooldown",
+  "set_user_avatar",
+  "record_client_diagnostic_log",
+  "build_diagnostic_preview",
+  "export_diagnostic_bundle",
+  "submit_diagnostic_report",
+  "read_clipboard_image",
+  "convert_heic_to_jpeg",
+  "get_desktop_queue_status",
   "reveal_downloaded_file",
   "pick_download_directory",
   "switch_account",
   "set_modal_active",
   "haptic_feedback",
+  "focus_manager_webview",
+  "open_muse_network_url",
   "set_ui_zoom",
   "set_desktop_drawer_open",
+  "set_desktop_resizing",
   "set_desktop_left_pane_width",
   "set_app_theme",
   "coast_location",
@@ -103,6 +120,9 @@ const APP_COMMANDS: &[&str] = &[
   "load_cached_media",
   "load_chat_history",
   "save_cached_media_to_downloads",
+  "save_media_url_to_downloads",
+  "stage_dropped_attachment_chunk",
+  "apply_studio_workflow_from_chat",
   "sync_group_message_reply",
   "clear_group_messages",
   "start_group_new_topic",
@@ -117,6 +137,20 @@ const APP_COMMANDS: &[&str] = &[
   "reset_site_adapter_overrides",
   "check_for_updates",
   "download_and_install_update",
+  "apply_frontend_hot_update",
+  "rollback_frontend_hot_update",
+  "get_community_qr",
+  "get_special_thanks",
+  "get_sponsors",
+  "get_announcements",
+  "get_current_lottery",
+  "get_my_wins",
+  "claim_lottery_win",
+  "join_lottery",
+  "send_account_email_code",
+  "bind_account_email",
+  "get_server_turnstile_config",
+  "record_telemetry_feature",
   "window_control",
   "open_external_url",
   "export_sync_bundle",
@@ -138,6 +172,10 @@ const APP_COMMANDS: &[&str] = &[
   "self_hosted_sync_logout",
   "self_hosted_sync_pull_events_now",
   "account_auth",
+  "account_change_password",
+  "account_send_password_reset_code",
+  "account_confirm_password_reset",
+  "reset_cloud_e2ee_passphrase",
   "account_refresh_profile",
   "account_list_devices",
   "account_revoke_device",
@@ -181,7 +219,12 @@ const APP_COMMANDS: &[&str] = &[
 ];
 
 fn inject_local_build_env() {
-  const KEYS: &[&str] = &["DIEHAO_SERVER_URL", "DIEHAO_PRO_PUBLIC_KEY_B64", "MAAM_RELAY_URL"];
+  const KEYS: &[&str] = &[
+    "DIEHAO_SERVER_URL",
+    "DIEHAO_PRO_PUBLIC_KEY_B64",
+    "DIEHAO_EDITION",
+    "MAAM_RELAY_URL",
+  ];
   for key in KEYS {
     println!("cargo:rerun-if-env-changed={key}");
   }
@@ -231,6 +274,12 @@ fn inject_local_build_env() {
 
 fn main() {
   inject_local_build_env();
+  if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    if matches!(arch.as_str(), "aarch64" | "x86_64") {
+      println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
+  }
   if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("ios") {
     let out_dir = std::env::var("OUT_DIR").expect("missing OUT_DIR");
     let target = std::env::var("TARGET").expect("missing TARGET");
@@ -273,7 +322,9 @@ fn main() {
         let leaked: &'static [&'static str] = Box::leak(refs.into_boxed_slice());
         attributes = attributes.plugin(
           "pro",
-          tauri_build::InlinedPlugin::new().commands(leaked),
+          tauri_build::InlinedPlugin::new()
+            .commands(leaked)
+            .default_permission(tauri_build::DefaultPluginPermissions::AllowAllCommands),
         );
       }
     }

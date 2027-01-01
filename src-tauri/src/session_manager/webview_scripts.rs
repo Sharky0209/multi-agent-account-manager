@@ -147,7 +147,7 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
       }
 
       const capHost = (location.hostname || '').toLowerCase();
-      const skipProtoWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
+      const skipProtoWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => capHost === d || capHost.endsWith('.' + d));
       if (!skipProtoWsHook && typeof window.WebSocket === 'function') {
         const PrevWS = window.WebSocket;
         const origWsSend = PrevWS.prototype.send;
@@ -258,6 +258,7 @@ pub(super) const PROTOCOL_CAPTURE_INIT_JS: &str = r#"(() => {
 #[cfg(desktop)]
 pub(super) const BACKGROUND_RAF_INIT_JS: &str = r#"(() => {
   try {
+    if (window !== window.top) return;
     if (window.__maamRafInstalled) return;
     window.__maamRafInstalled = true;
     const origRaf = window.requestAnimationFrame ? window.requestAnimationFrame.bind(window) : null;
@@ -310,14 +311,23 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         window.__maamAutoApproveWatcher = true;
         const DANGER_RE = /注销(?:账号|账户)|退出登录|退出账户|确认退出|删除账号|删除账户|停用账号|永久封禁|确认支付|确认付款|立即购买|确认订阅|充值|转账|更改邮箱|delete\s+(?:my\s+)?account|logout|log\s+out|sign\s+out|payment\s+checkout|purchase\s+now|transfer\s+money|deactivate\s+account|reset\s+account/i;
         window.__maamIsDangerText = (s) => DANGER_RE.test(String(s || ''));
-        const PROMPT_RE = /授权|审批|权限|批准|请求允许|请求执行|需要你的允许|需要您的允许|需要确认|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|仅允许当前|永久允许|始终允许|总是允许|想(?:要|使用|访问|运行|执行|打开|上传|下载|读取|写入|查看|获取|调用|连接|发送)|允许.{0,28}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|wants to|would like to|asks? to|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
+        const COOKIE_BANNER_RE = /cookie|privacy\s+policy|隐私政策|隐私声明|使用\s*cookie|accept\s+all\s+cookies|manage\s+cookies|newsletter|订阅通知/i;
+        const PROMPT_RE = /授权|审批|权限|批准|需要审核|请求允许|请求执行|需要你的允许|需要您的允许|是否(?:允许|批准|授权|同意)|要允许|你的助手想要|助手想要|仅允许当前|永久允许|始终允许|总是允许|允许.{0,28}(?:此操作|此次|使用|运行|执行|访问|操作|工具|命令|浏览|上传|下载|读取|写入|修改|打开|连接|发送|调用|查看|获取)|approve|approval|authorize|permission|needs\s+review|needs approval|allow\s+.{0,32}\bto\b|allow\s+.{0,24}(?:this|use|run|execute|access|tool|command|browser|upload|download|read|write|open|connect|send)/i;
+        const AUTH_PAGE_HOST_RE = /(?:^|\.)(?:auth\.meta\.com|facebook\.com|instagram\.com|accounts\.google\.com|appleid\.apple\.com|idmsa\.apple\.com|login\.microsoftonline\.com)$/i;
+        const AUTH_PAGE_PATH_RE = /\/(?:login|signin|sign-in|oauth|checkpoint|two_factor|two-factor|2fa|authenticator|verify|sso)\b/i;
+        const isMuseHost = (h) => h === 'muse.ai' || h.endsWith('.muse.ai') || h === 'museai.com' || h.endsWith('.museai.com');
+        const MUSE_REVIEW_BTN_RE = /^(?:审核|去审核|立即审核|查看审核|review(?:\s+now)?)$/i;
+        const MUSE_REVIEW_BANNER_RE = /(?:(?:一|1|\d+)\s*(?:项|个)?任务需要审核|任务需要审核|需要(?:你|您)?审核|(?:a|one|\d+)\s+tasks?\s+needs?\s+review|tasks?\s+needs?\s+review|needs?\s+(?:your\s+)?review)/i;
+        const EMPTY_PANEL_RE = /暂无(?:批准|审批)记录|没有(?:待处理|新的)?(?:批准|审批)|no\s+approvals?|approval\s+history/i;
+        const SHORT_AMBIGUOUS_BTN_RE = /^(?:批准|信任|同意|确认|approve|trust|accept|confirm)$/i;
         const ALWAYS_APPROVE_BTN_RE = /^(?:永久(?:允许|批准|同意|授权|信任)|始终(?:允许|批准|同意|授权)|总是(?:允许|批准|同意|授权)|一律(?:允许|批准|同意)|一直(?:允许|批准)|以后(?:都|均)(?:允许|批准)|全部(?:允许|批准|同意)|不再询问|记住此选择|always\s+(?:allow|approve|accept|permit|grant)|(?:allow|approve|accept|permit|grant)\s+(?:always|forever|permanently|all)|permanently\s+(?:allow|approve)|trust\s+always|remember\s+this(?:\s+choice)?)$/i;
         const SESSION_APPROVE_BTN_RE = /^(?:本(?:轮|次会话|次任务|对话)允许|此对话允许|会话内允许|allow\s+(?:for\s+)?(?:this\s+)?(?:session|chat|conversation)|allow\s+in\s+this\s+(?:chat|session|conversation))$/i;
         const SINGLE_APPROVE_BTN_RE = /^(?:仅?(?:允许|批准)(?:当前|本次|这一次|这次|此次|一次)|(?:允许|批准)(?:当前|本次|一次)?|本次(?:允许|批准)|同意(?:并继续)?|确认(?:授权|允许|继续)|继续执行|allow(?:\s+(?:once|this\s+time|current|this\s+\w+|access|upload|download|run|execute|use))?|approve(?:\s+(?:once|this\s+\w+))?|authorize|grant)$/i;
         const APPROVE_BTN_RE = /^(?:(?:仅?允许|仅?本次允许|永久允许|始终允许|总是允许|一律允许|一直允许|以后都允许|以后均允许|全部允许|本轮允许|本次会话允许|允许当前|允许一次|仅允许当前|永久批准|始终批准|总是批准|以后都批准|永久信任|始终信任|批准|信任)[^，。！？]{0,24}|同意(?:并继续)?|确认(?:授权|允许|继续)|继续执行|不再询问|记住此选择|(?:(?:always|permanently)\s+)?(?:allow|approve|authorize|grant|permit|accept|trust|remember)(?:\s+[\w\s'.:()/,-]{1,42})?)$/i;
         const REJECT_BTN_RE = /^(?:(?:拒绝|不允许|不批准|永不允许|永久拒绝|始终拒绝)[^，。！？]{0,12}|取消|暂不|以后再说|(?:deny|decline|reject|don't allow|do not allow|refuse)(?:\s+[\w\s'-]{1,20})?|cancel|block|never|not now)$/i;
-        const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [class*="consent" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
+        const MODAL_BOX_SEL = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="approve" i], [class*="authorize" i], [data-testid*="approv" i], [data-testid*="permiss" i]';
         const clickedAt = new WeakMap();
+        const clickCounts = new WeakMap();
         const getBtnQuickLabel = (b) => ((b.textContent || b.getAttribute('aria-label') || b.getAttribute('title') || '') + '').replace(/\s+/g, ' ').trim();
         const getBtnLabel = (b) => ((b.innerText || b.textContent || b.getAttribute('aria-label') || '') + '').replace(/\s+/g, ' ').trim();
         const isElVisible = (el) => {
@@ -338,7 +348,10 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         };
         const isActionableBtn = (b) => {
           if (b.disabled || b.getAttribute('aria-disabled') === 'true') return false;
-          if (b.closest && b.closest('nav, aside')) return false;
+          const role = (b.getAttribute('role') || '').toLowerCase();
+          if (role === 'tab' || role === 'switch' || role === 'menuitem' || role === 'menuitemcheckbox' || role === 'menuitemradio') return false;
+          if (b.hasAttribute('aria-pressed') || b.hasAttribute('aria-selected')) return false;
+          if (b.closest && b.closest('nav, aside, header, [role="tablist"], [data-hatch-status-panel-card], [class*="markdown" i], pre, code')) return false;
           if (b.closest && (b.closest('[data-dh-pill]') || b.closest('[data-dh-desktop-card]'))) return false;
           return isElVisible(b);
         };
@@ -365,23 +378,50 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
           return out;
         };
         const pickPreferredApproveBtn = (btns) => {
-          return (
-            btns.find((x) => ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))) ||
-            btns.find((x) => {
-              const l = getBtnLabel(x);
-              return /永久|始终|总是|always|forever|permanent/i.test(l) && !REJECT_BTN_RE.test(l);
-            }) ||
-            btns.find((x) => SESSION_APPROVE_BTN_RE.test(getBtnLabel(x))) ||
-            btns.find((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))) ||
-            btns[0] ||
-            null
-          );
+          const ordered = [];
+          const pushUnique = (el) => {
+            if (el && !ordered.includes(el)) ordered.push(el);
+          };
+          btns.filter((x) => ALWAYS_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
+          btns.filter((x) => {
+            const l = getBtnLabel(x);
+            return /永久|始终|总是|always|forever|permanent/i.test(l) && !REJECT_BTN_RE.test(l);
+          }).forEach(pushUnique);
+          btns.filter((x) => SESSION_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
+          btns.filter((x) => SINGLE_APPROVE_BTN_RE.test(getBtnLabel(x))).forEach(pushUnique);
+          btns.forEach(pushUnique);
+          const fresh = ordered.find((x) => (clickCounts.get(x) || 0) < 2);
+          return fresh || ordered[ordered.length - 1] || null;
         };
         const findApprovalTargets = () => {
           const targets = [];
           const seenBoxes = new Set();
           try {
-            const allBtns = collectButtons(document);
+            const host = (location && location.hostname ? location.hostname : '').toLowerCase();
+            const path = (location && location.pathname ? location.pathname : '').toLowerCase();
+            const onMuse = isMuseHost(host);
+            if (AUTH_PAGE_HOST_RE.test(host) || AUTH_PAGE_PATH_RE.test(path)) {
+              return targets;
+            }
+            const visibleDialogs = Array.from(
+              document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open]')
+            ).filter((el) => isElVisible(el));
+            const seenBtns = new Set();
+            const allBtns = [];
+            for (const d of visibleDialogs) {
+              for (const b of collectButtons(d)) {
+                if (!seenBtns.has(b)) {
+                  seenBtns.add(b);
+                  allBtns.push(b);
+                }
+              }
+            }
+            for (const b of collectButtons(document)) {
+              if (!seenBtns.has(b)) {
+                seenBtns.add(b);
+                allBtns.push(b);
+              }
+            }
             for (const b of allBtns) {
               if (b.disabled || b.getAttribute('aria-disabled') === 'true') continue;
               const quickLbl = getBtnQuickLabel(b);
@@ -392,13 +432,13 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
               let cur = b.parentElement;
               let bestFallback = null;
               let bestModal = null;
-              for (let step = 0; step < 8 && cur && cur !== document.body && cur !== document.documentElement; step++) {
-                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE') break;
+              for (let step = 0; step < 12 && cur && cur !== document.body && cur !== document.documentElement; step++) {
+                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE' || cur.tagName === 'HEADER') break;
                 let isModal = false;
                 try { isModal = typeof cur.matches === 'function' && cur.matches(MODAL_BOX_SEL); } catch (_) {}
                 const txt = (cur.textContent || '').trim();
                 if (txt.length > 6000) break;
-                if (txt.length >= 4 && !DANGER_RE.test(txt)) {
+                if (txt.length >= 4 && !DANGER_RE.test(txt) && !EMPTY_PANEL_RE.test(txt) && !COOKIE_BANNER_RE.test(txt)) {
                   const boxBtns = collectButtons(cur).filter((x) => {
                     const q = getBtnQuickLabel(x);
                     return q && isActionableBtn(x);
@@ -409,7 +449,14 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                       const xLbl = getBtnLabel(x);
                       return APPROVE_BTN_RE.test(xLbl) && !REJECT_BTN_RE.test(xLbl) && !DANGER_RE.test(xLbl);
                     });
-                    if (approveBtns.length > 0 && (hasReject || (isModal && PROMPT_RE.test(txt)) || (PROMPT_RE.test(txt) && txt.length < 1800))) {
+                    const allShortAmbiguous = approveBtns.length > 0 && approveBtns.every((x) => SHORT_AMBIGUOUS_BTN_RE.test(getBtnLabel(x)));
+                    const promptMatched = PROMPT_RE.test(txt);
+                    const contextOk = onMuse
+                      ? (hasReject && promptMatched && txt.length < 1400 && boxBtns.length <= 10 && (isModal || !allShortAmbiguous))
+                      : (isModal
+                        ? (allShortAmbiguous ? (hasReject && promptMatched) : (hasReject || promptMatched))
+                        : (hasReject && promptMatched && txt.length < 1800));
+                    if (approveBtns.length > 0 && contextOk) {
                       const cand = { box: cur, approveBtns, text: txt };
                       if (isModal) {
                         bestModal = cand;
@@ -436,6 +483,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
         let lastAutoApproveClickMs = 0;
         const dispatchApproveClick = (btn) => {
           try {
+            if (typeof btn.focus === 'function') btn.focus({ preventScroll: true });
             btn.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
             btn.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
             btn.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, cancelable: true }));
@@ -443,11 +491,82 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
           } catch (_) {}
           btn.click();
         };
+        const findMuseReviewBanner = () => {
+          try {
+            const host = (location && location.hostname ? location.hostname : '').toLowerCase();
+            const path = (location && location.pathname ? location.pathname : '').toLowerCase();
+            if (!isMuseHost(host) || AUTH_PAGE_HOST_RE.test(host) || AUTH_PAGE_PATH_RE.test(path)) {
+              return null;
+            }
+            const els = Array.from(document.querySelectorAll('button, [role="button"], a'));
+            for (const el of els) {
+              if (!isActionableBtn(el)) continue;
+              const lbl = getBtnLabel(el);
+              if (!lbl || !MUSE_REVIEW_BTN_RE.test(lbl) || DANGER_RE.test(lbl)) continue;
+              let cur = el.parentElement;
+              for (let step = 0; step < 6 && cur && cur !== document.body && cur !== document.documentElement; step++) {
+                if (cur.tagName === 'NAV' || cur.tagName === 'ASIDE' || cur.tagName === 'HEADER') break;
+                const txt = (cur.textContent || '').replace(/\s+/g, ' ').trim();
+                if (txt.length > 260) break;
+                if (
+                  txt.length >= 4 &&
+                  MUSE_REVIEW_BANNER_RE.test(txt) &&
+                  !DANGER_RE.test(txt) &&
+                  !EMPTY_PANEL_RE.test(txt) &&
+                  !COOKIE_BANNER_RE.test(txt)
+                ) {
+                  const actionCount = Array.from(
+                    cur.querySelectorAll('button, [role="button"], a')
+                  ).filter((x) => isActionableBtn(x) && getBtnQuickLabel(x)).length;
+                  if (actionCount <= 6) {
+                    return { box: cur, button: el, text: txt };
+                  }
+                }
+                cur = cur.parentElement;
+              }
+            }
+          } catch (_) {}
+          return null;
+        };
+        let museReviewFirstSeenMs = 0;
+        let museReviewLastClickMs = 0;
+        let museReviewClickAttempts = 0;
+        window.__maamMuseReviewBannerInfo = () => {
+          const b = findMuseReviewBanner();
+          if (!b) {
+            museReviewFirstSeenMs = 0;
+            museReviewClickAttempts = 0;
+            return null;
+          }
+          const now = Date.now();
+          if (!museReviewFirstSeenMs) museReviewFirstSeenMs = now;
+          return {
+            present: true,
+            text: b.text.slice(0, 140),
+            ageMs: now - museReviewFirstSeenMs,
+            attempts: museReviewClickAttempts,
+          };
+        };
+        window.__maamClickMuseReviewBannerIfSafe = () => {
+          if (window.__maamAutoApprove !== true) return false;
+          const b = findMuseReviewBanner();
+          if (!b) return false;
+          const now = Date.now();
+          if (museReviewClickAttempts >= 2 || (now - museReviewLastClickMs) < 15000) {
+            return false;
+          }
+          museReviewLastClickMs = now;
+          museReviewClickAttempts += 1;
+          lastAutoApproveClickMs = now;
+          dispatchApproveClick(b.button);
+          return true;
+        };
         window.__maamFindAuthPrompt = () => {
           const targets = findApprovalTargets();
           return targets.length > 0 ? targets[0].text.slice(0, 140) : '';
         };
         window.__maamHasRecentAutoApprove = () => (Date.now() - lastAutoApproveClickMs) < 2500;
+        let lastHiddenScanMs = 0;
         window.__maamScanAutoApprove = () => {
           if (window.__maamAutoApprove !== true) return false;
           const targets = findApprovalTargets();
@@ -457,6 +576,7 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
             const last = clickedAt.get(target.button) || 0;
             if (now - last < 1500) continue;
             clickedAt.set(target.button, now);
+            clickCounts.set(target.button, (clickCounts.get(target.button) || 0) + 1);
             lastAutoApproveClickMs = now;
             dispatchApproveClick(target.button);
             clickedAny = true;
@@ -496,7 +616,11 @@ pub(super) const WEBVIEW_AUTO_APPROVE_WATCHER_JS: &str = r#"      if (!window.__
                   (window.__maamGroupJobs && Object.keys(window.__maamGroupJobs).length > 0) ||
                   (window.__maamWebReplyTracker && window.__maamWebReplyTracker.pending)
                 );
-                if (document.visibilityState === 'hidden' && !activeHidden) return;
+                if (document.visibilityState === 'hidden' && !activeHidden) {
+                  const now = Date.now();
+                  if (now - lastHiddenScanMs < 4000) return;
+                  lastHiddenScanMs = now;
+                }
                 window.__maamScanAutoApprove();
               }, 2000);
             }
@@ -585,6 +709,19 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
       authCheck.status = 'ok';
       authCheck.reason = '';
       authCheck.checkedAt = Date.now();
+    };
+    const markAuthProxyError = (reason) => {
+      authCheck.status = 'proxy_error';
+      authCheck.reason = String(reason || 'proxy_error');
+      authCheck.checkedAt = Date.now();
+    };
+    const isLikelyAuth403Body = (ct, body) => {
+      const lowCt = String(ct || '').toLowerCase();
+      const text = String(body || '');
+      if (lowCt.includes('text/html') || /<!doctype\s+html|<html\b|cf-browser-verification|just a moment|challenge-platform/i.test(text)) {
+        return false;
+      }
+      return /"type"\s*:\s*"checkpointRequired"|"error"\s*:\s*"Authentication required"|"invalidation"|unauthenticated|unauthorized|session_expired|not_authenticated/i.test(text);
     };
     const BAD_EMAIL_RE = /^(?:support|privacy|help|legal|press|noreply|no-reply|info|security|contact|abuse|feedback|sales|terms|hello|team|admin|postmaster|notifications)@/i;
     const EMAIL_STRICT_RE = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
@@ -912,8 +1049,18 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
               cache: 'no-store',
               headers: { Accept: 'application/json' }
             });
-            if (r2 && (r2.status === 401 || r2.status === 403)) {
-              markAuthInvalid('auth_check_' + r2.status);
+            if (r2 && r2.status === 401) {
+              markAuthInvalid('auth_check_401');
+              return;
+            }
+            if (r2 && r2.status === 403) {
+              const ct2 = (r2.headers && r2.headers.get('content-type')) || '';
+              const body2 = await r2.text().catch(() => '');
+              if (isLikelyAuth403Body(ct2, body2)) {
+                markAuthInvalid('auth_check_403');
+              } else {
+                markAuthProxyError('auth_check_403_waf');
+              }
               return;
             }
             if (r2 && r2.ok) {
@@ -963,8 +1110,18 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             },
             body: '{}'
           });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('cue_userinfo_' + r.status);
+          if (r && r.status === 401) {
+            markAuthInvalid('cue_userinfo_401');
+            return;
+          }
+          if (r && r.status === 403) {
+            const ctCue = (r.headers && r.headers.get('content-type')) || '';
+            const bodyCue = await r.text().catch(() => '');
+            if (isLikelyAuth403Body(ctCue, bodyCue)) {
+              markAuthInvalid('cue_userinfo_403');
+            } else {
+              markAuthProxyError('cue_userinfo_403_waf');
+            }
             return;
           }
           if (r && r.ok) {
@@ -991,8 +1148,18 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             cache: 'no-store',
             headers: { Accept: 'application/json' }
           });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('doubao_' + r.status);
+          if (r && r.status === 401) {
+            markAuthInvalid('doubao_401');
+            return;
+          }
+          if (r && r.status === 403) {
+            const ctDb = (r.headers && r.headers.get('content-type')) || '';
+            const bodyDb = await r.text().catch(() => '');
+            if (isLikelyAuth403Body(ctDb, bodyDb)) {
+              markAuthInvalid('doubao_403');
+            } else {
+              markAuthProxyError('doubao_403_waf');
+            }
             return;
           }
           if (r && r.ok) {
@@ -1016,8 +1183,18 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
             cache: 'no-store',
             headers: { Accept: 'application/json' }
           });
-          if (r && (r.status === 401 || r.status === 403)) {
-            markAuthInvalid('dot_' + r.status);
+          if (r && r.status === 401) {
+            markAuthInvalid('dot_401');
+            return;
+          }
+          if (r && r.status === 403) {
+            const ctDot = (r.headers && r.headers.get('content-type')) || '';
+            const bodyDot = await r.text().catch(() => '');
+            if (isLikelyAuth403Body(ctDot, bodyDot)) {
+              markAuthInvalid('dot_403');
+            } else {
+              markAuthProxyError('dot_403_waf');
+            }
             return;
           }
           if (r && r.ok) {
@@ -1432,14 +1609,22 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
                     markAuthInvalid('http_401');
                   }
                 } else if (res.status === 403 && initHost.endsWith('muse.ai')) {
-                  if (reqPath === '/api/auth/check') {
-                    markAuthInvalid('auth_check_403');
-                  } else if (ct.includes('json') && !res.bodyUsed) {
+                  if (ct.includes('json') && !res.bodyUsed) {
                     res.clone().text().then((body) => {
-                      if (/"type"\s*:\s*"checkpointRequired"|"error"\s*:\s*"Authentication required"|"invalidation"/i.test(body)) {
-                        markAuthInvalid('auth_403');
+                      if (isLikelyAuth403Body(ct, body)) {
+                        markAuthInvalid(reqPath === '/api/auth/check' ? 'auth_check_403' : 'auth_403');
+                      } else if (reqPath === '/api/auth/check') {
+                        markAuthProxyError('auth_check_403_waf');
                       }
                     }).catch(() => {});
+                  } else if (
+                    reqPath === '/api/auth/check' ||
+                    reqPath === '/api/client-version' ||
+                    reqPath === '/api/profile' ||
+                    reqPath.startsWith('/api/chat') ||
+                    reqPath.startsWith('/api/messages')
+                  ) {
+                    markAuthProxyError('http_403_waf');
                   }
                 } else if (
                   res.ok &&
@@ -1564,7 +1749,7 @@ pub(super) const LOGIN_CAPTURE_INIT_JS: &str = r#"(() => {
         };
       }
       const OrigWS = window.WebSocket;
-      const skipWsHook = ['muse.ai', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
+      const skipWsHook = ['muse.ai', 'museai.com', 'metaaivm.com', 'ecto1usercontent.com', 'metaaiusercontent.com', 'meta-agents-apps.workers.dev', 'd2wd4rtwmj1kpu.cloudfront.net', 'hatch.ai', 'meta.ai', 'meta.com', 'hark.com', 'hark.ai', 'e2b.dev', 'e2b.app', 'daytona.io', 'browserbase.com', 'livekit.cloud', 'novnc.com'].some((d) => initHost === d || initHost.endsWith('.' + d));
       if (!skipWsHook && typeof OrigWS === 'function') {
         window.WebSocket = new Proxy(OrigWS, {
           construct(target, args, newTarget) {
@@ -1873,7 +2058,7 @@ __MAAM_AUTO_APPROVE_WATCHER__
 pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
   try {
     if (location.href === 'about:blank') return false;
-    if (document.readyState !== 'complete') return false;
+    if (document.readyState === 'loading') return false;
     const body = document.body;
     if (!body) return false;
     const sheets = document.querySelectorAll('link[rel~="stylesheet"]');
@@ -2008,16 +2193,16 @@ pub(super) const DOM_PAINT_READY_JS: &str = r#"(() => {
     }
 
     if (document.visibilityState === 'hidden') {
-      return (Date.now() - window.__maamReadySince) >= 350;
+      return (Date.now() - window.__maamReadySince) >= 180;
     }
-    return (window.__maamReadyFrames || 0) >= 2 || (Date.now() - window.__maamReadySince) >= 600;
+    return (window.__maamReadyFrames || 0) >= 1 || (Date.now() - window.__maamReadySince) >= 250;
   } catch (_) {
     return false;
   }
 })()"#;
 
 #[cfg(desktop)]
-pub(super) const IDENTITY_PROBE_JS: &str = concat!(r#"(() => {
+pub(super) const IDENTITY_PROBE_JS: &str = r#"(() => {
   try {
     const pendingHotkey = window.__maamPendingHotkey || null;
     window.__maamPendingHotkey = null;
@@ -2269,14 +2454,446 @@ pub(super) const IDENTITY_PROBE_JS: &str = concat!(r#"(() => {
         if (ac.status === 'invalid') {
           return makeLoggedOut(true);
         }
-        return makePageError(isDegradedMuseSettings ? '登录态异常，请退出或清理重登' : '页面出错，请检查代理或清理重登');
+        if (ac.status === 'proxy_error') {
+          return makePageError('proxy:代理或风控拦截 (HTTP 403)，请更换代理后刷新');
+        }
+        return makePageError(isDegradedMuseSettings ? '登录态异常，请退出或清理重登' : '页面出错，请检查代理或刷新重试');
       }
       if (!/^\/(settings|profile|account)\b/.test(path) && (!ac || ac.status !== 'ok')) {
         return makeLoading();
       }
     }
 
-    "#, include_str!("avatar.js"), r#"
+    const isPlaceholderAvatarSrc = (s, altText) => {
+      const combined = (String(s || '') + ' ' + String(altText || '')).toLowerCase();
+      if (!combined.trim()) return false;
+      if (combined.startsWith('data:image/svg+xml')) return true;
+      return /(?:default[-_]?avatar|placeholder|fallback|anonymous|guest|blank|empty|no[-_]?avatar|spinner|loading)/.test(combined);
+    };
+
+    const cutoutDarkBackdrop = (srcCanvas, outSize, fixedBounds) => {
+      const w = srcCanvas.width;
+      const h = srcCanvas.height;
+      const srcCtx = srcCanvas.getContext('2d');
+      if (!srcCtx) return { canvas: srcCanvas, bounds: fixedBounds || null };
+      const imgData = srcCtx.getImageData(0, 0, w, h);
+      const px = imgData.data;
+      let borderTotal = 0;
+      let borderDark = 0;
+      const isDarkPx = (idx) => px[idx + 3] > 20 && Math.max(px[idx], px[idx + 1], px[idx + 2]) <= 20;
+      for (let x = 0; x < w; x++) {
+        for (const y of [0, h - 1]) {
+          const i = (y * w + x) * 4;
+          if (px[i + 3] > 20) {
+            borderTotal++;
+            if (isDarkPx(i)) borderDark++;
+          }
+        }
+      }
+      for (let y = 1; y < h - 1; y++) {
+        for (const x of [0, w - 1]) {
+          const i = (y * w + x) * 4;
+          if (px[i + 3] > 20) {
+            borderTotal++;
+            if (isDarkPx(i)) borderDark++;
+          }
+        }
+      }
+      let removed = false;
+      if (borderTotal >= 8 && borderDark / borderTotal >= 0.65) {
+        const total = w * h;
+        const visited = new Uint8Array(total);
+        const queue = new Int32Array(total);
+        let head = 0;
+        let tail = 0;
+        const pushIfBg = (x, y) => {
+          const p = y * w + x;
+          if (visited[p]) return;
+          const idx = p * 4;
+          if (px[idx + 3] === 0) {
+            visited[p] = 1;
+            queue[tail++] = p;
+            return;
+          }
+          const r = px[idx], g = px[idx + 1], b = px[idx + 2];
+          const maxC = Math.max(r, g, b);
+          const minC = Math.min(r, g, b);
+          if (maxC <= 18 && (maxC - minC) <= 14) {
+            visited[p] = 1;
+            queue[tail++] = p;
+          }
+        };
+        for (let x = 0; x < w; x++) { pushIfBg(x, 0); pushIfBg(x, h - 1); }
+        for (let y = 1; y < h - 1; y++) { pushIfBg(0, y); pushIfBg(w - 1, y); }
+        while (head < tail) {
+          const p = queue[head++];
+          const x = p % w;
+          const y = (p - x) / w;
+          px[p * 4 + 3] = 0;
+          if (x > 0) pushIfBg(x - 1, y);
+          if (x + 1 < w) pushIfBg(x + 1, y);
+          if (y > 0) pushIfBg(x, y - 1);
+          if (y + 1 < h) pushIfBg(x, y + 1);
+        }
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            const p = y * w + x;
+            if (visited[p]) continue;
+            const idx = p * 4;
+            if (px[idx + 3] === 0) continue;
+            const touchesBg =
+              (x > 0 && visited[p - 1]) ||
+              (x + 1 < w && visited[p + 1]) ||
+              (y > 0 && visited[p - w]) ||
+              (y + 1 < h && visited[p + w]);
+            if (touchesBg) {
+              const maxC = Math.max(px[idx], px[idx + 1], px[idx + 2]);
+              if (maxC <= 38) {
+                px[idx + 3] = Math.round(px[idx + 3] * Math.max(0.15, (maxC - 14) / 26));
+              }
+            }
+          }
+        }
+        srcCtx.putImageData(imgData, 0, 0);
+        removed = true;
+      }
+      let bounds = fixedBounds || null;
+      if (!bounds && removed) {
+        let minX = w, minY = h, maxX = -1, maxY = -1;
+        for (let y = 0; y < h; y++) {
+          for (let x = 0; x < w; x++) {
+            if (px[(y * w + x) * 4 + 3] > 24) {
+              if (x < minX) minX = x;
+              if (y < minY) minY = y;
+              if (x > maxX) maxX = x;
+              if (y > maxY) maxY = y;
+            }
+          }
+        }
+        if (maxX >= minX && maxY >= minY) {
+          bounds = { minX, minY, maxX, maxY };
+        }
+      }
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outSize;
+      outCanvas.height = outSize;
+      const outCtx = outCanvas.getContext('2d');
+      if (!outCtx) return { canvas: srcCanvas, bounds };
+      outCtx.imageSmoothingEnabled = true;
+      outCtx.imageSmoothingQuality = 'high';
+      if (bounds) {
+        const cx = (bounds.minX + bounds.maxX + 1) / 2;
+        const cy = (bounds.minY + bounds.maxY + 1) / 2;
+        const span = Math.max(bounds.maxX - bounds.minX + 1, bounds.maxY - bounds.minY + 1, Math.round(w * 0.4));
+        const padSpan = Math.min(Math.max(w, h), Math.round(span * 1.12));
+        const half = padSpan / 2;
+        const sx0 = Math.max(0, Math.floor(cx - half));
+        const sy0 = Math.max(0, Math.floor(cy - half));
+        const sx1 = Math.min(w, Math.ceil(cx + half));
+        const sy1 = Math.min(h, Math.ceil(cy + half));
+        const sw = Math.max(1, sx1 - sx0);
+        const sh = Math.max(1, sy1 - sy0);
+        const scale = outSize / padSpan;
+        outCtx.drawImage(srcCanvas, sx0, sy0, sw, sh, (sx0 - (cx - half)) * scale, (sy0 - (cy - half)) * scale, sw * scale, sh * scale);
+      } else {
+        outCtx.drawImage(srcCanvas, 0, 0, outSize, outSize);
+      }
+      return { canvas: outCanvas, bounds };
+    };
+
+    const drawSteppedSquare = (src, sw, sh, targetSize) => {
+      const side = Math.min(sw, sh);
+      const sx = (sw - side) / 2;
+      const sy = (sh - side) / 2;
+      let curSize = side;
+      let curCanvas = null;
+      if (curSize > targetSize * 2) {
+        let step = Math.max(targetSize, Math.round(curSize / 2));
+        const first = document.createElement('canvas');
+        first.width = step;
+        first.height = step;
+        const fCtx = first.getContext('2d');
+        if (fCtx) {
+          fCtx.imageSmoothingEnabled = true;
+          fCtx.imageSmoothingQuality = 'high';
+          fCtx.drawImage(src, sx, sy, side, side, 0, 0, step, step);
+          curCanvas = first;
+          curSize = step;
+          while (curSize > targetSize * 2) {
+            step = Math.max(targetSize, Math.round(curSize / 2));
+            const next = document.createElement('canvas');
+            next.width = step;
+            next.height = step;
+            const nCtx = next.getContext('2d');
+            if (!nCtx) break;
+            nCtx.imageSmoothingEnabled = true;
+            nCtx.imageSmoothingQuality = 'high';
+            nCtx.drawImage(curCanvas, 0, 0, curSize, curSize, 0, 0, step, step);
+            curCanvas = next;
+            curSize = step;
+          }
+        }
+      }
+      const out = document.createElement('canvas');
+      out.width = targetSize;
+      out.height = targetSize;
+      const oCtx = out.getContext('2d');
+      if (oCtx) {
+        oCtx.imageSmoothingEnabled = true;
+        oCtx.imageSmoothingQuality = 'high';
+        if (curCanvas) {
+          oCtx.drawImage(curCanvas, 0, 0, curSize, curSize, 0, 0, targetSize, targetSize);
+        } else {
+          oCtx.drawImage(src, sx, sy, side, side, 0, 0, targetSize, targetSize);
+        }
+      }
+      return out;
+    };
+
+    const dataUrlToBytes = (du) => {
+      const idx = du.indexOf(',');
+      if (idx < 0) return null;
+      const bin = atob(du.slice(idx + 1));
+      const u8 = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+      return u8;
+    };
+
+    const encodeApng = (pngFrames, delayMs) => {
+      if (!pngFrames || pngFrames.length < 2) return '';
+      if (!window.__maamCrcTable) {
+        const tbl = new Uint32Array(256);
+        for (let n = 0; n < 256; n++) {
+          let c = n;
+          for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+          tbl[n] = c >>> 0;
+        }
+        window.__maamCrcTable = tbl;
+      }
+      const tbl = window.__maamCrcTable;
+      const crc32 = (u8, start, len) => {
+        let c = 0xffffffff;
+        for (let i = 0; i < len; i++) c = tbl[(c ^ u8[start + i]) & 0xff] ^ (c >>> 8);
+        return (c ^ 0xffffffff) >>> 0;
+      };
+      const parsePng = (bytes) => {
+        let pos = 8;
+        let ihdr = null;
+        const idats = [];
+        let totalIdat = 0;
+        while (pos + 8 <= bytes.length) {
+          const len = ((bytes[pos] << 24) | (bytes[pos + 1] << 16) | (bytes[pos + 2] << 8) | bytes[pos + 3]) >>> 0;
+          const type = String.fromCharCode(bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]);
+          const dataStart = pos + 8;
+          if (dataStart + len + 4 > bytes.length) break;
+          if (type === 'IHDR') ihdr = bytes.slice(dataStart, dataStart + len);
+          else if (type === 'IDAT') {
+            const chunk = bytes.slice(dataStart, dataStart + len);
+            idats.push(chunk);
+            totalIdat += len;
+          }
+          pos = dataStart + len + 4;
+          if (type === 'IEND') break;
+        }
+        if (!ihdr || totalIdat === 0) return null;
+        const idat = new Uint8Array(totalIdat);
+        let off = 0;
+        for (const c of idats) { idat.set(c, off); off += c.length; }
+        return { ihdr, idat };
+      };
+      const parsed = [];
+      for (const pf of pngFrames) {
+        const p = parsePng(pf);
+        if (!p) return '';
+        parsed.push(p);
+      }
+      const ihdr = parsed[0].ihdr;
+      const w = ((ihdr[0] << 24) | (ihdr[1] << 16) | (ihdr[2] << 8) | ihdr[3]) >>> 0;
+      const h = ((ihdr[4] << 24) | (ihdr[5] << 16) | (ihdr[6] << 8) | ihdr[7]) >>> 0;
+      const makeChunk = (typeStr, data) => {
+        const out = new Uint8Array(12 + data.length);
+        const dv = new DataView(out.buffer);
+        dv.setUint32(0, data.length, false);
+        for (let i = 0; i < 4; i++) out[4 + i] = typeStr.charCodeAt(i);
+        out.set(data, 8);
+        dv.setUint32(8 + data.length, crc32(out, 4, 4 + data.length), false);
+        return out;
+      };
+      const chunks = [new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10])];
+      chunks.push(makeChunk('IHDR', ihdr));
+      const actl = new Uint8Array(8);
+      const actlDv = new DataView(actl.buffer);
+      actlDv.setUint32(0, parsed.length, false);
+      actlDv.setUint32(4, 0, false);
+      chunks.push(makeChunk('acTL', actl));
+      let seq = 0;
+      for (let i = 0; i < parsed.length; i++) {
+        const fctl = new Uint8Array(26);
+        const fDv = new DataView(fctl.buffer);
+        fDv.setUint32(0, seq++, false);
+        fDv.setUint32(4, w, false);
+        fDv.setUint32(8, h, false);
+        fDv.setUint32(12, 0, false);
+        fDv.setUint32(16, 0, false);
+        fDv.setUint16(20, delayMs, false);
+        fDv.setUint16(22, 1000, false);
+        fctl[24] = 1;
+        fctl[25] = 0;
+        chunks.push(makeChunk('fcTL', fctl));
+        if (i === 0) {
+          chunks.push(makeChunk('IDAT', parsed[0].idat));
+        } else {
+          const fdat = new Uint8Array(4 + parsed[i].idat.length);
+          new DataView(fdat.buffer).setUint32(0, seq++, false);
+          fdat.set(parsed[i].idat, 4);
+          chunks.push(makeChunk('fdAT', fdat));
+        }
+      }
+      chunks.push(makeChunk('IEND', new Uint8Array(0)));
+      let totalBytes = 0;
+      for (const ch of chunks) totalBytes += ch.length;
+      const full = new Uint8Array(totalBytes);
+      let cursor = 0;
+      for (const ch of chunks) { full.set(ch, cursor); cursor += ch.length; }
+      let bin = '';
+      for (let i = 0; i < full.length; i += 0x8000) {
+        bin += String.fromCharCode.apply(null, full.subarray(i, i + 0x8000));
+      }
+      return 'data:image/png;base64,' + btoa(bin);
+    };
+
+    const startVideoApngCapture = (videoEl, key, sw, sh) => {
+      if (window.__maamAvatarAnimRunning || window.__maamAvatarAnimKey === key) return;
+      window.__maamAvatarAnimRunning = true;
+      const size = 96;
+      const frames = [];
+      let fixedBounds = null;
+      const step = () => {
+        try {
+          if (!document.contains(videoEl) || videoEl.readyState < 2) {
+            window.__maamAvatarAnimRunning = false;
+            return;
+          }
+          const c = drawSteppedSquare(videoEl, sw, sh, size);
+          const res = cutoutDarkBackdrop(c, size, fixedBounds);
+          if (!fixedBounds) fixedBounds = res.bounds;
+          const bytes = dataUrlToBytes(res.canvas.toDataURL('image/png'));
+          if (bytes) frames.push(bytes);
+          if (frames.length < 6) {
+            setTimeout(step, 260);
+            return;
+          }
+          const seqFrames = [frames[0], frames[1], frames[2], frames[3], frames[4], frames[5], frames[4], frames[2]];
+          const apng = encodeApng(seqFrames, 220);
+          if (apng && apng.length >= 400 && apng.length < 240000) {
+            window.__maamAvatarKey = key;
+            window.__maamAvatarAnimKey = key;
+            window.__maamAvatarData = apng;
+            window.__maamAvatarCheckedAt = Date.now();
+          }
+        } catch (_) {}
+        window.__maamAvatarAnimRunning = false;
+      };
+      setTimeout(step, 180);
+    };
+
+    const extractAvatar = () => {
+      const avatarNow = Date.now();
+      if (window.__maamAvatarData && avatarNow - (window.__maamAvatarCheckedAt || 0) < 120000) {
+        return window.__maamAvatarData;
+      }
+      const selectors = [
+        '[data-hatch-media-owner="avatar-layer"]',
+        '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) video',
+        '[data-hatch-avatar-host]:not([data-hatch-avatar-host-hidden="true"]) img',
+        '[data-hatch-avatar-host] video',
+        '[data-hatch-avatar-host] img',
+        '[data-hatch-avatar-media-static] video',
+        '[data-hatch-avatar-media-static] img',
+        '[class*="hatch-avatar"] video',
+        '[class*="hatch-avatar"] img',
+        '[data-avatar-parity-side] img',
+        '[data-testid*="avatar" i] img',
+        '[data-testid*="user" i] img',
+        'header [class*="avatar" i] img',
+        'nav [class*="avatar" i] img',
+        'button[aria-label*="Profile" i] img',
+        'button[aria-label*="Account" i] img',
+        'button[aria-label*="User" i] img',
+        'button[aria-label*="Settings" i] img',
+        'img[src^="blob:"]',
+        '[class*="avatar" i] img',
+        'img[alt*="avatar" i]',
+        'img[src*="avatar" i]'
+      ];
+      let target = null;
+      for (const sel of selectors) {
+        const isHatchAvatar = sel.includes('hatch');
+        const list = document.querySelectorAll(sel);
+        for (const el of list) {
+          if (el.closest && el.closest('.landing-rebus-avatar-slot')) continue;
+          const r = el.getBoundingClientRect();
+          if (!isHatchAvatar && (r.width < 16 || r.height < 16 || r.width > 520 || Math.abs(r.width - r.height) > 64)) continue;
+          if (isHatchAvatar && r.width > 520) continue;
+          if (el.tagName === 'IMG' && el.complete && el.naturalWidth >= 24 && el.naturalHeight >= 24) {
+            if (isPlaceholderAvatarSrc(el.currentSrc || el.src, el.alt)) continue;
+            target = el;
+            break;
+          }
+          if (el.tagName === 'VIDEO' && el.readyState >= 2 && el.videoWidth >= 24 && el.videoHeight >= 24) {
+            target = el;
+            break;
+          }
+        }
+        if (target) break;
+      }
+      if (!target) return window.__maamApiAvatar || window.__maamAvatarData || '';
+      const rawSrcKey = target.currentSrc || target.src || target.poster || '';
+      const srcKey = rawSrcKey ? ('v3:' + rawSrcKey) : '';
+      if (srcKey && window.__maamAvatarKey === srcKey && window.__maamAvatarData) {
+        if (target.tagName === 'VIDEO') {
+          startVideoApngCapture(target, srcKey, target.videoWidth, target.videoHeight);
+        }
+        window.__maamAvatarCheckedAt = avatarNow;
+        return window.__maamAvatarData;
+      }
+      try {
+        const sw = target.tagName === 'VIDEO' ? target.videoWidth : target.naturalWidth;
+        const sh = target.tagName === 'VIDEO' ? target.videoHeight : target.naturalHeight;
+        if (!sw || !sh || sw < 24 || sh < 24) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        const size = Math.max(96, Math.min(160, Math.min(sw, sh)));
+        const canvas = drawSteppedSquare(target, sw, sh, size);
+        const cut = cutoutDarkBackdrop(canvas, size, null);
+        const outCanvas = cut.canvas;
+        const px = outCanvas.getContext('2d').getImageData(0, 0, size, size).data;
+        let visible = 0;
+        const buckets = new Set();
+        for (let i = 0; i < px.length; i += 48) {
+          if (px[i + 3] > 20) {
+            visible++;
+            const bucket = ((px[i] >> 5) << 6) | ((px[i + 1] >> 5) << 3) | (px[i + 2] >> 5);
+            buckets.add(bucket);
+            if (visible >= 8 && buckets.size >= 2) break;
+          }
+        }
+        if (visible < 8 || buckets.size < 2) return window.__maamApiAvatar || window.__maamAvatarData || '';
+        let dataUrl = outCanvas.toDataURL('image/webp', 0.90);
+        if (!dataUrl || dataUrl.length < 32) {
+          dataUrl = outCanvas.toDataURL('image/png');
+        }
+        if (dataUrl && dataUrl.startsWith('data:image/') && !dataUrl.startsWith('data:image/svg+xml') && dataUrl.length >= 400 && dataUrl.length < 120000) {
+          window.__maamAvatarKey = srcKey;
+          window.__maamAvatarData = dataUrl;
+          window.__maamAvatarCheckedAt = avatarNow;
+          if (target.tagName === 'VIDEO' && srcKey) {
+            startVideoApngCapture(target, srcKey, sw, sh);
+          }
+          return dataUrl;
+        }
+      } catch (_) {}
+      return window.__maamApiAvatar || window.__maamAvatarData || '';
+    };
+
     const extractQuota = () => {
       if (isPrimary) {
         if (typeof window.__maamRefreshBackendQuota === 'function') {
@@ -2506,6 +3123,12 @@ pub(super) const IDENTITY_PROBE_JS: &str = concat!(r#"(() => {
       }
     }
     const displayName = (window.__maamApiName || window.__maamNextFName || '').trim();
+    let videoLimitReason = '';
+    if ((location.hostname || '').endsWith('muse.ai')) {
+      const m = getBodyText().match(/你已达到每周视频生成数量上限[^。\n]{0,80}|立即升级即可创建更多视频[^。\n]{0,80}|(?:过去|最近|近|滚动)\s*(?:7\s*天|24\s*小时)[^。\n]{0,40}视频[^。\n]{0,30}(?:上限|耗尽|用完|用尽|已满|不足)|当前地区不支持视频生成[^。\n]{0,60}|所在地区不支持视频生成[^。\n]{0,60}|(?:weekly|daily)\s+video\s+generation\s+limit[^.\n]{0,80}|video\s+generation\s+is\s+not\s+available\s+in\s+your\s+(?:country|region)[^.\n]{0,80}/i);
+      if (m) videoLimitReason = m[0].trim();
+    }
+    const videoLimitHit = Boolean(videoLimitReason);
     return JSON.stringify({
       auth: true,
       loggedOut: false,
@@ -2518,12 +3141,14 @@ pub(super) const IDENTITY_PROBE_JS: &str = concat!(r#"(() => {
       quotaText: quota.text || '',
       quotaPct: quota.pct,
       quotaDetail: quota.detail || null,
-      pendingHotkey
+      pendingHotkey,
+      videoLimitHit,
+      videoLimitReason
     });
   } catch (_) {
-    return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, pageError: '', typed: '', email: '', displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey: null });
+    return JSON.stringify({ auth: false, loggedOut: false, staleSession: false, pageError: '', typed: '', email: '', displayName: '', avatar: '', quotaText: '', quotaPct: null, quotaDetail: null, pendingHotkey: null, videoLimitHit: false, videoLimitReason: '' });
   }
-})()"#);
+})()"#;
 
 #[cfg(desktop)]
 pub(super) fn build_new_chat_click_js(adapter: &SiteAdapterConfig) -> String {
@@ -3160,10 +3785,14 @@ pub(super) fn build_group_send_js(adapter: &SiteAdapterConfig, job_id: &str, pro
         const hit = window.__maamFindAuthPrompt();
         if (hit) return hit;
       }
-      const containers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="authorize" i], [class*="consent" i]');
+      const containers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="authorize" i]');
+      const cookieRe = /cookie|privacy\s+policy|隐私政策|隐私声明|使用\s*cookie|accept\s+all\s+cookies|manage\s+cookies|newsletter|订阅通知/i;
+      const emptyRe = /暂无(?:批准|审批)记录|没有(?:待处理|新的)?(?:批准|审批)|no\s+approvals?|approval\s+history/i;
       for (const box of containers) {
+        if (box.closest && box.closest('nav, aside, [class*="markdown" i], article')) continue;
         if (!isVisibleEl(box, 120, 60)) continue;
         const txt = (box.innerText || '').trim();
+        if (cookieRe.test(txt) || emptyRe.test(txt)) continue;
         if (!/授权|允许|始终允许|批准|请求访问|权限|approve|authorize|permission/i.test(txt)) continue;
         const btns = box.querySelectorAll('button, [role="button"]');
         for (const b of btns) {
@@ -3735,25 +4364,35 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
 
     const findInteractiveInputPrompt = (mainComposer) => {
       const inputs = Array.from(document.querySelectorAll('input'));
-      const secretRe = /密码|口令|sudo|password|passphrase|验证码|otp|2fa|pin|token|密匙|密钥/i;
+      const secretRe = /密码|口令|sudo|password|passphrase|验证码|动态码|安全码|otp|2fa|totp|pin\s*code|安全\s*pin|access\s*token|api\s*token|密匙|密钥/i;
+      const searchRe = /search|filter|搜索|筛选|查找/i;
+      const modalSel = '[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog[open], [class*="modal" i], [class*="dialog" i], [class*="auth" i], [class*="sudo" i], [class*="verify" i]';
       const pathLower = (location.pathname || '').toLowerCase();
       for (const inp of inputs) {
         if (inp === mainComposer) continue;
         if (inp.disabled || inp.readOnly) continue;
         const itype = (inp.type || 'text').toLowerCase();
         if (!['password', 'text', 'number', 'tel'].includes(itype)) continue;
-        if (inp.closest && inp.closest('nav, aside, header')) continue;
+        if ((inp.getAttribute('role') || '').toLowerCase() === 'searchbox') continue;
+        if (inp.closest && inp.closest('nav, aside, header, [data-message-id], [class*="message" i], [class*="markdown" i], article')) continue;
         if (!isVisibleEl(inp, 40, 16)) continue;
-        const container = (inp.closest && inp.closest('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, form, [class*="modal" i], [class*="dialog" i], [class*="card" i], [class*="prompt" i], [class*="auth" i]')) || inp.parentElement;
-        if (mainComposer && container && container.contains(mainComposer)) continue;
+        const container = inp.closest ? inp.closest(modalSel) : null;
+        if (!container) continue;
+        if (mainComposer && container.contains(mainComposer)) continue;
         const ph = (inp.getAttribute('placeholder') || inp.getAttribute('aria-label') || inp.getAttribute('name') || '').trim();
-        const boxTxt = ((container && container.innerText) || '').trim();
+        if (itype !== 'password' && searchRe.test(ph)) continue;
+        const labelEl = inp.id ? container.querySelector('label[for="' + inp.id.replace(/"/g, '\\"') + '"]') : inp.closest('label');
+        const labelTxt = ((labelEl && labelEl.textContent) || '').trim();
+        const headingEl = container.querySelector('h1, h2, h3, [role="heading"]');
+        const headingTxt = ((headingEl && headingEl.textContent) || '').trim();
+        const boxTxt = ((container.innerText) || '').trim();
         const isPassword = itype === 'password';
-        if (!isPassword && !secretRe.test(ph) && !secretRe.test(boxTxt)) continue;
+        const matchTarget = [ph, labelTxt, headingTxt.length <= 240 ? headingTxt : ''].join(' ');
+        if (!isPassword && !secretRe.test(matchTarget)) continue;
         if ((pathLower.includes('/login') || pathLower.includes('/signin')) && !job.lastText && !boxTxt.includes('sudo')) {
           continue;
         }
-        const summaryRaw = boxTxt || ph || (isPassword ? '页面请求输入密码以继续执行' : '页面请求输入校验信息以继续执行');
+        const summaryRaw = headingTxt || labelTxt || boxTxt || ph || (isPassword ? '页面请求输入密码以继续执行' : '页面请求输入校验信息以继续执行');
         const summary = summaryRaw.split(/\r?\n/).map((s) => s.trim()).filter(Boolean).slice(0, 4).join(' · ').slice(0, 180);
         return {
           kind: 'webview_input',
@@ -3785,26 +4424,35 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
           };
         }
       }
-      const containers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="authorize" i], [class*="consent" i]');
+      const containers = document.querySelectorAll('[role="dialog"], [role="alertdialog"], [aria-modal="true"], dialog, [class*="permission" i], [class*="approval" i], [class*="authorize" i]');
+      const cookieRe = /cookie|privacy\s+policy|隐私政策|隐私声明|使用\s*cookie|accept\s+all\s+cookies|manage\s+cookies|newsletter|订阅通知/i;
+      const emptyRe = /暂无(?:批准|审批)记录|没有(?:待处理|新的)?(?:批准|审批)|no\s+approvals?|approval\s+history/i;
       for (const box of containers) {
-        if (box.closest && box.closest('nav, aside')) continue;
+        if (box.closest && box.closest('nav, aside, [class*="markdown" i], article')) continue;
         if (!isVisibleEl(box, 120, 60)) continue;
         const txt = (box.innerText || '').trim();
+        if (cookieRe.test(txt) || emptyRe.test(txt)) continue;
         if (!/授权|允许|始终允许|批准|请求访问|权限|确认继续|approve|authorize|permission/i.test(txt)) continue;
         const btns = Array.from(box.querySelectorAll('button, [role="button"]')).filter((b) => isVisibleEl(b, 20, 16) && !b.disabled);
-        const allowRe = /^(允许|始终允许|本次允许|批准|确认授权|同意|继续|确认|allow|allow once|always allow|approve|authorize|confirm|continue)$/i;
+        const allowRe = /^(允许|始终允许|本次允许|批准|确认授权|同意|approve|authorize|allow|allow once|always allow)$/i;
+        const softAllowRe = /^(继续|确认|confirm|continue)$/i;
         const denyRe = /^(拒绝|取消|不同意|deny|reject|cancel|decline)$/i;
         const opts = [];
+        let hasStrongAllow = false;
         for (const b of btns) {
           const label = ((b.innerText || b.getAttribute('aria-label') || '') + '').trim();
           if (!label) continue;
           if (allowRe.test(label) && !opts.some((o) => o.label === label)) {
+            hasStrongAllow = true;
+            opts.push({ label, decision: 'click:' + label, destructive: false });
+          } else if (softAllowRe.test(label) && !opts.some((o) => o.label === label)) {
             opts.push({ label, decision: 'click:' + label, destructive: false });
           } else if (denyRe.test(label) && !opts.some((o) => o.label === label)) {
             opts.push({ label, decision: 'click:' + label, destructive: true });
           }
         }
-        if (opts.some((o) => !o.destructive)) {
+        const hasReject = opts.some((o) => o.destructive);
+        if (opts.some((o) => !o.destructive) && (hasStrongAllow || hasReject)) {
           return {
             kind: 'webview_click',
             inputMode: null,
@@ -4204,14 +4852,19 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
     const needlePrefix = needleFull.length > 24 ? needleFull.slice(0, 24) : needleFull;
     const headFull = job.promptHead || '';
     const headPrefix = headFull.length > 24 ? headFull.slice(0, 24) : headFull;
-    const matchesPromptSig = (txt) => Boolean(
-      txt && (
-        (needleFull && txt.includes(needleFull))
-        || (needlePrefix.length >= 6 && txt.includes(needlePrefix))
-        || (headFull && txt.includes(headFull))
-        || (headPrefix.length >= 8 && txt.includes(headPrefix))
-      )
-    );
+    const matchesPromptSig = (txt) => {
+      if (!txt) return false;
+      const nTxt = normWs(txt);
+      const matchExactOrInc = (needle, prefix) => {
+        if (!needle) return false;
+        const nNeedle = normWs(needle);
+        if (nNeedle.length < 8) {
+          return nTxt === nNeedle;
+        }
+        return txt.includes(needle) || (prefix.length >= 8 && txt.includes(prefix));
+      };
+      return matchExactOrInc(needleFull, needlePrefix) || matchExactOrInc(headFull, headPrefix);
+    };
     if (needlePrefix || headPrefix || hasNewMarker) {
       for (let i = allNodes.length - 1; i >= 0; i--) {
         const el = allNodes[i];
@@ -4331,10 +4984,20 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
     const relevantNet = netEntries.filter((e) => {
       const u = (e.url || '').toLowerCase();
       const patMatch = apiPats.length ? apiPats.some((p) => u.includes(p)) : false;
-      return e.method === 'POST' || e.isStream || patMatch;
+      if (apiPats.length > 0) {
+        return patMatch || e.isStream;
+      }
+      return e.method === 'POST' || e.isStream;
     });
     const poolNet = relevantNet.filter((e) => e.method === 'POST' || e.isStream);
-    const activePostStream = poolNet.some((e) => (e.method === 'POST' || (e.isStream && !isAsyncAgent)) && !e.done && (now - (e.updatedAt || e.startedAt || 0)) < 12000);
+    const activePostStream = poolNet.some((e) => {
+      if (e.done) return false;
+      const idleMs = now - (e.updatedAt || e.startedAt || 0);
+      if (e.isStream) {
+        return idleMs < (isAsyncAgent ? 15000 : 55000);
+      }
+      return e.method === 'POST' && idleMs < 15000;
+    });
     const activePushStream = !isAsyncAgent && Boolean(netState && ((netState.wsLastAt > (job.netStartAt || 0) && now - netState.wsLastAt < 4000) || (netState.esLastAt > (job.netStartAt || 0) && now - netState.esLastAt < 4000)));
     const netGenerating = activePostStream || activePushStream;
 
@@ -4388,7 +5051,9 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
           if (!rawElText || matchesPromptSig(rawElText)) continue;
           if (job.baselineSet && job.baselineSet.has(rawElText.slice(0, 220))) continue;
           let t = rawElText;
-          if (t.startsWith(promptNorm)) t = t.slice(promptNorm.length).trim();
+          if (promptNorm.length >= 6 && t.startsWith(promptNorm) && /^[\r\n]/.test(t.slice(promptNorm.length))) {
+            t = t.slice(promptNorm.length).trim();
+          }
           t = cleanChrome(t);
           if (!t || isSameAsPrompt(t) || isOldBaselineText(t)) continue;
           candidateText = t;
@@ -4400,8 +5065,18 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
         let sliceStart = -1;
         if (hasNewMarker && markerIdx >= 0) {
           sliceStart = markerIdx + endMarker.length;
-        } else if (hasNewNeedle && needleIdx >= 0) {
+        } else if (hasNewNeedle && needleIdx >= 0 && job.promptNeedle && job.promptNeedle.length >= 8) {
           sliceStart = needleIdx + job.promptNeedle.length;
+        } else if (hasNewNeedle && job.promptNeedle && job.promptNeedle.length > 0 && job.promptNeedle.length < 8) {
+          const lines = fullMain.split(/\r?\n/);
+          let pos = 0;
+          for (let li = 0; li < lines.length; li++) {
+            const line = lines[li];
+            if (line.trim() === job.promptNeedle.trim()) {
+              sliceStart = pos + line.length;
+            }
+            pos += line.length + 1;
+          }
         }
         if (sliceStart >= 0) {
           const after = cleanChrome(fullMain.slice(sliceStart));
@@ -4443,6 +5118,30 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
 
     const stableMs = now - (job.lastChangedAt || job.startedAt);
     const elapsedMs = now - job.startedAt;
+    if (!candidateText && !job.lastText && elapsedMs >= 15000 && now - (job.lastScrollAt || 0) >= 6000) {
+      job.lastScrollAt = now;
+      try {
+        const scrollTargets = [searchRoot, document.scrollingElement];
+        for (const t of scrollTargets) {
+          if (t && t.scrollHeight > t.clientHeight + 40) {
+            t.scrollTop = t.scrollHeight;
+          }
+        }
+        if (searchRoot && searchRoot.querySelectorAll) {
+          let scrolled = 0;
+          for (const el of searchRoot.querySelectorAll('div, section, main')) {
+            if (scrolled >= 4) break;
+            if (el.scrollHeight > el.clientHeight + 120) {
+              const ov = getComputedStyle(el).overflowY;
+              if (ov === 'auto' || ov === 'scroll') {
+                el.scrollTop = el.scrollHeight;
+                scrolled += 1;
+              }
+            }
+          }
+        }
+      } catch (_) {}
+    }
     const recentDomMut = Boolean(job.lastDomMutAt && (now - job.lastDomMutAt) < (isAsyncAgent ? 2500 : 1200));
     const effectiveGenerating = isGenerating || recentDomMut;
 
@@ -4636,7 +5335,20 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
         ? (elapsedMs >= 95000)
         : (!isGenerating && elapsedMs >= 65000);
     if (timedOut) {
+      let streamFallback = '';
+      if (!stillUnsent) {
+        for (let i = relevantNet.length - 1; i >= 0; i--) {
+          const nt = cleanChrome((relevantNet[i].text || '').trim());
+          if (nt && !isSameAsPrompt(nt) && !isOldBaselineText(nt)) {
+            streamFallback = nt;
+            break;
+          }
+        }
+      }
       cleanupJob();
+      if (streamFallback) {
+        return JSON.stringify({ state: 'done', text: streamFallback, media: [] });
+      }
       const waitedSec = Math.round(elapsedMs / 1000);
       const msg = stillUnsent
         ? '消息已填入但未能自动触发发送，请前往该账号页面检查输入框'
@@ -4645,6 +5357,9 @@ pub(super) fn build_group_poll_js(adapter: &SiteAdapterConfig, job_id: &str) -> 
           : (!sentIntoDom && !relevantNet.some((e) => e.method === 'POST'))
             ? '未检测到发送请求发出，请检查该账号登录或网络状态后重试'
             : ('发送后未检测到新回复（已等待 ' + waitedSec + ' 秒），可前往查看或手动重试');
+      if (!stillUnsent && (okPost || sentIntoDom)) {
+        return JSON.stringify({ state: 'timeout_reconcile', text: '', error: msg });
+      }
       return JSON.stringify({ state: 'error', text: '', error: msg });
     }
 

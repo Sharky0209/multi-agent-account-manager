@@ -7,6 +7,38 @@ export interface AccountKey {
   uuid: string;
 }
 
+export type PluginBrowser = "both" | "webview" | "fingerprint";
+
+export interface PluginSettingOption {
+  value: string;
+  label: string;
+  disabled?: boolean;
+}
+
+export interface PluginSettingField {
+  key: string;
+  label: string;
+  type: "text" | "secret" | "select" | "boolean" | "number" | string;
+  description?: string;
+  placeholder?: string;
+  defaultValue?: string | null;
+  required?: boolean;
+  options?: PluginSettingOption[];
+}
+
+export interface PluginUiConfig {
+  iconFullBleed?: boolean | null;
+  iconMonoDark?: boolean;
+  accentColor?: string | null;
+  pinToSidebar?: boolean;
+}
+
+export interface PluginAccountSettingsSnapshot {
+  values: Record<string, string>;
+  secretConfigured: string[];
+  dynamicOptions?: Record<string, PluginSettingOption[]>;
+}
+
 export interface ProviderInfo {
   id: ProviderId;
   name: string;
@@ -18,6 +50,20 @@ export interface ProviderInfo {
   callbackOrigins: string[];
   verifiedMethods: string[];
   isCustom?: boolean;
+  isPlugin?: boolean;
+  pluginMode?: string | null;
+  pluginAuthType?: string | null;
+  pluginBrowser?: PluginBrowser | null;
+  loginUrl?: string | null;
+  prefersFingerprintBrowser?: boolean;
+  requireFingerprintBrowser?: boolean;
+  iconDataUrl?: string | null;
+  iconDarkDataUrl?: string | null;
+  iconFullBleed?: boolean | null;
+  iconMonoDark?: boolean;
+  accentColor?: string | null;
+  pinToSidebar?: boolean;
+  pluginSettingsSchema?: PluginSettingField[];
 }
 
 export type CloudSyncProvider =
@@ -199,8 +245,16 @@ export interface ComputerUseSettings {
   appBlocklist: string[];
   appAllowlist: string[];
   allowRemoteControl?: boolean;
+  serializeShellAndFile?: boolean;
   localBrainAgentId?: string | null;
   localBrainAgentKeys?: string[];
+}
+
+export interface DesktopQueueStatus {
+  busy: boolean;
+  activeTool: string | null;
+  activeCaller: string | null;
+  waitingCount: number;
 }
 
 export interface RemoteHostPresence {
@@ -282,6 +336,9 @@ export interface LocalGatewayConfig {
   port: number;
   allowLan: boolean;
   apiKey: string;
+  mediaEnabled?: boolean;
+  minAccountIntervalSecs?: number;
+  errorCooldownSecs?: number;
   pools: LocalGatewayPool[];
 }
 
@@ -292,6 +349,10 @@ export interface LocalGatewayStatus {
   port: number;
   allowLan: boolean;
   apiKey: string;
+  mediaEnabled?: boolean;
+  minAccountIntervalSecs?: number;
+  errorCooldownSecs?: number;
+  coolingAccounts?: number;
   baseUrl: string;
   lanUrls: string[];
   activePools: number;
@@ -310,9 +371,12 @@ export interface LocalGatewayPoolTestResult {
 export interface AppSettings {
   minimizeToTray: boolean;
   preventSleep?: boolean;
+  telemetryEnabled?: boolean;
+  telemetryConsentVersion?: number;
   globalShortcut: string;
   autoApprove: boolean;
   isolateSameProxyKeepAlive: boolean;
+  sharedIpWarningEnabled?: boolean;
   maxWarmDesktopViews?: number;
   maxWarmMobileViews?: number;
   idleReclaimMins?: number;
@@ -342,6 +406,13 @@ export interface AppSettings {
   translationTargetLang?: string;
   translationSecondaryLang?: string;
   translationMuseUuids?: string[];
+  museVideoAutoSwitchEnabled?: boolean;
+  museDirectIncludeHistory?: boolean;
+  museVideoSwitchScope?: "same_group" | "specific_group" | "all";
+  museVideoSwitchGroup?: string | null;
+  museVideoCooldownHours?: number;
+  museVideoMaxSwitches?: number;
+  userAvatarUrl?: string | null;
 }
 
 export type AppearanceDensity = "comfortable" | "compact";
@@ -368,6 +439,43 @@ export interface AiReplyNotificationPayload {
   windowFocused?: boolean;
 }
 
+export interface IpPurityReport {
+  ip: string;
+  score: number;
+  level: "excellent" | "good" | "medium" | "high_risk" | string;
+  ipType: "residential" | "mobile" | "business" | "datacenter" | "unknown" | string;
+  isNative?: boolean | null;
+  isProxy: boolean;
+  isVpn: boolean;
+  isTor: boolean;
+  isDatacenter: boolean;
+  isMobile: boolean;
+  fraudScore?: number | null;
+  asn?: string | null;
+  org?: string | null;
+  isp?: string | null;
+  countryCode?: string | null;
+  location?: string | null;
+  sources: string[];
+}
+
+export type TunBypassStatus =
+  | "no_tun"
+  | "bypassed"
+  | "tun_not_bypassed"
+  | "bypass_fallback"
+  | "unsupported";
+
+export interface NetworkDiag {
+  detectedTunIface?: string;
+  physicalIface?: string;
+  tunBypassStatus: TunBypassStatus | string;
+  systemProxyUrl?: string;
+  dnsMode?: string;
+  nodeEndpoint?: string;
+  warnings?: string[];
+}
+
 export interface ProxyTestResult {
   ok: boolean;
   latencyMs: number;
@@ -377,7 +485,14 @@ export interface ProxyTestResult {
   message: string;
   exitIp?: string;
   exitLocation?: string;
+  exitPurity?: IpPurityReport | null;
   routeLabel?: string;
+  relayLabel?: string;
+  relayIp?: string;
+  relayLocation?: string;
+  landingLabel?: string;
+  networkDiag?: NetworkDiag | null;
+  testRunId?: string;
 }
 
 export interface QuotaDetail {
@@ -399,6 +514,7 @@ export interface SubscriptionNode {
   port: number;
   outbound: unknown;
   enabled: boolean;
+  dnsServers?: string[];
 }
 
 export interface ProxyPool {
@@ -429,10 +545,14 @@ export interface AccountRecord {
   providerId: ProviderId;
   uuid: string;
   alias: string;
+  accountEmail?: string | null;
+  groupName?: string | null;
   createdAtMs: number;
   autoAlias: boolean;
   proxyUrl: string | null;
   proxyViaRelay?: boolean;
+  proxyRelayUrl?: string | null;
+  proxySkipSystemProxy?: boolean;
   proxyPoolId?: string | null;
   proxyPoolNodeId?: string | null;
   proxySessionNonce?: string | null;
@@ -448,6 +568,12 @@ export interface AccountRecord {
   lightweightChat?: boolean;
   cueAgents?: CueAgentProfile[];
   activeCueAgentUid?: string | null;
+  videoQuotaCooldownUntilMs?: number | null;
+  videoQuotaCooldownKind?: "daily" | "weekly" | "region" | string | null;
+  videoQuotaCooldownReason?: string | null;
+  videoQuotaStreak?: number;
+  videoCompletedTimestampsMs?: number[];
+  videoObservedDailyCap?: number | null;
 }
 
 export interface ConflictItem {
@@ -459,6 +585,7 @@ export type GroupReplyStatus =
   | "queued"
   | "sending"
   | "streaming"
+  | "reconciling"
   | "waiting_approval"
   | "done"
   | "needs_auth"
@@ -472,12 +599,15 @@ export interface GroupSharedSkill {
   enabled: boolean;
 }
 
+export type MuseGroupSessionMode = "side_chat" | "main";
+
 export interface GroupMemberRole {
   member: AccountKey;
   role: string;
   cueAgentUid?: string | null;
   workNote?: string;
   workNoteUpdatedAtMs?: number;
+  museSessionMode?: MuseGroupSessionMode | null;
 }
 
 export type GroupTaskCardStatus = "todo" | "in_progress" | "blocked" | "done";
@@ -585,6 +715,7 @@ export interface ExternalAgentRecord {
   enableComputerUse?: boolean;
   hostDeviceId?: string | null;
   hostDeviceName?: string | null;
+  avatarUrl?: string | null;
 }
 
 export interface SiteAdapterConfig {
@@ -744,6 +875,7 @@ export interface GroupChatRecord {
   taskCards?: GroupTaskCard[];
   relayTemplates?: GroupRelayTemplate[];
   automation?: GroupAutomationConfig;
+  museSessionMode?: MuseGroupSessionMode | null;
 }
 
 export interface NoteRecord {
@@ -790,6 +922,7 @@ export interface CloudAccountDevicesResponse {
 
 export interface ProLicenseStatusSnapshot {
   enforced: boolean;
+  showProUi?: boolean;
   active: boolean;
   mode: "licensed" | "preview" | "locked" | string;
   deviceId: string;
@@ -808,6 +941,7 @@ export interface AccountPageError {
 }
 
 export interface ManagerSnapshot {
+  stateVersion?: number;
   platform: string;
   providers: ProviderInfo[];
   accounts: AccountRecord[];
@@ -945,6 +1079,7 @@ export interface WechatTodoSnapshot {
 }
 
 export interface UpdateCheckResult {
+  edition?: "official" | "community" | string;
   currentVersion: string;
   latestVersion: string;
   hasUpdate: boolean;
@@ -955,6 +1090,18 @@ export interface UpdateCheckResult {
   filename: string | null;
   size: number | null;
   releasePageUrl: string;
+  minSupportedVersion?: string | null;
+  minVersionEnforceAtMs?: number | null;
+  minVersionNotice?: string | null;
+  forceUpdateRequired?: boolean;
+  graceUpdateRequired?: boolean;
+  hotUpdateAvailable?: boolean;
+  hotUpdateVersion?: string | null;
+  hotUpdateNotes?: string | null;
+  hotUpdateChangedFiles?: number;
+  hotUpdateTotalFiles?: number;
+  hotUpdateChangedBytes?: number;
+  activeHotVersion?: string | null;
 }
 
 export interface UpdateProgressEvent {
@@ -984,6 +1131,194 @@ export interface ExportSyncBundleResponse {
   bundleJson: string;
   accountCount: number;
   cookieAccountCount: number;
+}
+
+export interface SponsorItem {
+  id: string;
+  name: string;
+  logoUrl: string;
+  logoDarkUrl?: string;
+  bannerUrl?: string;
+  posterUrl?: string;
+  sidebarImageUrl?: string;
+  mobileBannerUrl?: string;
+  mobileBannerEnUrl?: string;
+  desktopBannerUrl?: string;
+  desktopBannerEnUrl?: string;
+  bannerTone?: "default" | "blue" | "emerald" | "amber" | string;
+  category: string;
+  tagline: string;
+  perks: string[];
+  placements: string[];
+  featured?: boolean;
+  badge?: string;
+  badgeTone?: "accent" | "hot" | "new" | string;
+  couponCode: string;
+  couponNote?: string;
+  platforms?: string[];
+  minVersion?: string;
+  maxVersion?: string;
+  ctaText: string;
+  linkUrl: string;
+  weight: number;
+  durationSec?: number;
+  enabled: boolean;
+  visibility?: "admin_only" | "public" | string;
+  startAtMs: number;
+  endAtMs: number;
+}
+
+export interface SponsorsPayload {
+  enabled: boolean;
+  visibility?: "off" | "admin_only" | "public" | string;
+  previewMode?: boolean;
+  bannerDismissible?: boolean;
+  sidebarLayout?: "carousel" | "dual" | string;
+  carouselIntervalSec?: number;
+  carouselOrder?: "weight" | "manual" | "pinned_random" | "random" | string;
+  entryText: string;
+  entryBadge: string;
+  title: string;
+  subtitle: string;
+  items: SponsorItem[];
+  version: number;
+  updatedAtMs: number;
+}
+
+export interface AnnouncementItem {
+  id: string;
+  title: string;
+  titleEn?: string;
+  body: string;
+  bodyEn?: string;
+  level: "info" | "warn" | "urgent" | string;
+  displayMode: "banner" | "modal" | string;
+  actionText?: string;
+  actionTextEn?: string;
+  actionUrl?: string;
+  pinned?: boolean;
+  updatedAtMs: number;
+}
+
+export interface AnnouncementsPayload {
+  version: number;
+  updatedAtMs: number;
+  items: AnnouncementItem[];
+}
+
+export interface LotteryPrize {
+  name: string;
+  nameEn?: string;
+  kind: string;
+  value: string;
+  count: number;
+  linkUrl: string;
+}
+
+export interface LotteryRound {
+  id: string;
+  title: string;
+  titleEn?: string;
+  description: string;
+  descriptionEn?: string;
+  prizes: LotteryPrize[];
+  status: string;
+  visibility?: "off" | "admin_only" | "public" | string;
+  requireDevice: boolean;
+  requireEmail: boolean;
+  minAccountAgeHours: number;
+  startAtMs: number;
+  drawAtMs: number;
+  drawnAtMs: number;
+  createdAtMs: number;
+  entryCount: number;
+  winnerCount: number;
+}
+
+export interface LotteryWinPayload {
+  nodeType?: "subscription" | "single" | string;
+  format?: "subscription" | "single" | string;
+  url?: string;
+  region?: string;
+  expireHint?: string;
+  expireNote?: string;
+  platform?: string;
+  username?: string;
+  password?: string;
+  totp?: string;
+  loginUrl?: string;
+  extra?: string;
+  code?: string;
+  redeemUrl?: string;
+  days?: number;
+  newExpiresAtMs?: number;
+  permanent?: boolean;
+  note?: string;
+}
+
+export interface LotteryWinItem {
+  id: string;
+  roundId: string;
+  roundTitle: string;
+  roundTitleEn?: string;
+  prizeName: string;
+  prizeNameEn?: string;
+  prizeKind: string;
+  prizeValue: string;
+  rewardCode: string;
+  linkUrl: string;
+  status: string;
+  payload?: LotteryWinPayload;
+  adminNote?: string;
+  createdAtMs: number;
+  issuedAtMs?: number;
+  claimedAtMs?: number;
+}
+
+export interface LotteryPublicWinner {
+  usernameMasked: string;
+  prizeName: string;
+  prizeNameEn?: string;
+  prizeKind: string;
+}
+
+export interface LotteryRoundEntry {
+  round: LotteryRound;
+  previewMode?: boolean;
+  needEmailBind: boolean;
+  joined: boolean;
+  eligible: boolean;
+  ineligibleReason: string;
+  myWin: LotteryWinItem | null;
+  winners: LotteryPublicWinner[];
+}
+
+export interface LotteryCurrentPayload {
+  loggedIn: boolean;
+  previewMode?: boolean;
+  needEmailBind: boolean;
+  unclaimedCount?: number;
+  round: LotteryRound | null;
+  rounds?: LotteryRoundEntry[];
+  joined: boolean;
+  eligible: boolean;
+  ineligibleReason: string;
+  myWin: LotteryWinItem | null;
+  myWins: LotteryWinItem[];
+  winners: LotteryPublicWinner[];
+}
+
+export interface MyWinsPayload {
+  loggedIn: boolean;
+  unclaimedCount: number;
+  items: LotteryWinItem[];
+}
+
+export interface LotteryJoinResult {
+  roundId: string;
+  joined: boolean;
+  alreadyJoined: boolean;
+  entryCount: number;
 }
 
 export interface SyncImportSummary {
@@ -1054,4 +1389,67 @@ export interface WebDavPushResult {
   accountCount: number;
   cookieAccountCount: number;
   sizeBytes: number;
+}
+
+export interface CommunityQrInfo {
+  title: string;
+  subtitle: string;
+  qrDataUrl: string | null;
+  wechatQrDataUrl: string | null;
+  qr2DataUrl?: string | null;
+  wechatQr2DataUrl?: string | null;
+  wechatId: string;
+  qqGroup2?: string;
+  telegramUrl: string;
+  groupTip: string;
+  githubUrl: string;
+  updatedAt: string | null;
+  source: string;
+}
+
+export interface DiagnosticPreview {
+  reportServerConfigured: boolean;
+  platform: string;
+  appVersion: string;
+  osInfo: string;
+  logLines: number;
+  byteSize: number;
+  meta: Record<string, unknown>;
+  logsPreview: string;
+}
+
+export interface DiagnosticSubmitResult {
+  reportId: string | null;
+  uploaded: boolean;
+  savedLocalPath: string | null;
+  logLines: number;
+  byteSize: number;
+  message: string;
+}
+
+export interface TurnstilePublicConfig {
+  enabled: boolean;
+  siteKey: string;
+  requireEmailCode: boolean;
+  requireRegister: boolean;
+  serverOrigin: string;
+  widgetBaseUrl: string;
+}
+
+export interface SpecialThanksItem {
+  name: string;
+  avatarDataUrl?: string | null;
+  note?: string | null;
+}
+
+export interface SpecialThanksInfo {
+  title: string;
+  subtitle: string;
+  footerTip: string;
+  updatedAt?: string | null;
+  qq: SpecialThanksItem[];
+  wechat: SpecialThanksItem[];
+  alipay: SpecialThanksItem[];
+  binance: SpecialThanksItem[];
+  source: string;
 }

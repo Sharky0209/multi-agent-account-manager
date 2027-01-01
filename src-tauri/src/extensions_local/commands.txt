@@ -1,0 +1,21 @@
+# plugin:pro|* 命令清单 —— build.rs 会读取本文件并注册成 pro 内联插件命令。
+# 一行一个，空行与 # 开头会被忽略。
+# 前端调用形态：invoke("plugin:pro|<命令名>", 参数)
+activate_pro_license
+batch_import_accounts
+clear_pro_license
+delete_group_relay_template
+delete_group_task_card
+get_local_gateway_status
+get_pro_license_status
+save_group_relay_template
+save_task_as_relay_template
+sync_pro_license_from_account
+test_local_gateway_pool
+trigger_group_daily_report
+update_group_automation
+update_group_task_card_status
+update_local_gateway_config
+upsert_group_task_card
+approve_remote_tool
+local_gateway_runtime_status

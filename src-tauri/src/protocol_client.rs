@@ -51,16 +51,19 @@ pub fn build_fresh_protocol_http_client(
   timeout_secs: u64,
 ) -> Result<reqwest::Client, String> {
   let is_dynamic = proxy_url.is_some_and(crate::proxy_bridge::is_dynamic_rotating_proxy);
-  let mut builder = crate::platform::new_reqwest_client_builder()
+  let connect_timeout_secs = timeout_secs.clamp(8, 18);
+  let mut builder = crate::platform::new_reqwest_client_builder_with_alpn(true)
+    .http1_only()
+    .tcp_nodelay(true)
     .user_agent(CHROME_UA)
-    .connect_timeout(Duration::from_secs(10))
+    .connect_timeout(Duration::from_secs(connect_timeout_secs))
     .timeout(Duration::from_secs(timeout_secs));
   if is_dynamic {
     builder = builder.pool_max_idle_per_host(0);
   } else {
     builder = builder
-      .pool_idle_timeout(Duration::from_secs(30))
-      .pool_max_idle_per_host(4)
+      .pool_idle_timeout(Duration::from_secs(10))
+      .pool_max_idle_per_host(2)
       .tcp_keepalive(Duration::from_secs(30));
   }
 
@@ -68,7 +71,7 @@ pub fn build_fresh_protocol_http_client(
     let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
     let proxy = reqwest::Proxy::all(effective.as_str())
       .map_err(|e| format!("构造协议代理失败: {e}"))?;
-    builder = builder.proxy(proxy);
+    builder = builder.no_proxy().proxy(proxy);
   }
 
   builder
@@ -76,17 +79,155 @@ pub fn build_fresh_protocol_http_client(
     .map_err(|e| format!("初始化协议 HTTP 客户端失败: {e}"))
 }
 
+pub fn build_fresh_http1_protocol_client(
+  proxy_url: Option<&url::Url>,
+  timeout_secs: u64,
+) -> Result<reqwest::Client, String> {
+  let connect_timeout_secs = timeout_secs.clamp(8, 18);
+  let mut builder = crate::platform::new_reqwest_client_builder_with_alpn(true)
+    .user_agent(CHROME_UA)
+    .http1_only()
+    .tcp_nodelay(true)
+    .pool_max_idle_per_host(0)
+    .connect_timeout(Duration::from_secs(connect_timeout_secs))
+    .timeout(Duration::from_secs(timeout_secs));
+  if let Some(upstream) = proxy_url {
+    let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream)?;
+    let proxy = reqwest::Proxy::all(effective.as_str())
+      .map_err(|e| format!("构造协议代理失败: {e}"))?;
+    builder = builder.no_proxy().proxy(proxy);
+  }
+  builder
+    .build()
+    .map_err(|e| format!("初始化 HTTP/1.1 协议客户端失败: {e}"))
+}
+
+pub fn is_pre_send_connect_or_tls_chain(chain: &str, is_connect: bool) -> bool {
+  if is_connect {
+    return true;
+  }
+  let low = chain.to_ascii_lowercase();
+  [
+    "tls",
+    "ssl",
+    "handshake",
+    "proxy connect",
+    "tunnel",
+    "connection refused",
+    "dns error",
+    "certificate",
+  ]
+  .iter()
+  .any(|kw| low.contains(kw))
+}
+
+pub fn is_pre_send_connect_or_tls_error(err: &reqwest::Error) -> bool {
+  let chain = format_reqwest_error(err);
+  is_pre_send_connect_or_tls_chain(&chain, err.is_connect())
+}
+
+pub fn is_retryable_transport_or_tls_chain(chain: &str, is_connect: bool, is_timeout: bool, _is_request: bool, is_body: bool) -> bool {
+  if is_connect || is_timeout || is_body {
+    return true;
+  }
+  let low = chain.to_ascii_lowercase();
+  [
+    "tls",
+    "ssl",
+    "handshake",
+    "unexpected eof",
+    "eof",
+    "connection reset",
+    "broken pipe",
+    "http2",
+    "goaway",
+    "connection closed",
+    "channel closed",
+    "proxy connect",
+    "tunnel",
+    "connection refused",
+    "dns error",
+  ]
+  .iter()
+  .any(|kw| low.contains(kw))
+}
+
+pub fn is_retryable_transport_or_tls_error(err: &reqwest::Error) -> bool {
+  let chain = format_reqwest_error(err);
+  is_retryable_transport_or_tls_chain(
+    &chain,
+    err.is_connect(),
+    err.is_timeout(),
+    err.is_request(),
+    err.is_body(),
+  )
+}
+
+pub fn is_transient_pre_send_error_message(msg: &str) -> bool {
+  let low = msg.to_ascii_lowercase();
+  [
+    "连接超时",
+    "timed out",
+    "timeout",
+    "broken pipe",
+    "connection reset",
+    "unexpected eof",
+    "代理隧道",
+    "代理池",
+    "proxy connect",
+    "tunnel",
+    "502 bad gateway",
+    "503 service",
+    "504 gateway",
+    "http 502",
+    "http 503",
+    "http 504",
+    "http 429",
+    "tls",
+    "handshake",
+    "connection closed",
+    "channel closed",
+    "connection refused",
+    "dns error",
+  ]
+  .iter()
+  .any(|kw| low.contains(kw))
+}
+
 pub fn evict_protocol_http_client(proxy_url: Option<&url::Url>) {
-  let Some(upstream) = proxy_url else {
+  let Some(cache) = PROTOCOL_CLIENT_CACHE.get() else {
     return;
   };
-  let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream).ok();
-  if let Some(cache) = PROTOCOL_CLIENT_CACHE.get() {
-    if let Ok(mut guard) = cache.lock() {
-      guard.retain(|(k, _), _| {
-        k != upstream.as_str() && effective.as_ref().is_none_or(|e| k != e.as_str())
-      });
-    }
+  let Ok(mut guard) = cache.lock() else {
+    return;
+  };
+  if let Some(upstream) = proxy_url {
+    let effective = crate::proxy_bridge::resolve_local_http_proxy(upstream).ok();
+    guard.retain(|(k, _), _| {
+      k != upstream.as_str() && effective.as_ref().is_none_or(|e| k != e.as_str())
+    });
+  } else {
+    guard.retain(|(k, _), _| !k.is_empty());
+  }
+}
+
+pub fn evict_protocol_http_client_by_local_url(local_url: &str) {
+  let Some(cache) = PROTOCOL_CLIENT_CACHE.get() else {
+    return;
+  };
+  let Ok(mut guard) = cache.lock() else {
+    return;
+  };
+  guard.retain(|(k, _), _| k != local_url);
+}
+
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub fn evict_all_protocol_http_clients() {
+  let Some(cache) = PROTOCOL_CLIENT_CACHE.get() else {
+    return;
+  };
+  if let Ok(mut guard) = cache.lock() {
+    guard.clear();
   }
 }
 
@@ -164,6 +305,7 @@ fn has_any_ext(s: &str, exts: &[&str]) -> bool {
 
 const IMAGE_EXTS: &[&str] = &[
   ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".svg", ".avif", ".heic", ".heif", ".ico",
+  ".image",
 ];
 const VIDEO_EXTS: &[&str] = &[".mp4", ".webm", ".mov", ".m4v", ".mkv", ".avi"];
 const AUDIO_EXTS: &[&str] = &[".mp3", ".wav", ".ogg", ".m4a", ".aac", ".flac", ".opus"];
@@ -241,6 +383,22 @@ pub fn classify_media_kind(url: &str, mime: Option<&str>, name: Option<&str>) ->
     if has_any_ext(cand, ARCHIVE_EXTS) {
       return "file";
     }
+  }
+  if url_low.contains("mime_type=video")
+    || url_low.contains("/video/tos/")
+    || url_low.contains("bytevod.com")
+    || url_low.contains("douyinvod.com")
+    || url_low.contains("vlabvod.com")
+    || url_low.contains("flow-vod")
+  {
+    return "video";
+  }
+  if url_low.contains("mime_type=image")
+    || url_low.contains("imagex")
+    || url_low.contains("byteimg.com")
+    || url_low.contains("image_skill")
+  {
+    return "image";
   }
   "file"
 }
@@ -541,6 +699,11 @@ impl reqwest::dns::Resolve for MediaDnsResolver {
   }
 }
 
+#[cfg_attr(not(all(has_local_extensions, feature = "pro-plugins")), allow(dead_code))]
+pub(crate) fn public_dns_resolver() -> std::sync::Arc<dyn reqwest::dns::Resolve> {
+  std::sync::Arc::new(MediaDnsResolver)
+}
+
 pub fn is_provider_first_party_media_url(
   provider_id: &crate::providers::ProviderId,
   raw: &str,
@@ -560,13 +723,36 @@ pub fn is_provider_first_party_media_url(
   else {
     return false;
   };
+  if provider_id.is_plugin() {
+    return crate::extensions::is_plugin_media_download_host(provider_id, &host);
+  }
   let domains: &[&str] = match provider_id.as_str() {
-    "muse" => &["muse.ai", "hatch.ai", "metaaivm.com"],
+    "muse" => &[
+      "muse.ai",
+      "museai.com",
+      "hatch.ai",
+      "metaaivm.com",
+      "metaaiusercontent.com",
+      "ecto1usercontent.com",
+      "meta-agents-apps.workers.dev",
+    ],
     "cue" => &["manus.im", "cue.ai", "cue.im"],
     "hark" => &["hark.com", "hark.ai"],
     "dot" => &["openai.com", "chatgpt.com"],
     "gemini" => &["gemini.google.com", "google.com", "googleusercontent.com", "lh3.googleusercontent.com"],
-    "xiaodou" => &["doubao.com", "bytedance.com", "byteimg.com"],
+    "xiaodou" => &[
+      "doubao.com",
+      "bytedance.com",
+      "byteimg.com",
+      "bytevod.com",
+      "douyinvod.com",
+      "vlabvod.com",
+      "ibytedtos.com",
+      "bytecdn.cn",
+      "snssdk.com",
+      "365yg.com",
+      "oceancloudapi.com",
+    ],
     _ => &[],
   };
   domains
@@ -655,6 +841,9 @@ async fn fetch_media_inner(
     let client = builder.build().ok()?;
     send_cookie &= is_provider_first_party_media_url(provider_id, url.as_str());
     let mut request = client.get(url.clone());
+    if provider_id.is_xiaodou() {
+      request = request.header(reqwest::header::REFERER, "https://www.doubao.com/");
+    }
     if send_cookie {
       request = request.header(reqwest::header::COOKIE, cookie_header);
     }
@@ -772,6 +961,25 @@ pub async fn fetch_media_as_data_url(
   Some(format!("data:{content_type};base64,{b64}"))
 }
 
+pub fn is_proxy_or_waf_html_error(status: u16, body: &str) -> bool {
+  if status == 407 || (500..600).contains(&status) {
+    return true;
+  }
+  if status == 403 {
+    let trimmed = body.trim_start();
+    let low = trimmed.to_ascii_lowercase();
+    return trimmed.starts_with('<')
+      || low.contains("<!doctype html")
+      || low.contains("<html")
+      || low.contains("just a moment")
+      || low.contains("cloudflare")
+      || low.contains("attention required")
+      || low.contains("access denied")
+      || low.contains("proxy");
+  }
+  false
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -846,5 +1054,44 @@ mod tests {
       &crate::providers::ProviderId::muse(),
       "https://vm.metaaivm.com/media/raw/workspace/a.mp4"
     ));
+  }
+
+  #[test]
+  fn detects_retryable_tls_errors_and_builds_http1_client() {
+    assert!(is_retryable_transport_or_tls_chain(
+      "error sending request: tls handshake unexpected eof",
+      false,
+      false,
+      false,
+      false,
+    ));
+    assert!(is_retryable_transport_or_tls_chain(
+      "http2 error: GOAWAY",
+      false,
+      false,
+      false,
+      false,
+    ));
+    assert!(!is_retryable_transport_or_tls_chain(
+      "HTTP 400 bad request",
+      false,
+      false,
+      false,
+      false,
+    ));
+    assert!(is_pre_send_connect_or_tls_chain("tls handshake failed", false));
+    assert!(is_pre_send_connect_or_tls_chain("", true));
+    assert!(!is_pre_send_connect_or_tls_chain("operation timed out", false));
+    assert!(build_fresh_http1_protocol_client(None, 20).is_ok());
+  }
+
+  #[test]
+  fn detects_proxy_or_waf_html_error_without_false_positive_on_json_auth() {
+    assert!(is_proxy_or_waf_html_error(407, "Proxy Authentication Required"));
+    assert!(is_proxy_or_waf_html_error(502, "bad gateway"));
+    assert!(is_proxy_or_waf_html_error(403, "<!DOCTYPE html><html>Just a moment</html>"));
+    assert!(is_proxy_or_waf_html_error(403, "Cloudflare attention required"));
+    assert!(!is_proxy_or_waf_html_error(401, r#"{"error":"unauthorized"}"#));
+    assert!(!is_proxy_or_waf_html_error(403, r#"{"error":"session expired"}"#));
   }
 }

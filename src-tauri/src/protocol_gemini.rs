@@ -413,7 +413,12 @@ pub async fn rotate_cookies_detailed(
   proxy_url: Option<&url::Url>,
   cookie_header: &str,
 ) -> GeminiRotateOutcome {
-  let client = match build_protocol_http_client(proxy_url, 20) {
+  let effective_proxy = proxy_url.cloned().or_else(|| {
+    url::Url::parse(GEMINI_ROTATE_URL)
+      .ok()
+      .and_then(|u| crate::proxy_bridge::detect_system_proxy_for_upstream(&u))
+  });
+  let client = match build_protocol_http_client(effective_proxy.as_ref(), 20) {
     Ok(c) => c,
     Err(e) => return GeminiRotateOutcome::TransientError(e),
   };
@@ -442,6 +447,18 @@ pub async fn rotate_cookies_detailed(
     Err(err) => return GeminiRotateOutcome::TransientError(format_reqwest_error(&err)),
   };
   let status = resp.status().as_u16();
+  let set_cookies: Vec<String> = resp
+    .headers()
+    .get_all(SET_COOKIE)
+    .iter()
+    .filter_map(|val| val.to_str().ok().map(ToString::to_string))
+    .collect();
+  let body_text = resp.text().await.unwrap_or_default();
+  if crate::protocol_client::is_proxy_or_waf_html_error(status, &body_text) {
+    return GeminiRotateOutcome::TransientError(format!(
+      "代理或网络访问异常 (HTTP {status})，请检查代理节点"
+    ));
+  }
   if status == 401 || status == 403 {
     return GeminiRotateOutcome::AuthFailed(
       "Gemini 登录态已失效，请在外部浏览器重新登录后导入最新 Cookie".to_string(),
@@ -453,15 +470,13 @@ pub async fn rotate_cookies_detailed(
   if !(200..300).contains(&status) {
     return GeminiRotateOutcome::TransientError(format!("RotateCookies HTTP {status}"));
   }
-  for val in resp.headers().get_all(SET_COOKIE) {
-    if let Ok(raw) = val.to_str() {
-      let first = raw.split(';').next().unwrap_or("").trim();
-      if let Some((k, v)) = first.split_once('=') {
-        if k.trim() == "__Secure-1PSIDTS" {
-          let clean = v.trim();
-          if !clean.is_empty() {
-            return GeminiRotateOutcome::Rotated(clean.to_string());
-          }
+  for raw in set_cookies {
+    let first = raw.split(';').next().unwrap_or("").trim();
+    if let Some((k, v)) = first.split_once('=') {
+      if k.trim() == "__Secure-1PSIDTS" {
+        let clean = v.trim();
+        if !clean.is_empty() {
+          return GeminiRotateOutcome::Rotated(clean.to_string());
         }
       }
     }
@@ -1506,6 +1521,7 @@ pub mod desktop_browser_login {
       .unwrap_or(false)
   }
 
+  #[cfg_attr(windows, allow(dead_code))]
   fn user_home_dir() -> Option<PathBuf> {
     #[cfg(windows)]
     {
@@ -2294,7 +2310,7 @@ pub mod desktop_browser_login {
 
       let mut cdp_baseline_tabs = HashSet::new();
       let mut cdp_available = false;
-      if let Ok(client) = reqwest::Client::builder()
+      if let Ok(client) = crate::platform::new_reqwest_client_builder()
         .no_proxy()
         .timeout(Duration::from_millis(300))
         .build()
@@ -2336,7 +2352,7 @@ pub mod desktop_browser_login {
       if !self.cdp_available {
         return Ok(None);
       }
-      let client = reqwest::Client::builder()
+      let client = crate::platform::new_reqwest_client_builder()
         .no_proxy()
         .timeout(Duration::from_millis(500))
         .build()

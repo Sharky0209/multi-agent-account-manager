@@ -22,6 +22,7 @@ const DOT_THREAD_SERVICE: &str = "/oaiproto.codex_app_server_backend.ThreadServi
 const DOT_PRODUCT_SKU: &str = "aeon";
 const DOT_DESKTOP_USER_AGENT: &str = "Codex Desktop/26.1123.101703 (Mac OS; arm64)";
 const DOT_DESKTOP_ORIGINATOR: &str = "Codex Desktop";
+const DOT_MAX_UPLOAD_BYTES: usize = 20 * 1024 * 1024;
 
 static DOT_DEVICE_ID: OnceLock<String> = OnceLock::new();
 
@@ -106,96 +107,52 @@ fn non_empty_str(val: Option<&Value>) -> Option<String> {
     .map(ToString::to_string)
 }
 
-fn snapshot_manifest(obj: &Value) -> Option<&Value> {
-  obj.get("avatar_manifest").or_else(|| obj.get("avatarManifest"))
-}
-
 fn extract_snapshot_asset_pointer(obj: &Value) -> Option<String> {
-  let snap = snapshot_manifest(obj)?.get("snapshot")?;
-  [
-    "/asset_pointer",
-    "/assetPointer",
-    "/asset/asset_pointer",
-    "/asset/url",
-    "/download_url",
-    "/uri",
-    "/url",
-    "",
-  ]
-  .iter()
-  .find_map(|p| non_empty_str(snap.pointer(p)))
-}
-
-fn agent_image(obj: &Value) -> Option<String> {
-  if obj["avatar_is_default"] == true || obj["avatarIsDefault"] == true {
-    return None;
-  }
-  [
-    "/avatar_url",
-    "/avatarUrl",
-    "/avatar/url",
-    "/avatar/uri",
-    "/avatar",
-    "/profile_image_url",
-    "/profile_picture_url",
-    "/image_url",
-  ]
-  .iter()
-  .find_map(|p| non_empty_str(obj.pointer(p)))
+  non_empty_str(
+    obj
+      .get("avatar_manifest")
+      .and_then(|m| m.get("snapshot"))
+      .and_then(|s| s.get("asset_pointer")),
+  )
 }
 
 fn parse_single_dot_profile(val: &Value) -> Option<DotProfile> {
   let obj = val.get("profile").filter(|v| v.is_object()).unwrap_or(val);
-  let field = |keys: &[&str]| {
-    keys
-      .iter()
-      .find_map(|k| non_empty_str(obj.pointer(k)).or_else(|| non_empty_str(val.pointer(k))))
-  };
-  let id = field(&["/id", "/aeon_id", "/aeonId"])?;
+  let id = non_empty_str(obj.get("id"))?;
   Some(DotProfile {
     id,
-    display_name: field(&["/display_name", "/displayName"]),
-    active_root_thread_id: field(&["/active_root_thread_id", "/activeRootThreadId"]),
-    messaging_room_id: field(&[
-      "/messaging_room_id",
-      "/messagingRoomId",
-      "/messaging_room_preview/id",
-      "/messagingRoomPreview/id",
-      "/messaging_room/id",
-    ]),
-    aeon_kind: field(&["/aeon_kind", "/aeonKind"]),
-    status: field(&["/status"]),
-    is_primary: obj["is_primary"] == true
-      || obj["isPrimary"] == true
-      || val["is_primary"] == true
-      || val["isPrimary"] == true,
-    is_paused: obj["is_paused"] == true
-      || obj["isPaused"] == true
-      || val["is_paused"] == true
-      || val["isPaused"] == true,
-    avatar_url: agent_image(obj).or_else(|| agent_image(val)),
-    avatar_snapshot_pointer: extract_snapshot_asset_pointer(obj)
-      .or_else(|| extract_snapshot_asset_pointer(val)),
+    display_name: non_empty_str(obj.get("display_name")),
+    active_root_thread_id: non_empty_str(obj.get("active_root_thread_id")),
+    messaging_room_id: non_empty_str(obj.get("messaging_room_id")).or_else(|| {
+      non_empty_str(
+        obj
+          .get("messaging_room_preview")
+          .and_then(|p| p.get("id")),
+      )
+    }),
+    aeon_kind: non_empty_str(obj.get("aeon_kind")),
+    status: non_empty_str(obj.get("status")),
+    is_primary: obj
+      .get("is_primary")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false),
+    is_paused: obj
+      .get("is_paused")
+      .and_then(|v| v.as_bool())
+      .unwrap_or(false),
+    avatar_url: non_empty_str(obj.get("avatar_url")),
+    avatar_snapshot_pointer: extract_snapshot_asset_pointer(obj),
   })
 }
 
 pub fn parse_dot_profiles(val: &Value) -> Vec<DotProfile> {
-  for path in [
-    "",
-    "/items",
-    "/profiles",
-    "/data/items",
-    "/data/profiles",
-    "/data",
-    "/result/items",
-  ] {
-    if let Some(rows) = val.pointer(path).and_then(Value::as_array) {
-      return rows.iter().filter_map(parse_single_dot_profile).collect();
-    }
+  if let Some(items) = val.get("items").and_then(|v| v.as_array()) {
+    return items.iter().filter_map(parse_single_dot_profile).collect();
   }
-  parse_single_dot_profile(val.get("data").unwrap_or(val))
-    .into_iter()
-    .collect()
+  if let Some(arr) = val.as_array() {
+    return arr.iter().filter_map(parse_single_dot_profile).collect();
+  }
+  parse_single_dot_profile(val).into_iter().collect()
 }
 
 pub fn select_dot_profile(
@@ -285,19 +242,6 @@ fn build_backend_api_headers(session: &DotSessionInfo) -> reqwest::header::Heade
   h
 }
 
-fn dot_auth_expired(body: &Value, message: &str) -> bool {
-  [Some(message), body.pointer("/detail/code").and_then(Value::as_str),
-    body.pointer("/detail/message").and_then(Value::as_str), body["detail"].as_str(),
-    body.pointer("/error/code").and_then(Value::as_str), body.pointer("/error/message").and_then(Value::as_str),
-    body["message"].as_str(), body["error"].as_str(), body["code"].as_str()]
-    .into_iter().flatten().any(|s| {
-    let text = s.to_ascii_lowercase().replace(['_', '-'], " ");
-    ["token expired", "token has expired", "token is expired", "expired token", "invalid token",
-      "session expired", "session has expired", "unauthenticated", "invalid session",
-      "invalid access token", "access token revoked", "token has been revoked", "鉴权已过期", "登录已过期"].iter().any(|needle| text.contains(needle))
-  })
-}
-
 async fn backend_api_json(
   client: &reqwest::Client,
   proxy_url: Option<&Url>,
@@ -320,21 +264,21 @@ async fn backend_api_json(
   let resp = match send_with(client).await {
     Ok(r) => r,
     Err(first_err) => {
-      let is_transport = first_err.is_connect()
-        || first_err.is_request()
-        || first_err.is_timeout()
-        || first_err.is_body();
+      let is_transport = crate::protocol_client::is_retryable_transport_or_tls_error(&first_err);
       let is_message_send = method == reqwest::Method::POST
-        && path.starts_with("/messaging/rooms/")
-        && path.ends_with("/messages");
+        && path.starts_with("/messaging/rooms/") && path.ends_with("/messages");
       if is_transport {
         crate::protocol_client::evict_protocol_http_client(proxy_url);
       }
-      // A timeout or dropped response can follow a committed send. Resolve
-      // with the persisted receipt, not a second POST.
-      let safe_retry = !is_message_send || first_err.is_connect();
+      let safe_retry = if is_message_send && body.as_ref().and_then(|b| b.get("idempotency_token")).is_none() {
+        crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err)
+      } else {
+        true
+      };
       if is_transport && safe_retry {
-        if let Ok(fresh_cli) = crate::protocol_client::build_fresh_protocol_http_client(proxy_url, 30) {
+        if let Ok(fresh_cli) =
+          crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 30)
+        {
           match send_with(&fresh_cli).await {
             Ok(r) => r,
             Err(retry_err) => {
@@ -365,42 +309,37 @@ async fn backend_api_json(
     .and_then(|v| v.to_str().ok())
     .unwrap_or("")
     .to_string();
-  let raw = match resp.text().await {
-    Ok(text) => text,
-    Err(e) => {
-      return ProtocolOutcome::FallbackWebView(format!(
-        "读取 Dot 响应失败 (HTTP {})：{}",
-        status.as_u16(),
-        crate::protocol_client::format_reqwest_error(&e)
-      ))
-    }
-  };
+  let raw = resp.text().await.unwrap_or_default();
   if is_cloudflare_html(status, &ctype, &raw) {
-    return ProtocolOutcome::FallbackWebView(format!(
-      "Dot 接口触发风控验证（HTTP {}），请稍后重试",
-      status.as_u16()
-    ));
+    return ProtocolOutcome::FallbackWebView("Dot 接口触发风控验证，请稍后重试".to_string());
   }
   let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
   if status.as_u16() == 401 {
-    let msg = room::auth_or_error_detail(&parsed)
-      .unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string());
+    let msg = non_empty_str(
+      parsed
+        .get("detail")
+        .and_then(|d| d.get("message").or(Some(d)))
+        .or_else(|| parsed.get("message")),
+    )
+    .unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string());
     return ProtocolOutcome::NeedsAuth(msg);
   }
   if status.as_u16() == 403 {
-    let msg = room::auth_or_error_detail(&parsed)
-      .unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string());
-    if dot_auth_expired(&parsed, &msg) {
-      return ProtocolOutcome::NeedsAuth("ChatGPT Dot 鉴权已过期，请重新登录".to_string());
-    }
-    return ProtocolOutcome::FallbackWebView(format!("Dot 接口返回 HTTP 403：{msg}"));
+    let msg = non_empty_str(
+      parsed
+        .get("detail")
+        .and_then(|d| d.get("message").or(Some(d)))
+        .or_else(|| parsed.get("message")),
+    )
+    .unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string());
+    return ProtocolOutcome::FallbackWebView(msg);
   }
   if !status.is_success() {
-    let snip = room::auth_or_error_detail(&parsed).unwrap_or_default();
+    let snip: String = raw.trim().chars().take(180).collect();
     let msg = if snip.is_empty() {
-      format!("Dot 接口返回 HTTP {}", status.as_u16())
+      format!("Dot 接口 {path} 返回 HTTP {}", status.as_u16())
     } else {
-      format!("Dot 接口返回 HTTP {}: {snip}", status.as_u16())
+      format!("Dot 接口 {path} 返回 HTTP {}: {snip}", status.as_u16())
     };
     return ProtocolOutcome::FallbackWebView(msg);
   }
@@ -526,7 +465,10 @@ async fn ensure_dot_messaging_room(
   ProtocolOutcome::FallbackWebView("未能获取 Dot 聊天房间 ID".to_string())
 }
 
-pub fn extract_dot_avatar_candidates(profile: &DotProfile, room_val: Option<&Value>) -> Vec<String> {
+pub fn extract_dot_avatar_candidates(
+  profile: &DotProfile,
+  room_val: Option<&Value>,
+) -> Vec<String> {
   let mut out = Vec::new();
   let mut push_unique = |cand: Option<String>| {
     if let Some(s) = cand {
@@ -536,56 +478,33 @@ pub fn extract_dot_avatar_candidates(profile: &DotProfile, room_val: Option<&Val
     }
   };
 
-  // A TBO avatar_url may resolve successfully to the stock white sprite.
-  // Collect the exact member's live portrait before accepting that shortcut.
-  let root = room_val.map(|v| {
-    v.pointer("/data/room")
-      .or_else(|| v.get("room"))
-      .or_else(|| v.get("data"))
-      .unwrap_or(v)
-  });
-  let members = root
-    .and_then(|v| v.get("members"))
-    .and_then(|v| v.get("items").unwrap_or(v).as_array());
-  let matched = members.into_iter().flatten().find(|m| {
-    [
-      "/aeon_id",
-      "/aeonId",
-      "/aeon/id",
-      "/profile/aeon_id",
-      "/profile/id",
-    ]
-    .iter()
-    .any(|k| m.pointer(k).and_then(Value::as_str) == Some(profile.id.as_str()))
-  });
-  let portraits = matched
-    .into_iter()
-    .flat_map(|m| [m, &m["aeon"], &m["profile"]])
-    .filter(|v| v.is_object())
-    .collect::<Vec<_>>();
-  for obj in &portraits {
-    push_unique(extract_snapshot_asset_pointer(obj));
-  }
   push_unique(profile.avatar_snapshot_pointer.clone());
-  for obj in &portraits {
-    push_unique(agent_image(obj));
-    if let Some(fid) = non_empty_str(obj.get("avatar_file_id").or_else(|| obj.get("avatarFileId"))) {
-      if fid.starts_with("file-service://")
-        || fid.starts_with("sediment://")
-        || fid.starts_with("https://")
-        || fid.starts_with('/')
-      {
-        push_unique(Some(fid));
-      } else if fid
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
-      {
-        push_unique(Some(format!("file-service://{fid}")));
+  push_unique(profile.avatar_url.clone());
+
+  if let Some(members) = room_val.and_then(|v| v.get("members")).and_then(|m| m.as_array()) {
+    let matched = members
+      .iter()
+      .find(|m| non_empty_str(m.get("aeon_id")).as_deref() == Some(profile.id.as_str()))
+      .or_else(|| members.iter().find(|m| non_empty_str(m.get("aeon_id")).is_some()));
+
+    if let Some(member) = matched {
+      push_unique(extract_snapshot_asset_pointer(member));
+      push_unique(non_empty_str(member.get("avatar_url")));
+      if let Some(fid) = non_empty_str(member.get("avatar_file_id")) {
+        if fid.starts_with("file-service://")
+          || fid.starts_with("sediment://")
+          || fid.starts_with("http://")
+          || fid.starts_with("https://")
+          || fid.starts_with('/')
+        {
+          push_unique(Some(fid));
+        } else {
+          push_unique(Some(format!("file-service://{fid}")));
+        }
       }
     }
   }
-  push_unique(profile.avatar_url.clone());
-  out.retain(|url| !crate::portrait::generic_ref(url));
+
   out
 }
 
@@ -633,23 +552,10 @@ pub fn detect_image_mime(content_type: Option<&str>, bytes: &[u8]) -> Option<&'s
 }
 
 pub fn encode_avatar_data_url(content_type: Option<&str>, bytes: &[u8]) -> Option<String> {
-  if bytes.is_empty() || bytes.len() > 4 * 1024 * 1024 { return None; }
-  let mut mime = detect_image_mime(content_type, bytes)?;
-  // Keep snapshots small even for original-size JPEG/PNG profile photos.
-  // Limit dimensions before decoding any remote data.
-  let mut preview = std::io::Cursor::new(Vec::new());
-  let bytes = if bytes.len() > 64 * 1024 && matches!(mime, "image/png" | "image/jpeg" | "image/webp") {
-    let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
-    let mut limits = image::Limits::default();
-    limits.max_image_width = Some(4096);
-    limits.max_image_height = Some(4096);
-    limits.max_alloc = Some(64 * 1024 * 1024);
-    reader.limits(limits);
-    reader.decode().ok()?.thumbnail(128, 128).write_to(&mut preview, image::ImageFormat::Png).ok()?;
-    mime = "image/png";
-    preview.get_ref().as_slice()
-  } else { bytes };
-  if bytes.len() > 340_000 { return None; }
+  if bytes.is_empty() || bytes.len() > 340_000 {
+    return None;
+  }
+  let mime = detect_image_mime(content_type, bytes)?;
   let b64 = base64::engine::general_purpose::STANDARD.encode(bytes);
   let data_url = format!("data:{mime};base64,{b64}");
   if data_url.len() < 480_000 {
@@ -826,13 +732,30 @@ fn push_dot_media_candidate(
     name.as_deref().unwrap_or(&normalized),
     hint_kind,
   );
+  let name_low = name
+    .as_deref()
+    .unwrap_or("")
+    .trim()
+    .to_ascii_lowercase();
+  let has_doc_ext = [
+    ".txt", ".srt", ".vtt", ".md", ".csv", ".tsv", ".json", ".xml", ".yaml", ".yml",
+    ".pdf", ".zip", ".tar", ".gz", ".rar", ".7z", ".doc", ".docx", ".xls", ".xlsx",
+    ".ppt", ".pptx", ".py", ".js", ".ts", ".html", ".css", ".sh", ".log",
+  ]
+  .iter()
+  .any(|ext| name_low.ends_with(ext));
   if kind == "file"
     && (normalized.starts_with("file-service://") || normalized.starts_with("sediment://"))
-    && (from_attachment_list || hint_kind == Some("image_asset_pointer"))
+    && hint_kind == Some("image_asset_pointer")
+    && !has_doc_ext
   {
     kind = "image";
   }
-  if kind != "image" && kind != "video" {
+  let keep_file = kind == "file"
+    && (from_attachment_list
+      || normalized.starts_with("file-service://")
+      || normalized.starts_with("sediment://"));
+  if kind != "image" && kind != "video" && !keep_file {
     return;
   }
   if !seen.insert(normalized.clone()) {
@@ -988,11 +911,7 @@ fn extract_dot_item_media(item: &Value) -> Vec<GroupMediaAttachment> {
   let mut out = Vec::new();
   let mut seen = HashSet::new();
 
-  if let Some(raw_msgs) = item
-    .get("raw_messages")
-    .and_then(Value::as_array)
-    .filter(|a| !a.is_empty())
-  {
+  if let Some(raw_msgs) = item.get("raw_messages").and_then(Value::as_array) {
     for raw in raw_msgs {
       let hidden = raw
         .get("metadata")
@@ -1002,7 +921,7 @@ fn extract_dot_item_media(item: &Value) -> Vec<GroupMediaAttachment> {
             .and_then(Value::as_bool)
         })
         .unwrap_or(false);
-      if hidden || !room::visible(raw) {
+      if hidden {
         continue;
       }
       let author_role = raw
@@ -1014,9 +933,6 @@ fn extract_dot_item_media(item: &Value) -> Vec<GroupMediaAttachment> {
         continue;
       }
       extract_dot_media_from_value(raw, &mut out, &mut seen, false, 0);
-    }
-    if let Some(attachments) = item.get("attachments") {
-      extract_dot_media_from_value(attachments, &mut out, &mut seen, true, 0);
     }
   } else {
     extract_dot_media_from_value(item, &mut out, &mut seen, false, 0);
@@ -1418,9 +1334,7 @@ async fn download_avatar_as_data_url(
     return None;
   };
 
-  if !crate::protocol_client::is_safe_public_url(&resolved_url, true) { return None; }
   let parsed = Url::parse(&resolved_url).ok()?;
-  if !parsed.username().is_empty() || parsed.password().is_some() { return None; }
   let is_openai_host = parsed
     .host_str()
     .map(|h| {
@@ -1436,7 +1350,7 @@ async fn download_avatar_as_data_url(
   if is_openai_host {
     req = req.headers(build_backend_api_headers(session));
   }
-  let mut resp = req.send().await.ok()?;
+  let resp = req.send().await.ok()?;
   if !resp.status().is_success() {
     return None;
   }
@@ -1445,79 +1359,55 @@ async fn download_avatar_as_data_url(
     .get(reqwest::header::CONTENT_TYPE)
     .and_then(|v| v.to_str().ok())
     .map(ToString::to_string);
-  let bytes = crate::protocol_client::read_media_bytes(&mut resp, 4 * 1024 * 1024).await?;
-  tokio::task::spawn_blocking(move || encode_avatar_data_url(ctype.as_deref(), &bytes)).await.ok()?
+  let bytes = resp.bytes().await.ok()?;
+  encode_avatar_data_url(ctype.as_deref(), &bytes)
 }
 
 pub async fn fetch_dot_avatar_data_url(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   bound_thread_url: Option<&str>,
-) -> Result<Option<String>, String> {
-  let Ok(client) = build_protocol_http_client(proxy_url, 20) else {
-    return Ok(None);
+) -> Option<String> {
+  let client = build_protocol_http_client(proxy_url, 20).ok()?;
+  let ProtocolOutcome::Ok(profiles) = fetch_dot_profiles(&client, proxy_url, session).await else {
+    return None;
   };
-  let profiles = match fetch_dot_profiles(&client, proxy_url, session).await {
-    ProtocolOutcome::Ok(list) => list,
-    ProtocolOutcome::NeedsAuth(reason) => return Err(reason),
-    _ => return Ok(None),
-  };
-  let Some(profile) = select_dot_profile(&profiles, bound_thread_url) else {
-    return Ok(None);
-  };
+  let profile = select_dot_profile(&profiles, bound_thread_url)?;
 
-  let mut room = None;
-  if let Some(room_id) = profile.messaging_room_id.as_deref().filter(|id| {
-    !id.is_empty()
-      && id
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b':'))
-  }) {
-    match tokio::time::timeout(
-      Duration::from_secs(7),
-      backend_api_json(
-        &client,
-        proxy_url,
-        session,
-        reqwest::Method::GET,
-        &format!("/messaging/rooms/{room_id}"),
-        None,
-      ),
-    )
-    .await
-    {
-      Ok(ProtocolOutcome::Ok(value)) => room = Some(value),
-      Ok(ProtocolOutcome::NeedsAuth(reason)) => return Err(reason),
-      _ => {}
+  let mut tried = HashSet::new();
+  for cand in extract_dot_avatar_candidates(&profile, None) {
+    if !tried.insert(cand.clone()) {
+      continue;
+    }
+    if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
+      return Some(data_url);
     }
   }
 
-  // Resolve in parallel but keep priority stable; a broken snapshot must
-  // not make a usable lower-priority photo miss the overall refresh deadline.
-  use futures_util::{stream, StreamExt};
-  let urls = extract_dot_avatar_candidates(&profile, room.as_ref());
-  let mut candidates = Vec::new();
-  for cand in urls.iter().take(8) {
-    candidates.push(async {
-      let raw = tokio::time::timeout(
-        Duration::from_secs(7),
-        download_avatar_as_data_url(&client, proxy_url, session, cand),
-      )
-      .await
-      .ok()
-      .flatten()?;
-      crate::portrait::dot_data(raw).await
-    });
-  }
-  let reads = stream::iter(candidates).buffered(3);
-  futures_util::pin_mut!(reads);
-  while let Some(result) = reads.next().await {
-    if result.is_some() {
-      return Ok(result);
+  let room_id = profile.messaging_room_id.as_deref()?;
+  let ProtocolOutcome::Ok(room_val) = backend_api_json(
+    &client,
+    proxy_url,
+    session,
+    reqwest::Method::GET,
+    &format!("/messaging/rooms/{room_id}"),
+    None,
+  )
+  .await
+  else {
+    return None;
+  };
+
+  for cand in extract_dot_avatar_candidates(&profile, Some(&room_val)) {
+    if !tried.insert(cand.clone()) {
+      continue;
+    }
+    if let Some(data_url) = download_avatar_as_data_url(&client, proxy_url, session, &cand).await {
+      return Some(data_url);
     }
   }
 
-  Ok(None)
+  None
 }
 
 #[derive(Debug, Default)]
@@ -1547,33 +1437,47 @@ async fn fetch_room_info(
     ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  let val = val
-    .pointer("/data/room")
-    .or_else(|| val.get("room"))
-    .or_else(|| val.get("data"))
-    .unwrap_or(&val);
   let mut snap = RoomInfoSnapshot::default();
   if let Some(members) = val.get("members").and_then(|v| v.as_array()) {
     for m in members {
-      if non_empty_str(m.get("aeon_id").or_else(|| m.get("aeonId"))).is_some() {
-        if let Some(uid) = non_empty_str(m.get("account_user_id").or_else(|| m.get("accountUserId"))) {
+      if non_empty_str(m.get("aeon_id")).is_some() {
+        if let Some(uid) = non_empty_str(m.get("account_user_id")) {
           snap.dot_member_user_ids.insert(uid);
         }
       }
     }
   }
-  if let Some(latest) = val
-    .get("latest_messages")
-    .or_else(|| val.get("latestMessages"))
-    .and_then(room::list)
-  {
-    snap.baseline_msg_ids = room::baseline(latest);
+  if let Some(latest) = val.get("latest_messages").and_then(|v| v.as_array()) {
+    for msg in latest {
+      if let Some(id) = non_empty_str(msg.get("id")) {
+        snap.baseline_msg_ids.insert(id);
+      }
+    }
   }
   ProtocolOutcome::Ok(snap)
 }
 
 fn extract_raw_message_text(msg: &Value) -> String {
-  if !room::visible(msg) || room::role(msg) != "assistant" {
+  let hidden = msg
+    .get("metadata")
+    .and_then(|m| {
+      m.get("is_hidden")
+        .or_else(|| m.get("hidden"))
+        .and_then(|v| v.as_bool())
+    })
+    .unwrap_or(false);
+  if hidden {
+    return String::new();
+  }
+  if msg.get("channel").and_then(|v| v.as_str()) == Some("analysis") {
+    return String::new();
+  }
+  let author_role = msg
+    .get("author")
+    .and_then(|a| a.get("role"))
+    .and_then(|v| v.as_str())
+    .unwrap_or("");
+  if author_role != "assistant" {
     return String::new();
   }
   let Some(content) = msg.get("content") else {
@@ -1585,7 +1489,25 @@ fn extract_raw_message_text(msg: &Value) -> String {
       return String::new();
     }
   }
-  room::text(msg)
+  let mut pieces = Vec::new();
+  if let Some(parts) = content.get("parts").and_then(|v| v.as_array()) {
+    for part in parts {
+      if let Some(s) = part.as_str() {
+        let trimmed = s.trim();
+        if !trimmed.is_empty() {
+          pieces.push(trimmed.to_string());
+        }
+      } else if let Some(s) = non_empty_str(part.get("text")) {
+        pieces.push(s);
+      }
+    }
+  }
+  if pieces.is_empty() {
+    if let Some(s) = non_empty_str(content.get("text")) {
+      pieces.push(s);
+    }
+  }
+  pieces.join("\n")
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1596,34 +1518,13 @@ pub struct DotRoomMessage {
   pub media: Vec<GroupMediaAttachment>,
 }
 
-mod followup;
-mod room;
-#[cfg(test)]
-use followup::confirmed_reply as extract_confirmed_room_reply;
-
-#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DotFollowupMeta {
-  #[serde(default)]
-  #[serde(alias = "submittedAtMs")]
-  pub submitted_at_ms: u64,
-  #[serde(default)]
-  #[serde(alias = "promptDigest")]
-  pub prompt_digest: String,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  #[serde(alias = "asbThreadId")]
-  pub asb_thread_id: Option<String>,
-  #[serde(alias = "roomId")]
   pub room_id: String,
-  #[serde(alias = "sentMsgId")]
   pub sent_msg_id: Option<String>,
-  #[serde(alias = "sentReqId")]
   pub sent_req_id: String,
-  #[serde(alias = "dotMemberUserIds")]
   pub dot_member_user_ids: HashSet<String>,
-  #[serde(alias = "baselineMsgIds")]
   pub baseline_msg_ids: HashSet<String>,
-  #[serde(alias = "initialRemoteIds")]
   pub initial_remote_ids: Vec<String>,
 }
 
@@ -1636,53 +1537,74 @@ pub struct DotSendResult {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct RoomReplySnapshot {
-  pub diagnostic: Option<String>,
   pub text: String,
   pub in_progress: bool,
   pub messages: Vec<DotRoomMessage>,
   pub media: Vec<GroupMediaAttachment>,
 }
 
+fn parse_iso8601_utc_ms(raw: &str) -> Option<u64> {
+  let s = raw.trim();
+  let (date_part, rest) = s.split_once('T')?;
+  let mut dp = date_part.split('-');
+  let y = dp.next()?.parse::<i64>().ok()?;
+  let m = dp.next()?.parse::<i64>().ok()?;
+  let d = dp.next()?.parse::<i64>().ok()?;
+  if dp.next().is_some() || !(1..=12).contains(&m) || !(1..=31).contains(&d) {
+    return None;
+  }
+  let time_core = rest.trim_end_matches('Z').split(['+', '-', '.']).next()?;
+  let mut tp = time_core.split(':');
+  let hh = tp.next()?.parse::<i64>().ok()?;
+  let mm = tp.next()?.parse::<i64>().ok()?;
+  let ss = tp.next().and_then(|v| v.parse::<i64>().ok()).unwrap_or(0);
+  if !(0..=23).contains(&hh) || !(0..=59).contains(&mm) || !(0..=60).contains(&ss) {
+    return None;
+  }
+  let y_adj = y - i64::from(m <= 2);
+  let era = if y_adj >= 0 { y_adj } else { y_adj - 399 } / 400;
+  let yoe = y_adj - era * 400;
+  let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
+  let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  let days = era * 146_097 + doe - 719_468;
+  let secs = days * 86_400 + hh * 3600 + mm * 60 + ss;
+  if secs > 0 {
+    Some((secs as u64) * 1000)
+  } else {
+    None
+  }
+}
+
 fn parse_dot_item_created_at_ms(item: &Value) -> u64 {
-  for key in [
-    "created_at_ms",
-    "createdAtMs",
-    "created_at",
-    "createdAt",
-    "timestamp",
-    "create_time",
-  ] {
-    let Some(v) = item.get(key) else {
-      continue;
-    };
-    if let Some(t) = v
-      .as_f64()
-      .or_else(|| v.as_str()?.parse().ok())
-      .filter(|t| t.is_finite() && *t > 0.0)
-    {
-      return if key.ends_with("_ms") || key.ends_with("Ms") || t >= 1.0e10 {
-        t as u64
-      } else {
-        (1000.0 * t) as u64
-      };
-    }
-    if let Some(t) = v
-      .as_str()
-      .and_then(|s| chrono::DateTime::parse_from_rfc3339(s.trim()).ok())
-    {
-      return t.timestamp_millis().max(0) as u64;
+  if let Some(n) = item
+    .get("created_at_ms")
+    .or_else(|| item.get("createdAtMs"))
+    .and_then(|v| v.as_u64())
+  {
+    return if n < 10_000_000_000 { n * 1000 } else { n };
+  }
+  for key in ["created_at", "createdAt", "timestamp"] {
+    if let Some(v) = item.get(key) {
+      if let Some(n) = v.as_u64() {
+        return if n < 10_000_000_000 { n * 1000 } else { n };
+      }
+      if let Some(f) = v.as_f64() {
+        if f.is_finite() && f > 0.0 {
+          let u = f as u64;
+          return if u < 10_000_000_000 { (f * 1000.0) as u64 } else { u };
+        }
+      }
+      if let Some(s) = v.as_str() {
+        if let Some(ms) = parse_iso8601_utc_ms(s) {
+          return ms;
+        }
+      }
     }
   }
   0
 }
 
 fn is_dot_room_user(item: &Value, dot_member_user_ids: &HashSet<String>) -> bool {
-  if room::role(item) == "user" {
-    return true;
-  }
-  if room::role(item) == "assistant" {
-    return false;
-  }
   let is_dot_author = non_empty_str(item.get("sender_aeon_id")).is_some()
     || item
       .get("account_user_id")
@@ -1693,103 +1615,410 @@ fn is_dot_room_user(item: &Value, dot_member_user_ids: &HashSet<String>) -> bool
   }
   match item.get("role").and_then(Value::as_str).unwrap_or("") {
     "user" => true,
-    "" => {
-      !dot_member_user_ids.is_empty()
-        && !item["generation"].is_object()
-        && !item["raw_messages"].as_array().is_some_and(|r| !r.is_empty())
-        && item
-          .get("account_user_id")
-          .and_then(Value::as_str)
-          .is_some_and(|user_id| !dot_member_user_ids.contains(user_id))
-    }
+    "" => !dot_member_user_ids.is_empty()
+      && item.get("generation").is_none()
+      && !item.get("raw_messages").is_some_and(Value::is_array)
+      && item
+        .get("account_user_id")
+        .and_then(Value::as_str)
+        .is_some_and(|user_id| !dot_member_user_ids.contains(user_id)),
     _ => false,
   }
 }
 
-// All input rows have already been anchored to a single request and ordered
-// by followup::confirmed_reply. Only render visible, distinct assistant content.
-fn collect_room_reply(items: Vec<&Value>, meta: &DotFollowupMeta) -> RoomReplySnapshot {
-  let mut result = RoomReplySnapshot::default();
-  let mut media_seen = HashSet::new();
-  let mut seen_ids = HashSet::new();
-  for item in items {
-    if !room::visible(item) || is_dot_room_user(item, &meta.dot_member_user_ids) {
+pub fn extract_room_dot_reply(
+  items: &[Value],
+  sent_msg_id: Option<&str>,
+  sent_req_id: &str,
+  dot_member_user_ids: &HashSet<String>,
+  baseline_msg_ids: &HashSet<String>,
+) -> RoomReplySnapshot {
+  extract_room_dot_reply_inner(
+    items, sent_msg_id, sent_req_id, dot_member_user_ids, baseline_msg_ids, None,
+  )
+}
+
+fn extract_room_dot_reply_inner(
+  items: &[Value],
+  sent_msg_id: Option<&str>,
+  sent_req_id: &str,
+  dot_member_user_ids: &HashSet<String>,
+  baseline_msg_ids: &HashSet<String>,
+  confirmed_after_query: Option<bool>,
+) -> RoomReplySnapshot {
+  let mut parts: Vec<String> = Vec::new();
+  let mut messages: Vec<DotRoomMessage> = Vec::new();
+  let mut all_media: Vec<GroupMediaAttachment> = Vec::new();
+  let mut media_seen: HashSet<String> = HashSet::new();
+  let mut seen_ids: HashSet<String> = HashSet::new();
+  let mut in_progress = false;
+
+  let is_descending = if items.len() >= 2 {
+    let first_ts = parse_dot_item_created_at_ms(&items[0]);
+    let last_ts = parse_dot_item_created_at_ms(&items[items.len() - 1]);
+    first_ts > 0 && last_ts > 0 && first_ts > last_ts
+  } else {
+    false
+  };
+
+  let ordered: Vec<&Value> = if is_descending {
+    items.iter().rev().collect()
+  } else {
+    items.iter().collect()
+  };
+
+  let contains_sent = sent_msg_id.is_some_and(|sid| {
+    ordered
+      .iter()
+      .any(|item| non_empty_str(item.get("id")).as_deref() == Some(sid))
+  });
+  if confirmed_after_query == Some(false) && !contains_sent && baseline_msg_ids.is_empty() {
+    return RoomReplySnapshot::default();
+  }
+  let mut after_sent = !contains_sent;
+  let mut after_next_user = false;
+
+  for (idx, item) in ordered.into_iter().enumerate() {
+    let id = non_empty_str(item.get("id"));
+    let req_id = non_empty_str(item.get("request_id"));
+
+    if contains_sent && !after_sent {
+      if id.as_deref() == sent_msg_id {
+        after_sent = true;
+      }
       continue;
     }
-    let raw = item["raw_messages"].as_array();
-    let forced_assistant = room::role(item) == "assistant"
-      || item["account_user_id"]
-        .as_str()
-        .is_some_and(|s| meta.dot_member_user_ids.contains(s))
-      || non_empty_str(item.get("sender_aeon_id")).is_some()
-      || (room::role(item).is_empty() && item["generation"].is_object());
-    if !forced_assistant && raw.is_none() {
-      continue;
-    }
-    let status = room::generation(item);
-    if matches!(status, "failed" | "cancelled" | "canceled" | "error" | "rejected") {
-      let detail = room::auth_or_error_detail(&item["generation"]).unwrap_or_else(|| status.into());
-      result.diagnostic = Some(format!("Dot 回复生成失败（{detail}）"));
-      continue;
-    }
-    let pending = matches!(
-      status,
-      "in_progress" | "inProgress" | "queued" | "pending" | "running" | "streaming"
-    );
-    result.in_progress |= pending;
-    let Some(id) = non_empty_str(item.get("id")) else {
-      result.diagnostic = Some("Dot 回复缺少可去重的消息标识".into());
-      continue;
-    };
-    if seen_ids.contains(&id) {
-      continue;
-    }
-    let mut text = raw
-      .into_iter()
-      .flatten()
-      .map(extract_raw_message_text)
-      .filter(|s| !s.is_empty())
-      .collect::<Vec<_>>()
-      .join("\n\n");
-    // An empty array or a visible wrapper with no text is common. Never
-    // surface analysis/hidden-only packets through the outer text fallback.
-    if text.is_empty()
-      && forced_assistant
-      && raw.is_none_or(|a| {
-        a.is_empty() || a.iter().any(|r| room::visible(r) && room::role(r) == "assistant")
-      })
-    {
-      text = room::text(item);
-    }
-    let mut media = extract_dot_item_media(item);
-    if !text.is_empty() {
-      let mut known = media.iter().map(|m| m.url.clone()).collect();
-      extract_markdown_media_urls(&text, &mut media, &mut known);
-    }
-    if text.is_empty() && media.is_empty() {
-      continue;
-    }
-    seen_ids.insert(id.clone());
-    for part in &media {
-      if media_seen.insert(part.url.clone()) {
-        result.media.push(part.clone());
+
+    if let Some(ref msg_id) = id {
+      if sent_msg_id == Some(msg_id.as_str()) {
+        continue;
+      }
+      if !contains_sent && baseline_msg_ids.contains(msg_id) {
+        continue;
+      }
+      if !seen_ids.insert(msg_id.clone()) {
+        continue;
       }
     }
-    result.messages.push(DotRoomMessage {
-      id,
-      text,
-      media,
-      created_at_ms: parse_dot_item_created_at_ms(item),
-    });
+    let role = item.get("role").and_then(Value::as_str).unwrap_or("");
+    let account_user_id = item.get("account_user_id").and_then(Value::as_str);
+    let is_dot_member = account_user_id.is_some_and(|uid| dot_member_user_ids.contains(uid));
+    let has_aeon_sender = non_empty_str(item.get("sender_aeon_id")).is_some();
+    if confirmed_after_query.is_some() {
+      if is_dot_room_user(item, dot_member_user_ids) && !is_dot_member && !has_aeon_sender {
+        after_next_user |= req_id.as_deref() != Some(sent_req_id);
+        continue;
+      }
+      if after_next_user && req_id.as_deref() != Some(sent_req_id) {
+        continue;
+      }
+    } else if req_id.as_deref() == Some(sent_req_id) {
+      continue;
+    }
+    if item
+      .get("deleted_at")
+      .is_some_and(|v| !v.is_null() && v.as_str().is_none_or(|s| !s.is_empty()))
+    {
+      continue;
+    }
+
+    let gen_in_progress = item
+      .get("generation")
+      .and_then(|g| g.get("status"))
+      .and_then(|s| s.as_str())
+      .is_some_and(|st| {
+        matches!(
+          st,
+          "in_progress" | "queued" | "pending" | "running" | "streaming"
+        )
+      });
+
+    let created_at_ms = parse_dot_item_created_at_ms(item);
+    let mut item_media = extract_dot_item_media(item);
+
+    if let Some(raw_msgs) = item.get("raw_messages").and_then(|v| v.as_array()) {
+      if gen_in_progress {
+        in_progress = true;
+      }
+      let segs: Vec<String> = raw_msgs
+        .iter()
+        .map(extract_raw_message_text)
+        .filter(|s| !s.is_empty())
+        .collect();
+      let joined = segs.join("\n\n");
+      if !joined.is_empty() {
+        let mut md_seen: HashSet<String> = item_media.iter().map(|m| m.url.clone()).collect();
+        extract_markdown_media_urls(&joined, &mut item_media, &mut md_seen);
+      }
+      if !joined.is_empty() || !item_media.is_empty() {
+        for m in &item_media {
+          if media_seen.insert(m.url.clone()) {
+            all_media.push(m.clone());
+          }
+        }
+        let msg_id = id.clone().unwrap_or_else(|| format!("dot-room-{idx}"));
+        messages.push(DotRoomMessage {
+          id: msg_id,
+          text: joined.clone(),
+          created_at_ms,
+          media: item_media,
+        });
+        if !joined.is_empty() {
+          parts.push(joined);
+        }
+      }
+      continue;
+    }
+
+    let has_generation = item.get("generation").is_some();
+    if role == "assistant"
+      || is_dot_member
+      || has_aeon_sender
+      || (role.is_empty() && has_generation && req_id.as_deref() != Some(sent_req_id))
+    {
+      if gen_in_progress {
+        in_progress = true;
+      }
+      let text = non_empty_str(item.get("content").and_then(|c| c.get("text"))).unwrap_or_default();
+      if !text.is_empty() {
+        let mut md_seen: HashSet<String> = item_media.iter().map(|m| m.url.clone()).collect();
+        extract_markdown_media_urls(&text, &mut item_media, &mut md_seen);
+      }
+      if !text.is_empty() || !item_media.is_empty() {
+        for m in &item_media {
+          if media_seen.insert(m.url.clone()) {
+            all_media.push(m.clone());
+          }
+        }
+        let msg_id = id.clone().unwrap_or_else(|| format!("dot-room-{idx}"));
+        messages.push(DotRoomMessage {
+          id: msg_id,
+          text: text.clone(),
+          created_at_ms,
+          media: item_media,
+        });
+        if !text.is_empty() {
+          parts.push(text);
+        }
+      }
+    }
   }
-  result.text = result
-    .messages
-    .iter()
-    .map(|m| m.text.as_str())
-    .filter(|t| !t.is_empty())
-    .collect::<Vec<_>>()
-    .join("\n\n");
-  result
+
+  RoomReplySnapshot {
+    text: parts.join("\n\n"),
+    in_progress,
+    messages,
+    media: all_media,
+  }
+}
+
+fn sanitize_dot_multipart_filename(raw: &str) -> String {
+  let cleaned: String = raw
+    .trim()
+    .chars()
+    .filter(|&c| c != '\r' && c != '\n')
+    .collect();
+  if cleaned.is_empty() {
+    return "upload.bin".to_string();
+  }
+  cleaned.replace('"', "%22").replace('\\', "%5C")
+}
+
+fn build_dot_multipart_body(
+  boundary: &str,
+  filename: &str,
+  mime_type: &str,
+  bytes: &[u8],
+) -> Vec<u8> {
+  let safe_name = sanitize_dot_multipart_filename(filename);
+  let safe_mime: String = mime_type
+    .trim()
+    .chars()
+    .filter(|&c| c != '\r' && c != '\n')
+    .collect();
+  let mime = if safe_mime.is_empty() {
+    "application/octet-stream"
+  } else {
+    safe_mime.as_str()
+  };
+  let mut body = Vec::with_capacity(bytes.len() + 256);
+  let header = format!(
+    "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe_name}\"\r\nContent-Type: {mime}\r\n\r\n"
+  );
+  body.extend_from_slice(header.as_bytes());
+  body.extend_from_slice(bytes);
+  body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+  body
+}
+
+fn extract_dot_uploaded_file_id(val: &Value) -> Option<String> {
+  non_empty_str(val.get("id"))
+    .or_else(|| non_empty_str(val.get("file_id")))
+    .or_else(|| non_empty_str(val.pointer("/file/id")))
+    .or_else(|| non_empty_str(val.pointer("/data/id")))
+}
+
+fn build_dot_room_message_payload(
+  prompt: &str,
+  req_id: &str,
+  uploaded_file_ids: &[String],
+) -> Value {
+  let mut content = serde_json::json!({ "text": prompt });
+  if !uploaded_file_ids.is_empty() {
+    let atts: Vec<Value> = uploaded_file_ids
+      .iter()
+      .map(|id| serde_json::json!({ "type": "file", "file_id": id }))
+      .collect();
+    content["attachments"] = Value::Array(atts);
+  }
+  serde_json::json!({
+    "content": content,
+    "request_id": req_id,
+    "idempotency_token": req_id,
+    "timezone_offset_min": -480,
+  })
+}
+
+fn dot_attachment_bytes(
+  att: &crate::protocol_client::DirectUploadAttachment,
+) -> Result<Vec<u8>, String> {
+  let b64_raw = att.data_base64.trim();
+  let bytes = if !b64_raw.is_empty() {
+    let clean_b64 = b64_raw
+      .split_once("base64,")
+      .map(|(_, rest)| rest.trim())
+      .unwrap_or(b64_raw);
+    base64::engine::general_purpose::STANDARD
+      .decode(clean_b64)
+      .map_err(|e| format!("解析 Dot 附件 {} 失败: {e}", att.name))?
+  } else if let Some(ref path) = att.local_path {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+      return Err(format!("Dot 附件 {} 内容为空", att.name));
+    }
+    let meta = fs::metadata(trimmed)
+      .map_err(|e| format!("读取 Dot 附件 {} 信息失败: {e}", att.name))?;
+    if meta.len() > DOT_MAX_UPLOAD_BYTES as u64 {
+      return Err(format!("Dot 附件 {} 超过 20MB 限制", att.name));
+    }
+    fs::read(trimmed).map_err(|e| format!("读取 Dot 附件 {} 失败: {e}", att.name))?
+  } else {
+    return Err(format!("Dot 附件 {} 内容为空", att.name));
+  };
+  if bytes.len() > DOT_MAX_UPLOAD_BYTES {
+    return Err(format!("Dot 附件 {} 超过 20MB 限制", att.name));
+  }
+  Ok(bytes)
+}
+
+async fn upload_dot_room_attachments(
+  proxy_url: Option<&Url>,
+  session: &DotSessionInfo,
+  room_id: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
+) -> ProtocolOutcome<Vec<String>> {
+  let client = match build_protocol_http_client(proxy_url, 180) {
+    Ok(c) => c,
+    Err(e) => return ProtocolOutcome::FallbackWebView(e),
+  };
+  let url = format!("{DOT_BACKEND_API_BASE}/messaging/rooms/{room_id}/files");
+  let mut file_ids = Vec::with_capacity(attachments.len());
+  for att in attachments {
+    let bytes = match dot_attachment_bytes(att) {
+      Ok(b) => b,
+      Err(e) => return ProtocolOutcome::FallbackWebView(e),
+    };
+    let boundary = format!("Dot-{}", Uuid::new_v4().simple());
+    let body = build_dot_multipart_body(&boundary, &att.name, &att.mime_type, &bytes);
+    let content_type = format!("multipart/form-data; boundary={boundary}");
+    let send_with = |cli: &reqwest::Client| {
+      let mut headers = build_backend_api_headers(session);
+      if let Ok(v) = reqwest::header::HeaderValue::from_str(&content_type) {
+        headers.insert(reqwest::header::CONTENT_TYPE, v);
+      }
+      cli
+        .post(&url)
+        .headers(headers)
+        .body(body.clone())
+        .send()
+    };
+    let resp = match send_with(&client).await {
+      Ok(r) => r,
+      Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+        crate::protocol_client::evict_protocol_http_client(proxy_url);
+        match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 180) {
+          Ok(fresh) => match send_with(&fresh).await {
+            Ok(r) => r,
+            Err(retry_err) => {
+              return ProtocolOutcome::FallbackWebView(format!(
+                "Dot 上传附件 {} 失败: {}",
+                att.name,
+                crate::protocol_client::format_reqwest_error(&retry_err)
+              ));
+            }
+          },
+          Err(_) => {
+            return ProtocolOutcome::FallbackWebView(format!(
+              "Dot 上传附件 {} 失败: {}",
+              att.name,
+              crate::protocol_client::format_reqwest_error(&first_err)
+            ));
+          }
+        }
+      }
+      Err(e) => {
+        return ProtocolOutcome::FallbackWebView(format!(
+          "Dot 上传附件 {} 失败: {}",
+          att.name,
+          crate::protocol_client::format_reqwest_error(&e)
+        ));
+      }
+    };
+    let status = resp.status();
+    let code = status.as_u16();
+    let ctype = resp
+      .headers()
+      .get(reqwest::header::CONTENT_TYPE)
+      .and_then(|v| v.to_str().ok())
+      .unwrap_or("")
+      .to_string();
+    let raw = resp.text().await.unwrap_or_default();
+    if is_cloudflare_html(status, &ctype, &raw)
+      || crate::protocol_client::is_proxy_or_waf_html_error(code, &raw)
+    {
+      return ProtocolOutcome::FallbackWebView(format!(
+        "Dot 上传接口代理或网络异常 (HTTP {code})，请检查代理节点"
+      ));
+    }
+    if code == 401 || code == 403 {
+      return ProtocolOutcome::NeedsAuth(format!("ChatGPT Dot 登录已失效 (HTTP {code})"));
+    }
+    if !status.is_success() {
+      let snip: String = raw.trim().chars().take(180).collect();
+      return ProtocolOutcome::FallbackWebView(if snip.is_empty() {
+        format!("Dot 上传附件 {} 返回 HTTP {code}", att.name)
+      } else {
+        format!("Dot 上传附件 {} 返回 HTTP {code}: {snip}", att.name)
+      });
+    }
+    let parsed: Value = match serde_json::from_str(&raw) {
+      Ok(v) => v,
+      Err(_) => {
+        return ProtocolOutcome::FallbackWebView(format!(
+          "Dot 上传附件 {} 响应格式异常 (HTTP {code})",
+          att.name
+        ));
+      }
+    };
+    let Some(fid) = extract_dot_uploaded_file_id(&parsed) else {
+      return ProtocolOutcome::FallbackWebView(format!(
+        "Dot 上传附件 {} 响应缺少 file id",
+        att.name
+      ));
+    };
+    file_ids.push(fid);
+  }
+  ProtocolOutcome::Ok(file_ids)
 }
 
 async fn send_and_receive_via_messaging_room(
@@ -1799,6 +2028,7 @@ async fn send_and_receive_via_messaging_room(
   dot_id: &str,
   room_id: &str,
   prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   progress_tx: Option<&tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
   await_dispatch: bool,
@@ -1806,39 +2036,25 @@ async fn send_and_receive_via_messaging_room(
   studio_multi_msg_grace: bool,
 ) -> ProtocolOutcome<DotSendResult> {
   let canonical_url = format!("https://chatgpt.com/dots/{dot_id}");
-  let mut room_info = match fetch_room_info(client, proxy_url, session, room_id).await {
+  let uploaded_file_ids = if attachments.is_empty() {
+    Vec::new()
+  } else {
+    match upload_dot_room_attachments(proxy_url, session, room_id, attachments).await {
+      ProtocolOutcome::Ok(ids) => ids,
+      ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+      ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
+      ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+    }
+  };
+  let room_info = match fetch_room_info(client, proxy_url, session, room_id).await {
     ProtocolOutcome::Ok(info) => info,
     ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(_) => RoomInfoSnapshot::default(),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
 
-  if room_info.baseline_msg_ids.is_empty() {
-    match backend_api_json(
-      client,
-      proxy_url,
-      session,
-      reqwest::Method::GET,
-      &format!("/messaging/rooms/{room_id}/messages?limit=30"),
-      None,
-    )
-    .await
-    {
-      ProtocolOutcome::Ok(page) => {
-        if let Some(rows) = room::list(&page) {
-          room_info.baseline_msg_ids.extend(room::baseline(rows));
-        }
-      }
-      ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
-      _ => {} // In an empty room the exact echo or timestamped request is mandatory.
-    }
-  }
-
   let req_id = Uuid::new_v4().to_string();
   let mut receipt = DotFollowupMeta {
-    submitted_at_ms: now_ms(),
-    prompt_digest: followup::fingerprint(prompt),
-    asb_thread_id: None,
     room_id: room_id.to_string(),
     sent_msg_id: None,
     sent_req_id: req_id.clone(),
@@ -1851,71 +2067,75 @@ async fn send_and_receive_via_messaging_room(
       return ProtocolOutcome::FallbackWebView(error);
     }
   }
-  let sent_msg_id: Option<String>;
-  let total_limit = Duration::from_secs(if await_media {
-    420
-  } else if group_checkpoint.is_some() {
-    45
-  } else {
-    180
-  });
+  let mut sent_msg_id: Option<String> = None;
+  let mut total_limit = Duration::from_secs(if await_media { 420 } else { 180 });
+  let mut send_fallback_err: Option<String> = None;
   match backend_api_json(
     client,
     proxy_url,
     session,
     reqwest::Method::POST,
     &format!("/messaging/rooms/{room_id}/messages"),
-    Some(serde_json::json!({
-      "content": { "text": prompt },
-      "request_id": req_id,
-      "idempotency_token": req_id,
-      "timezone_offset_min": -480,
-    })),
+    Some(build_dot_room_message_payload(
+      prompt,
+      &req_id,
+      &uploaded_file_ids,
+    )),
   )
   .await
   {
     ProtocolOutcome::Ok(v) => {
-      sent_msg_id = room::ack_id(&v);
+      sent_msg_id = non_empty_str(v.get("id"))
+        .or_else(|| non_empty_str(v.pointer("/message/id")))
+        .or_else(|| non_empty_str(v.pointer("/item/id")))
+        .or_else(|| non_empty_str(v.pointer("/data/id")));
       receipt.sent_msg_id = sent_msg_id.clone();
       if let Some(checkpoint) = group_checkpoint {
-        if let Err(error) = checkpoint(Some(receipt.clone())).await {
-          return ProtocolOutcome::FallbackWebView(error);
-        }
+        let _ = checkpoint(Some(receipt.clone())).await;
       }
     }
     ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(err) => {
-      // A transport failure can occur after acceptance. Preserve the reason
-      // and the pre-send receipt. Do not submit the same text via ASB.
-      return ProtocolOutcome::FallbackWebView(format!("Dot 消息 POST 失败：{err}"));
+      let low = err.to_ascii_lowercase();
+      let definite_unsubmitted = err.contains("HTTP 4")
+        || err.contains("HTTP 5")
+        || err.contains("风控")
+        || err.contains("代理")
+        || low.contains("connect")
+        || low.contains("dns")
+        || low.contains("tls")
+        || low.contains("timeout");
+      if definite_unsubmitted || group_checkpoint.is_none() {
+        return ProtocolOutcome::FallbackWebView(err);
+      }
+      send_fallback_err = Some(err);
+      total_limit = Duration::from_secs(15);
     }
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   }
   let started = Instant::now();
-  let mut last_error: Option<String> = None;
-  let mut was_streaming = false;
   let mut last_pushed = String::new();
   let mut last_media: Vec<GroupMediaAttachment> = Vec::new();
   let mut last_remote_ids: Vec<String> = Vec::new();
   let mut last_msg_count: usize = 0;
   let mut settled_polls: u8 = 0;
+  let mut poll_iter: u32 = 0;
   let mut dispatch_deadline = None;
   let mut media_deadline: Option<Instant> = None;
 
-  let build_result =
-    |text: String, media: Vec<GroupMediaAttachment>, remote_ids: Vec<String>, complete| {
-      let mut meta = receipt.clone();
-      meta.initial_remote_ids = remote_ids;
-      DotSendResult {
-        reply: ProtocolReply {
-          text,
-          media,
-          thread_url: Some(canonical_url.clone()),
-        },
-        followup_meta: Some(meta),
-        complete,
-      }
-    };
+  let build_result = |text: String, media: Vec<GroupMediaAttachment>, remote_ids: Vec<String>, complete| {
+    let mut meta = receipt.clone();
+    meta.initial_remote_ids = remote_ids;
+    DotSendResult {
+      reply: ProtocolReply {
+        text,
+        media,
+        thread_url: Some(canonical_url.clone()),
+      },
+      followup_meta: Some(meta),
+      complete,
+    }
+  };
 
   loop {
     let mut deadline = started + total_limit;
@@ -1935,27 +2155,67 @@ async fn send_and_receive_via_messaging_room(
     };
     tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
 
-    let snap = match tokio::time::timeout_at(
-      tokio::time::Instant::from_std(deadline),
-      followup::read_room_reply(client, proxy_url, session, &receipt),
+    let query_path = if let Some(ref mid) = sent_msg_id {
+      format!("/messaging/rooms/{room_id}/messages?after={mid}&limit=30")
+    } else {
+      format!("/messaging/rooms/{room_id}/messages?limit=20")
+    };
+    let reply = tokio::time::timeout_at(tokio::time::Instant::from_std(deadline), backend_api_json(
+      client,
+      proxy_url,
+      session,
+      reqwest::Method::GET,
+      &query_path,
+      None,
     )
-    .await
-    {
-      Ok(ProtocolOutcome::Ok(snap)) => snap,
+    ).await;
+    let mut items = match reply {
+      Ok(ProtocolOutcome::Ok(v)) => v
+        .get("items")
+        .and_then(|a| a.as_array())
+        .cloned()
+        .unwrap_or_default(),
       Ok(ProtocolOutcome::NeedsAuth(m)) => return ProtocolOutcome::NeedsAuth(m),
-      Ok(ProtocolOutcome::FallbackWebView(err)) => {
-        last_error = Some(err);
-        if group_checkpoint.is_some() && last_pushed.is_empty() && last_media.is_empty() {
-          break;
-        }
-        continue;
-      }
+      Ok(ProtocolOutcome::FallbackWebView(_)) => continue,
       Ok(ProtocolOutcome::NeedsApproval { .. }) => unreachable!(),
       Err(_) => break,
     };
 
-    last_error = snap.diagnostic.clone();
-    was_streaming = snap.in_progress;
+    let mut after_query = sent_msg_id.is_some();
+    poll_iter = poll_iter.wrapping_add(1);
+    let force_full_poll = await_media && last_media.is_empty() && poll_iter % 10 == 0;
+    if after_query && (items.is_empty() || force_full_poll) {
+      if let Ok(ProtocolOutcome::Ok(v)) = tokio::time::timeout_at(
+        tokio::time::Instant::from_std(deadline), backend_api_json(
+        client,
+        proxy_url,
+        session,
+        reqwest::Method::GET,
+        &format!("/messaging/rooms/{room_id}/messages?limit=20"),
+        None,
+      )
+      ).await
+      {
+        let fallback_items = v
+          .get("items")
+          .and_then(|a| a.as_array())
+          .cloned()
+          .unwrap_or_default();
+        if !fallback_items.is_empty() || items.is_empty() {
+          after_query = false;
+          items = fallback_items;
+        }
+      }
+    }
+
+    let snap = if group_checkpoint.is_some() {
+      extract_confirmed_room_reply(&items, &receipt, after_query)
+    } else {
+      extract_room_dot_reply(
+        &items, sent_msg_id.as_deref(), &req_id, &receipt.dot_member_user_ids, &receipt.baseline_msg_ids,
+      )
+    };
+
     if !snap.messages.is_empty() {
       last_remote_ids = snap.messages.iter().map(|m| m.id.clone()).collect();
     }
@@ -1971,7 +2231,11 @@ async fn send_and_receive_via_messaging_room(
         last_media = snap.media.clone();
         media_deadline = None;
       } else if await_media && !last_pushed.is_empty() && media_deadline.is_none() {
-        media_deadline = Some((Instant::now() + Duration::from_secs(360)).min(started + total_limit));
+        let skip_media_wait = crate::protocol_muse::muse_text_asks_user_choice(&last_pushed)
+          || crate::protocol_muse::muse_text_looks_like_refusal_or_error(&last_pushed);
+        if !skip_media_wait {
+          media_deadline = Some((Instant::now() + Duration::from_secs(360)).min(started + total_limit));
+        }
       }
       last_msg_count = snap.messages.len();
       settled_polls = 0;
@@ -1980,9 +2244,7 @@ async fn send_and_receive_via_messaging_room(
       }
       if let Some(tx) = progress_tx {
         if await_media && last_media.is_empty() && !last_pushed.is_empty() {
-          let _ = tx.send(format!(
-            "已收到确认回复，正在等待 Dot 生成并回传附件… ({last_pushed})"
-          ));
+          let _ = tx.send(format!("已收到确认回复，正在等待 Dot 生成并回传附件… ({last_pushed})"));
         } else if !last_media.is_empty() {
           let _ = tx.send(format!("已检测到 {} 个媒体附件，等待完成输出…", last_media.len()));
         } else if !last_pushed.is_empty() {
@@ -1997,17 +2259,21 @@ async fn send_and_receive_via_messaging_room(
     }
 
     let has_content = !last_pushed.is_empty() || !last_media.is_empty();
-    let media_satisfied = !await_media || !last_media.is_empty();
-    if !snap.in_progress
-      && has_content
-      && media_satisfied
+    let skip_media_wait = !last_pushed.is_empty()
+      && (crate::protocol_muse::muse_text_asks_user_choice(&last_pushed)
+        || crate::protocol_muse::muse_text_looks_like_refusal_or_error(&last_pushed));
+    let media_satisfied = !await_media || !last_media.is_empty() || skip_media_wait;
+    if !snap.in_progress && has_content && media_satisfied
       && (!await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
     {
       settled_polls = settled_polls.saturating_add(1);
-      let required_polls: u8 = if await_media {
+      let required_polls: u8 = if await_media && !skip_media_wait {
         3
-      } else if studio_multi_msg_grace && last_msg_count <= 1 && last_pushed.chars().count() <= 80 {
-        12
+      } else if (studio_multi_msg_grace || group_checkpoint.is_some())
+        && last_msg_count <= 1
+        && last_pushed.chars().count() <= 80
+      {
+        if studio_multi_msg_grace { 12 } else { 8 }
       } else {
         2
       };
@@ -2034,10 +2300,23 @@ async fn send_and_receive_via_messaging_room(
     )
     .await
     {
-      let fallback_items = room::list(&v).unwrap_or_default();
+      let fallback_items = v
+        .get("items")
+        .and_then(|a| a.as_array())
+        .cloned()
+        .unwrap_or_default();
       if !fallback_items.is_empty() {
-        let snap = followup::confirmed_reply(fallback_items, &receipt, false);
-        was_streaming = snap.in_progress;
+        let snap = if group_checkpoint.is_some() {
+          extract_confirmed_room_reply(&fallback_items, &receipt, false)
+        } else {
+          extract_room_dot_reply(
+            &fallback_items,
+            sent_msg_id.as_deref(),
+            &req_id,
+            &receipt.dot_member_user_ids,
+            &receipt.baseline_msg_ids,
+          )
+        };
         if !snap.text.is_empty() {
           last_pushed = snap.text;
         }
@@ -2052,25 +2331,52 @@ async fn send_and_receive_via_messaging_room(
   }
 
   if !last_pushed.trim().is_empty() || !last_media.is_empty() {
-    let complete = !was_streaming
-      && (!await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
+    let complete = (!await_dispatch || crate::group_orchestrator::has_complete_dispatch(&last_pushed))
       && (!await_media || !last_media.is_empty());
     let resolved_media = resolve_dot_media_items(client, proxy_url, session, last_media).await;
-    return ProtocolOutcome::Ok(build_result(
-      last_pushed,
-      resolved_media,
-      last_remote_ids,
-      complete,
-    ));
-  }
-  if let Some(reason) = last_error {
-    return ProtocolOutcome::FallbackWebView(format!("Dot 回复查询失败：{reason}"));
+    return ProtocolOutcome::Ok(build_result(last_pushed, resolved_media, last_remote_ids, complete));
   }
   if group_checkpoint.is_some() {
-    return ProtocolOutcome::Ok(build_result(last_pushed, last_media, last_remote_ids, false));
+    if sent_msg_id.is_none() {
+      if let Some(err) = send_fallback_err {
+        return ProtocolOutcome::FallbackWebView(err);
+      }
+    }
+    return ProtocolOutcome::Ok(build_result(last_pushed, Vec::new(), last_remote_ids, false));
   }
 
   ProtocolOutcome::FallbackWebView("Dot 聊天房间暂未返回回复，请稍后重试".to_string())
+}
+
+fn extract_confirmed_room_reply(
+  items: &[Value],
+  meta: &DotFollowupMeta,
+  after_query: bool,
+) -> RoomReplySnapshot {
+  let sent = meta.sent_msg_id.clone().or_else(|| {
+    items.iter()
+      .find(|item| {
+        item.get("request_id").and_then(Value::as_str) == Some(meta.sent_req_id.as_str())
+          && is_dot_room_user(item, &meta.dot_member_user_ids)
+      })
+      .and_then(|item| non_empty_str(item.get("id")))
+  });
+  let Some(sent) = sent else {
+    if !meta.baseline_msg_ids.is_empty() {
+      return extract_room_dot_reply(
+        items,
+        None,
+        &meta.sent_req_id,
+        &meta.dot_member_user_ids,
+        &meta.baseline_msg_ids,
+      );
+    }
+    return RoomReplySnapshot::default();
+  };
+  extract_room_dot_reply_inner(
+    items, Some(&sent), &meta.sent_req_id, &meta.dot_member_user_ids, &meta.baseline_msg_ids,
+    Some(after_query),
+  )
 }
 
 pub async fn poll_room_dot_messages(
@@ -2078,6 +2384,7 @@ pub async fn poll_room_dot_messages(
   proxy_url: Option<&Url>,
   cookie_header: &str,
   meta: &DotFollowupMeta,
+  confirm_request: bool,
 ) -> ProtocolOutcome<RoomReplySnapshot> {
   let session = match resolve_session_info(profile_dir, proxy_url, cookie_header).await {
     ProtocolOutcome::Ok(s) => s,
@@ -2090,41 +2397,73 @@ pub async fn poll_room_dot_messages(
     Err(e) => return ProtocolOutcome::FallbackWebView(e),
   };
 
-  if let Some(thread_id) = &meta.asb_thread_id {
-    return match asb_unary_rpc(
+  let query_path = if let Some(ref mid) = meta.sent_msg_id {
+    format!("/messaging/rooms/{}/messages?after={mid}&limit=30", meta.room_id)
+  } else {
+    format!("/messaging/rooms/{}/messages?limit=20", meta.room_id)
+  };
+  let mut items = match backend_api_json(
+    &client,
+    proxy_url,
+    &session,
+    reqwest::Method::GET,
+    &query_path,
+    None,
+  )
+  .await
+  {
+    ProtocolOutcome::Ok(v) => v
+      .get("items")
+      .and_then(|a| a.as_array())
+      .cloned()
+      .unwrap_or_default(),
+    ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
+    ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
+    ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
+  };
+
+  let mut after_query = meta.sent_msg_id.is_some();
+  if items.is_empty() && after_query {
+    if let ProtocolOutcome::Ok(v) = backend_api_json(
       &client,
+      proxy_url,
       &session,
-      "ReadThread",
-      serde_json::json!({ "threadId": thread_id, "includeTurns": true }),
+      reqwest::Method::GET,
+      &format!("/messaging/rooms/{}/messages?limit=20", meta.room_id),
+      None,
     )
     .await
     {
-      ProtocolOutcome::Ok(value) => ProtocolOutcome::Ok(followup::asb_reply(&value, meta)),
-      ProtocolOutcome::NeedsAuth(reason) => ProtocolOutcome::NeedsAuth(reason),
-      ProtocolOutcome::FallbackWebView(reason) => ProtocolOutcome::FallbackWebView(reason),
-      ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-    };
-  }
-
-  let mut result = followup::read_room_reply(&client, proxy_url, &session, meta).await;
-  if let ProtocolOutcome::Ok(reply) = &mut result {
-    if !reply.media.is_empty() {
-      reply.media.clear();
-      for msg in &mut reply.messages {
-        if msg.media.is_empty() {
-          continue;
-        }
-        msg.media =
-          resolve_dot_media_items(&client, proxy_url, &session, std::mem::take(&mut msg.media)).await;
-        for media in &msg.media {
-          if !reply.media.iter().any(|m| m.url == media.url) {
-            reply.media.push(media.clone());
-          }
-        }
-      }
+      after_query = false;
+      items = v
+        .get("items")
+        .and_then(|a| a.as_array())
+        .cloned()
+        .unwrap_or_default();
     }
   }
-  result
+
+  let mut snap = if confirm_request {
+    extract_confirmed_room_reply(&items, meta, after_query)
+  } else {
+    extract_room_dot_reply(
+      &items,
+      meta.sent_msg_id.as_deref(),
+      &meta.sent_req_id,
+      &meta.dot_member_user_ids,
+      &meta.baseline_msg_ids,
+    )
+  };
+  if !snap.media.is_empty() {
+    snap.media = resolve_dot_media_items(&client, proxy_url, &session, snap.media).await;
+  }
+  for m in &mut snap.messages {
+    if !m.media.is_empty() {
+      let raw = std::mem::take(&mut m.media);
+      m.media = resolve_dot_media_items(&client, proxy_url, &session, raw).await;
+    }
+  }
+  ProtocolOutcome::Ok(snap)
 }
 
 fn now_ms() -> u64 {
@@ -2498,16 +2837,28 @@ pub async fn refresh_oauth_token(
       ("client_id", DOT_OAUTH_CLIENT_ID),
     ])
     .finish();
-  let resp = client
-    .post(format!("{DOT_OAUTH_ISSUER}/oauth/token"))
-    .header(
-      reqwest::header::CONTENT_TYPE,
-      "application/x-www-form-urlencoded",
-    )
-    .body(form_body)
-    .send()
-    .await
-    .map_err(|e| format!("刷新 OpenAI Token 失败: {e}"))?;
+  let send_token = |cli: &reqwest::Client| {
+    cli
+      .post(format!("{DOT_OAUTH_ISSUER}/oauth/token"))
+      .header(
+        reqwest::header::CONTENT_TYPE,
+        "application/x-www-form-urlencoded",
+      )
+      .body(form_body.clone())
+      .send()
+  };
+  let resp = match send_token(&client).await {
+    Ok(r) => r,
+    Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+      crate::protocol_client::evict_protocol_http_client(proxy_url);
+      let fresh = crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 30)
+        .map_err(|_| format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&first_err)))?;
+      send_token(&fresh)
+        .await
+        .map_err(|e| format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+    }
+    Err(e) => return Err(format!("刷新 OpenAI Token 失败: {}", crate::protocol_client::format_reqwest_error(&e))),
+  };
   let status = resp.status();
   let body = resp.text().await.unwrap_or_default();
   parse_token_endpoint_response(status, &body, existing)
@@ -2531,15 +2882,37 @@ pub async fn resolve_session_info(
             return ProtocolOutcome::Ok(refreshed.to_session_info());
           }
           Err(err) => {
+            let low = err.to_ascii_lowercase();
+            let looks_auth_rejected = low.contains("invalid_grant")
+              || low.contains("invalid_token")
+              || low.contains("http 401")
+              || low.contains("http 400")
+              || low.contains("token_expired")
+              || low.contains("revoked");
+            let looks_network = !looks_auth_rejected
+              && (low.contains("刷新 openai token 失败")
+                || low.contains("超时")
+                || low.contains("timeout")
+                || low.contains("proxy")
+                || low.contains("connect")
+                || low.contains("dns")
+                || low.contains("tls")
+                || low.contains("ssl")
+                || low.contains("eof")
+                || low.contains("http 5")
+                || low.contains("http 407")
+                || low.contains("http 403"));
+            if looks_network {
+              return ProtocolOutcome::FallbackWebView(format!(
+                "OpenAI 刷新令牌网络失败，请检查代理节点: {err}"
+              ));
+            }
             if creds.expires_at_ms.map(|exp| exp <= now_ms()).unwrap_or(true) {
               return ProtocolOutcome::NeedsAuth(format!("OpenAI 登录态已过期: {err}"));
             }
           }
         }
       }
-    }
-    if creds.expires_at_ms.is_some_and(|expires| expires <= now_ms()) {
-      return ProtocolOutcome::NeedsAuth("OpenAI 授权已到期，请重新登录".to_string());
     }
     return ProtocolOutcome::Ok(creds.to_session_info());
   }
@@ -2941,7 +3314,7 @@ pub fn parse_dot_wham_usage(val: &Value, fallback_plan_type: Option<&str>) -> Op
   None
 }
 
-pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) -> Result<DotQuotaSnapshot, String> {
+pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) -> DotQuotaSnapshot {
   let fallback = || {
     let (summary, detail) = format_dot_quota(session.plan_type.as_deref());
     DotQuotaSnapshot {
@@ -2951,7 +3324,7 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
     }
   };
   let Ok(client) = build_protocol_http_client(proxy_url, 20) else {
-    return Ok(fallback());
+    return fallback();
   };
   let build_headers = || {
     let mut headers = build_backend_api_headers(session);
@@ -2972,11 +3345,11 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
     .await
   {
     Ok(r) => r,
-    Err(err) if err.is_connect() || err.is_request() || err.is_timeout() || err.is_body() => {
+    Err(err) if crate::protocol_client::is_retryable_transport_or_tls_error(&err) => {
       crate::protocol_client::evict_protocol_http_client(proxy_url);
-      let Ok(fresh_cli) = crate::protocol_client::build_fresh_protocol_http_client(proxy_url, 20)
+      let Ok(fresh_cli) = crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 20)
       else {
-        return Ok(fallback());
+        return fallback();
       };
       match fresh_cli
         .get(DOT_WHAM_USAGE_URL)
@@ -2985,28 +3358,19 @@ pub async fn fetch_dot_quota(proxy_url: Option<&Url>, session: &DotSessionInfo) 
         .await
       {
         Ok(r) => r,
-        Err(_) => return Ok(fallback()),
+        Err(_) => return fallback(),
       }
     }
-    Err(_) => return Ok(fallback()),
+    Err(_) => return fallback(),
   };
-  if resp.status().as_u16() == 401 {
-    return Err("Dot 登录已过期，请重新授权".into());
-  }
-  if resp.status().as_u16() == 403 {
-    let body = resp.json::<Value>().await.unwrap_or_default();
-    return if dot_auth_expired(&body, "") {
-      Err("Dot 登录已过期，请重新授权".into())
-    } else { Ok(fallback()) };
-  }
   if !resp.status().is_success() {
-    return Ok(fallback());
+    return fallback();
   }
   let val: Value = match resp.json().await {
     Ok(v) => v,
-    Err(_) => return Ok(fallback()),
+    Err(_) => return fallback(),
   };
-  Ok(parse_dot_wham_usage(&val, session.plan_type.as_deref()).unwrap_or_else(fallback))
+  parse_dot_wham_usage(&val, session.plan_type.as_deref()).unwrap_or_else(fallback)
 }
 
 fn is_cloudflare_html(status: reqwest::StatusCode, content_type: &str, body: &str) -> bool {
@@ -3030,17 +3394,43 @@ pub async fn fetch_session_info(
     Ok(c) => c,
     Err(e) => return ProtocolOutcome::FallbackWebView(e),
   };
-  let resp = match client
-    .get(DOT_SESSION_URL)
-    .header(reqwest::header::COOKIE, cookie_header)
-    .header(reqwest::header::ACCEPT, "application/json")
-    .header(reqwest::header::REFERER, "https://chatgpt.com/dots")
-    .header(reqwest::header::ORIGIN, DOT_WEB_ORIGIN)
-    .send()
-    .await
-  {
+  let send_session = |cli: &reqwest::Client| {
+    cli
+      .get(DOT_SESSION_URL)
+      .header(reqwest::header::COOKIE, cookie_header)
+      .header(reqwest::header::ACCEPT, "application/json")
+      .header(reqwest::header::REFERER, "https://chatgpt.com/dots")
+      .header(reqwest::header::ORIGIN, DOT_WEB_ORIGIN)
+      .send()
+  };
+  let resp = match send_session(&client).await {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("请求 ChatGPT 会话失败: {e}")),
+    Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+      crate::protocol_client::evict_protocol_http_client(proxy_url);
+      match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 20) {
+        Ok(fresh) => match send_session(&fresh).await {
+          Ok(r) => r,
+          Err(e) => {
+            return ProtocolOutcome::FallbackWebView(format!(
+              "请求 ChatGPT 会话失败: {}",
+              crate::protocol_client::format_reqwest_error(&e)
+            ));
+          }
+        },
+        Err(_) => {
+          return ProtocolOutcome::FallbackWebView(format!(
+            "请求 ChatGPT 会话失败: {}",
+            crate::protocol_client::format_reqwest_error(&first_err)
+          ));
+        }
+      }
+    }
+    Err(e) => {
+      return ProtocolOutcome::FallbackWebView(format!(
+        "请求 ChatGPT 会话失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      ));
+    }
   };
 
   let status = resp.status();
@@ -3172,26 +3562,30 @@ fn map_asb_error<T>(status_code: u16, body: &Value, raw_text: &str) -> ProtocolO
     .map(str::trim)
     .filter(|s| !s.is_empty())
     .map(ToString::to_string);
-  if status_code == 401 || code == Some(16)
-    || ((status_code == 403 || code == Some(7)) && dot_auth_expired(body, msg.as_deref().unwrap_or_default()))
-  {
+  if status_code == 401 || code == Some(16) {
     return ProtocolOutcome::NeedsAuth(
       msg.unwrap_or_else(|| "ChatGPT Dot 鉴权已过期，请重新登录".to_string()),
     );
   }
+  if status_code == 403 || code == Some(7) {
+    return ProtocolOutcome::FallbackWebView(
+      msg.unwrap_or_else(|| "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string()),
+    );
+  }
   let detail = msg.unwrap_or_else(|| {
-    if status_code == 403 || code == Some(7) {
-      "当前账号暂无 Dot 权限或需要 Plus / Pro 订阅".to_string()
+    let snip: String = raw_text.trim().chars().take(180).collect();
+    if snip.is_empty() {
+      format!("Dot RPC 返回 HTTP {status_code}")
     } else {
-      raw_text.trim().chars().take(180).collect()
+      format!("Dot RPC 返回 HTTP {status_code}: {snip}")
     }
   });
-  let status = format!("Dot RPC 返回 HTTP {status_code}");
-  ProtocolOutcome::FallbackWebView(if detail.is_empty() { status } else { format!("{status}：{detail}") })
+  ProtocolOutcome::FallbackWebView(detail)
 }
 
 async fn asb_unary_rpc(
   client: &reqwest::Client,
+  proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   method: &str,
   request: Value,
@@ -3200,16 +3594,47 @@ async fn asb_unary_rpc(
     "method": format!("{DOT_THREAD_SERVICE}/{method}"),
     "request": request,
   });
-  let resp = match client
-    .post(DOT_ASB_GRPC_URL)
-    .headers(build_asb_headers(session, "application/json"))
-    .json(&payload)
-    .send()
-    .await
-  {
+  let send_rpc = |cli: &reqwest::Client| {
+    cli
+      .post(DOT_ASB_GRPC_URL)
+      .headers(build_asb_headers(session, "application/json"))
+      .json(&payload)
+      .send()
+  };
+  let is_idempotent = method != "AddUserMessage";
+  let resp = match send_rpc(client).await {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("Dot {method} 请求失败：{}",
-      crate::protocol_client::format_reqwest_error(&e))),
+    Err(first_err) => {
+      let should_retry = if is_idempotent {
+        crate::protocol_client::is_retryable_transport_or_tls_error(&first_err)
+      } else {
+        crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err)
+      };
+      if !should_retry {
+        return ProtocolOutcome::FallbackWebView(format!(
+          "Dot {method} 请求失败: {}",
+          crate::protocol_client::format_reqwest_error(&first_err)
+        ));
+      }
+      crate::protocol_client::evict_protocol_http_client(proxy_url);
+      match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 30) {
+        Ok(fresh) => match send_rpc(&fresh).await {
+          Ok(r) => r,
+          Err(e) => {
+            return ProtocolOutcome::FallbackWebView(format!(
+              "Dot {method} 请求失败: {}",
+              crate::protocol_client::format_reqwest_error(&e)
+            ));
+          }
+        },
+        Err(_) => {
+          return ProtocolOutcome::FallbackWebView(format!(
+            "Dot {method} 请求失败: {}",
+            crate::protocol_client::format_reqwest_error(&first_err)
+          ));
+        }
+      }
+    }
   };
   let status = resp.status();
   let ctype = resp
@@ -3218,13 +3643,9 @@ async fn asb_unary_rpc(
     .and_then(|v| v.to_str().ok())
     .unwrap_or("")
     .to_string();
-  let raw = match resp.text().await {
-    Ok(s) => s,
-    Err(err) => return ProtocolOutcome::FallbackWebView(format!("Dot {method} 响应读取失败 (HTTP {})：{}",
-      status.as_u16(), crate::protocol_client::format_reqwest_error(&err))),
-  };
+  let raw = resp.text().await.unwrap_or_default();
   if is_cloudflare_html(status, &ctype, &raw) {
-    return ProtocolOutcome::FallbackWebView(format!("Dot 接口返回验证页 (HTTP {})，请切回网页端处理", status.as_u16()));
+    return ProtocolOutcome::FallbackWebView("Dot 接口返回验证页，请切回网页端处理".to_string());
   }
   let parsed: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
   if !status.is_success() {
@@ -3260,10 +3681,12 @@ pub fn pick_aeon_thread_from_list(val: &Value) -> Option<String> {
 
 async fn resolve_aeon_thread_via_asb(
   client: &reqwest::Client,
+  proxy_url: Option<&Url>,
   session: &DotSessionInfo,
 ) -> ProtocolOutcome<(String, String)> {
   let list_res = asb_unary_rpc(
     client,
+    proxy_url,
     session,
     "ListThreads",
     serde_json::json!({ "limit": 20, "archived": false }),
@@ -3282,6 +3705,7 @@ async fn resolve_aeon_thread_via_asb(
 
   let start_res = asb_unary_rpc(
     client,
+    proxy_url,
     session,
     "StartCanonicalAeonThread",
     serde_json::json!({ "threadSource": "aeon" }),
@@ -3468,6 +3892,12 @@ pub fn parse_attach_ndjson_line(line: &str) -> Option<DotAttachEvent> {
   if let Some(wrapper) = notif
     .get("turnCompleted")
     .or_else(|| notif.get("turn_completed"))
+    .or_else(|| notif.get("turnIdle"))
+    .or_else(|| notif.get("turn_idle"))
+    .or_else(|| notif.get("waitingForInput"))
+    .or_else(|| notif.get("waiting_for_input"))
+    .or_else(|| notif.get("requestUserInput"))
+    .or_else(|| notif.get("request_user_input"))
   {
     let params = wrapper.get("params").unwrap_or(wrapper);
     let turn = params.get("turn").unwrap_or(params);
@@ -3527,6 +3957,7 @@ pub async fn fetch_thread_messages(
   };
   let resp = match asb_unary_rpc(
     &client,
+    proxy_url,
     &session,
     "ReadThread",
     serde_json::json!({ "threadId": tid, "includeTurns": true }),
@@ -3559,6 +3990,7 @@ pub fn assemble_asb_turn_text(completed: &[String], current_delta: &str) -> Stri
 
 async fn send_and_stream_via_asb(
   client: &reqwest::Client,
+  proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   thread_id: &str,
   canonical_url: &str,
@@ -3570,15 +4002,41 @@ async fn send_and_stream_via_asb(
     "method": format!("{DOT_THREAD_SERVICE}/Attach"),
     "request": { "threadId": thread_id },
   });
-  let mut attach_resp = match client
-    .post(DOT_ASB_GRPC_URL)
-    .headers(build_asb_headers(session, "application/x-ndjson"))
-    .json(&attach_payload)
-    .send()
-    .await
-  {
+  let send_attach = |cli: &reqwest::Client| {
+    cli
+      .post(DOT_ASB_GRPC_URL)
+      .headers(build_asb_headers(session, "application/x-ndjson"))
+      .json(&attach_payload)
+      .send()
+  };
+  let mut attach_resp = match send_attach(client).await {
     Ok(r) => r,
-    Err(e) => return ProtocolOutcome::FallbackWebView(format!("建立 Dot 流式订阅失败: {e}")),
+    Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+      crate::protocol_client::evict_protocol_http_client(proxy_url);
+      match crate::protocol_client::build_fresh_http1_protocol_client(proxy_url, 240) {
+        Ok(fresh) => match send_attach(&fresh).await {
+          Ok(r) => r,
+          Err(e) => {
+            return ProtocolOutcome::FallbackWebView(format!(
+              "建立 Dot 流式订阅失败: {}",
+              crate::protocol_client::format_reqwest_error(&e)
+            ));
+          }
+        },
+        Err(_) => {
+          return ProtocolOutcome::FallbackWebView(format!(
+            "建立 Dot 流式订阅失败: {}",
+            crate::protocol_client::format_reqwest_error(&first_err)
+          ));
+        }
+      }
+    }
+    Err(e) => {
+      return ProtocolOutcome::FallbackWebView(format!(
+        "建立 Dot 流式订阅失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      ));
+    }
   };
   if !attach_resp.status().is_success() {
     let st = attach_resp.status().as_u16();
@@ -3587,25 +4045,19 @@ async fn send_and_stream_via_asb(
     return map_asb_error(st, &val, &raw);
   }
 
-  let mut meta = DotFollowupMeta {
-    asb_thread_id: Some(thread_id.to_string()),
-    submitted_at_ms: now_ms(),
-    sent_req_id: Uuid::new_v4().to_string(),
-    prompt_digest: followup::fingerprint(prompt),
-    ..Default::default()
-  };
   if let Some(checkpoint) = group_checkpoint {
-    if let Err(error) = checkpoint(Some(meta.clone())).await {
+    if let Err(error) = checkpoint(None).await {
       return ProtocolOutcome::FallbackWebView(error);
     }
   }
   let add_res = asb_unary_rpc(
     client,
+    proxy_url,
     session,
     "AddUserMessage",
     serde_json::json!({
       "threadId": thread_id,
-      "clientUserMessageId": meta.sent_req_id,
+      "clientUserMessageId": Uuid::new_v4().to_string(),
       "input": {
         "values": [
           {
@@ -3618,25 +4070,28 @@ async fn send_and_stream_via_asb(
   .await;
 
   let target_turn_id = match add_res {
-    ProtocolOutcome::Ok(val) => ["/turn/id","/turnId","/turn_id","/result/turn/id"].iter()
-      .find_map(|path|non_empty_str(val.pointer(path))),
+    ProtocolOutcome::Ok(val) => val
+      .get("turn")
+      .and_then(|t| t.get("id"))
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+      .map(ToString::to_string),
     ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
 
-  meta.sent_msg_id = target_turn_id.clone();
-  if let Some(checkpoint) = group_checkpoint {
-    if let Err(e) = checkpoint(Some(meta.clone())).await {
-      return ProtocolOutcome::FallbackWebView(e);
-    }
-  }
   let mut buf = String::new();
   let mut completed_items: Vec<String> = Vec::new();
   let mut current_delta = String::new();
   let started = Instant::now();
-  let total_limit = Duration::from_secs(if group_checkpoint.is_some() {45} else {240});
+  let total_limit = Duration::from_secs(240);
   let idle_limit = Duration::from_secs(90);
+  let item_quiet_limit = Duration::from_secs(6);
+  let delta_quiet_limit = Duration::from_secs(10);
+  let mut last_text_at: Option<Instant> = None;
+  let mut saw_item_text = false;
 
   let ok_result = |text: String, complete| DotSendResult {
     reply: ProtocolReply {
@@ -3644,21 +4099,38 @@ async fn send_and_stream_via_asb(
       media: Vec::new(),
       thread_url: Some(canonical_url.to_string()),
     },
-    followup_meta: group_checkpoint.map(|_| meta.clone()),
+    followup_meta: None,
     complete,
   };
-  // Attach is a thread-wide subscription. An untagged event may belong to a
-  // different request. Recover via the client message ID when needed.
   let belongs_to_turn = |turn_id: Option<&str>| {
-    target_turn_id.is_some() && turn_id == target_turn_id.as_deref()
+    target_turn_id.is_none() || turn_id.is_none() || turn_id == target_turn_id.as_deref()
   };
 
-  'attached: loop {
+  loop {
     let elapsed = started.elapsed();
     if elapsed >= total_limit {
       break;
     }
-    let wait_dur = idle_limit.min(total_limit - elapsed);
+    let has_delta_only = !saw_item_text && !current_delta.trim().is_empty();
+    let quiet_limit_opt = if saw_item_text {
+      Some(item_quiet_limit)
+    } else if has_delta_only {
+      Some(delta_quiet_limit)
+    } else {
+      None
+    };
+    if let (Some(ql), Some(t)) = (quiet_limit_opt, last_text_at) {
+      if t.elapsed() >= ql {
+        break;
+      }
+    }
+    let wait_dur = if let (Some(ql), Some(t)) = (quiet_limit_opt, last_text_at) {
+      ql.saturating_sub(t.elapsed())
+        .max(Duration::from_millis(50))
+        .min(total_limit - elapsed)
+    } else {
+      idle_limit.min(total_limit - elapsed)
+    };
     let next_chunk = match tokio::time::timeout(wait_dur, attach_resp.chunk()).await {
       Ok(Ok(item)) => item,
       _ => break,
@@ -3674,6 +4146,9 @@ async fn send_and_stream_via_asb(
         match evt {
           DotAttachEvent::Delta { turn_id, delta } => {
             if belongs_to_turn(turn_id.as_deref()) {
+              if !delta.is_empty() {
+                last_text_at = Some(Instant::now());
+              }
               current_delta.push_str(&delta);
               let joined = assemble_asb_turn_text(&completed_items, &current_delta);
               if !joined.is_empty() {
@@ -3687,6 +4162,8 @@ async fn send_and_stream_via_asb(
             if belongs_to_turn(turn_id.as_deref()) {
               let clean = text.trim();
               if !clean.is_empty() {
+                saw_item_text = true;
+                last_text_at = Some(Instant::now());
                 if completed_items.last().map(|s| s.trim()) != Some(clean) {
                   completed_items.push(clean.to_string());
                 }
@@ -3706,11 +4183,11 @@ async fn send_and_stream_via_asb(
                   return ProtocolOutcome::FallbackWebView(err_msg);
                 }
               }
-              if joined.trim().is_empty() {
-                break 'attached;
-              }
               return ProtocolOutcome::Ok(ok_result(joined, true));
             }
+          }
+          DotAttachEvent::AuthError(m) if group_checkpoint.is_some() => {
+            return ProtocolOutcome::FallbackWebView(m);
           }
           DotAttachEvent::AuthError(m) => return ProtocolOutcome::NeedsAuth(m),
           DotAttachEvent::Error(m) => {
@@ -3726,19 +4203,30 @@ async fn send_and_stream_via_asb(
   }
 
   let mut accumulated = assemble_asb_turn_text(&completed_items, &current_delta);
-  if group_checkpoint.is_some() {
-    return ProtocolOutcome::Ok(ok_result(accumulated, false));
-  }
   if accumulated.trim().is_empty() {
     if let ProtocolOutcome::Ok(read_val) = asb_unary_rpc(
       &client,
+      proxy_url,
       session,
       "ReadThread",
       serde_json::json!({ "threadId": thread_id, "includeTurns": true }),
     )
     .await
     {
-      accumulated = followup::asb_reply(&read_val, &meta).text;
+      let msgs = parse_read_thread_messages(&read_val);
+      let after_last_user_start = msgs
+        .iter()
+        .rposition(|m| m.role == "user")
+        .map(|pos| pos + 1)
+        .unwrap_or(0);
+      let asst_parts: Vec<String> = msgs[after_last_user_start..]
+        .iter()
+        .filter(|m| m.role == "assistant" && !m.content.trim().is_empty())
+        .map(|m| m.content.trim().to_string())
+        .collect();
+      if !asst_parts.is_empty() {
+        accumulated = asst_parts.join("\n\n");
+      }
     }
   }
 
@@ -3753,6 +4241,7 @@ async fn send_and_stream_with_session(
   proxy_url: Option<&Url>,
   session: &DotSessionInfo,
   prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
@@ -3795,6 +4284,7 @@ async fn send_and_stream_with_session(
           &selected.id,
           &room_id,
           prompt,
+          attachments,
           progress_tx.as_ref(),
           group_checkpoint,
           await_dispatch,
@@ -3806,13 +4296,29 @@ async fn send_and_stream_with_session(
           ProtocolOutcome::Ok(res) => return ProtocolOutcome::Ok(res),
           ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
           ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
-          ProtocolOutcome::FallbackWebView(err) => return ProtocolOutcome::FallbackWebView(err),
+          ProtocolOutcome::FallbackWebView(err) => {
+            if let Some(ref root_tid) = selected.active_root_thread_id {
+              return send_and_stream_via_asb(
+                &client,
+                proxy_url,
+                session,
+                root_tid,
+                &canonical_url,
+                prompt,
+                progress_tx,
+                group_checkpoint,
+              )
+              .await;
+            }
+            return ProtocolOutcome::FallbackWebView(err);
+          }
         }
       }
 
       if let Some(ref root_tid) = selected.active_root_thread_id {
         return send_and_stream_via_asb(
           &client,
+          proxy_url,
           session,
           root_tid,
           &canonical_url,
@@ -3825,7 +4331,7 @@ async fn send_and_stream_with_session(
       return ProtocolOutcome::FallbackWebView("未能定位当前 Dot 助手的聊天房间".to_string());
     }
     ProtocolOutcome::FallbackWebView(tbo_err) => {
-      let (thread_id, canonical_url) = match resolve_aeon_thread_via_asb(&client, session).await {
+      let (thread_id, canonical_url) = match resolve_aeon_thread_via_asb(&client, proxy_url, session).await {
         ProtocolOutcome::Ok(pair) => pair,
         ProtocolOutcome::NeedsAuth(m) => return ProtocolOutcome::NeedsAuth(m),
         ProtocolOutcome::FallbackWebView(_) => return ProtocolOutcome::FallbackWebView(tbo_err),
@@ -3833,6 +4339,7 @@ async fn send_and_stream_with_session(
       };
       return send_and_stream_via_asb(
         &client,
+        proxy_url,
         session,
         &thread_id,
         &canonical_url,
@@ -3845,49 +4352,13 @@ async fn send_and_stream_with_session(
   }
 }
 
-fn draft_profile(profiles: &[DotProfile]) -> Option<&DotProfile> {
-  let mut primary = profiles.iter().filter(|p| p.is_primary);
-  let profile = match (primary.next(), primary.next()) {
-    (Some(p), None) => p,
-    (None, None) if profiles.len() == 1 => &profiles[0],
-    _ => return None,
-  };
-  if profile.is_paused || matches!(profile.status.as_deref(), Some("deleting"|"disabled"|"paused"))
-    || profile.messaging_room_id.as_deref().is_none_or(|r| r.trim().is_empty()) {
-    return None;
-  }
-  Some(profile)
-}
-
-pub(crate) async fn draft_in_existing_room(
-  profile_dir: &Path, proxy_url: Option<&Url>, cookie_header: &str, prompt: &str,
-) -> Result<String, String> {
-  let session = match resolve_session_info(profile_dir, proxy_url, cookie_header).await {
-    ProtocolOutcome::Ok(s) => s,
-    _ => return Err("无法核实所选 Dot 账号的登录状态".into()),
-  };
-  let client = build_protocol_http_client(proxy_url, 90).map_err(|_| "无法连接 Dot")?;
-  let profiles = match fetch_dot_profiles(&client, proxy_url, &session).await {
-    ProtocolOutcome::Ok(p) => p,
-    _ => return Err("无法读取所选账号的 Dot 列表".into()),
-  };
-  let p = draft_profile(&profiles).ok_or("需要唯一且可用的主 Dot 会话")?;
-  let room = p.messaging_room_id.as_deref().ok_or("缺少 Dot 会话")?;
-  match send_and_receive_via_messaging_room(
-    &client, proxy_url, &session, &p.id, room, prompt, None, None, false, false, false,
-  ).await {
-    ProtocolOutcome::Ok(result) if result.complete && result.reply.media.is_empty()
-      && !result.reply.text.trim().is_empty() => Ok(result.reply.text),
-    ProtocolOutcome::NeedsAuth(_) => Err("所选 Dot 账号需要登录".into()),
-    _ => Err("未确认本轮完整的 Dot 草稿，请核对原会话".into()),
-  }
-}
-
-pub async fn send_and_stream_reply_with_meta(
+#[allow(clippy::too_many_arguments)]
+pub async fn send_and_stream_reply_with_attachments_and_meta(
   profile_dir: &Path,
   proxy_url: Option<&Url>,
   cookie_header: &str,
   prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
   bound_thread_url: Option<&str>,
   progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
   group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
@@ -3904,6 +4375,7 @@ pub async fn send_and_stream_reply_with_meta(
     proxy_url,
     &session,
     prompt,
+    attachments,
     bound_thread_url,
     progress_tx.clone(),
     group_checkpoint,
@@ -3912,8 +4384,7 @@ pub async fn send_and_stream_reply_with_meta(
     false,
   )
   .await;
-  // Re-authentication must not resend a group request that may already be in flight.
-  if group_checkpoint.is_none() && matches!(&first, ProtocolOutcome::NeedsAuth(_)) {
+  if let ProtocolOutcome::NeedsAuth(_) = &first {
     if let Some(creds) = load_oauth_credentials(profile_dir) {
       if let Some(ref rt) = creds.refresh_token {
         if let Ok(refreshed) = refresh_oauth_token(proxy_url, rt, Some(&creds)).await {
@@ -3922,6 +4393,7 @@ pub async fn send_and_stream_reply_with_meta(
             proxy_url,
             &refreshed.to_session_info(),
             prompt,
+            attachments,
             bound_thread_url,
             progress_tx,
             group_checkpoint,
@@ -3935,6 +4407,30 @@ pub async fn send_and_stream_reply_with_meta(
     }
   }
   first
+}
+
+pub async fn send_and_stream_reply_with_meta(
+  profile_dir: &Path,
+  proxy_url: Option<&Url>,
+  cookie_header: &str,
+  prompt: &str,
+  bound_thread_url: Option<&str>,
+  progress_tx: Option<tokio::sync::mpsc::UnboundedSender<String>>,
+  group_checkpoint: Option<SubmissionCheckpoint<'_, Option<DotFollowupMeta>>>,
+  await_dispatch: bool,
+) -> ProtocolOutcome<DotSendResult> {
+  send_and_stream_reply_with_attachments_and_meta(
+    profile_dir,
+    proxy_url,
+    cookie_header,
+    prompt,
+    &[],
+    bound_thread_url,
+    progress_tx,
+    group_checkpoint,
+    await_dispatch,
+  )
+  .await
 }
 
 pub async fn send_and_stream_reply_for_studio(
@@ -3956,6 +4452,7 @@ pub async fn send_and_stream_reply_for_studio(
     proxy_url,
     &session,
     prompt,
+    &[],
     None,
     progress_tx.clone(),
     None,
@@ -3973,6 +4470,7 @@ pub async fn send_and_stream_reply_for_studio(
             proxy_url,
             &refreshed.to_session_info(),
             prompt,
+            &[],
             None,
             progress_tx,
             None,
@@ -4050,7 +4548,7 @@ pub async fn send_and_stream_reply(
     ProtocolOutcome::FallbackWebView(m) => return ProtocolOutcome::FallbackWebView(m),
     ProtocolOutcome::NeedsApproval { .. } => unreachable!(),
   };
-  match send_and_stream_with_session(proxy_url, &session, prompt, bound_thread_url, progress_tx, None, false, false, false).await {
+  match send_and_stream_with_session(proxy_url, &session, prompt, &[], bound_thread_url, progress_tx, None, false, false, false).await {
     ProtocolOutcome::Ok(res) => ProtocolOutcome::Ok(res.reply),
     ProtocolOutcome::NeedsAuth(m) => ProtocolOutcome::NeedsAuth(m),
     ProtocolOutcome::FallbackWebView(m) => ProtocolOutcome::FallbackWebView(m),
@@ -4229,24 +4727,6 @@ mod tests {
   }
 
   #[test]
-  fn drafts_require_an_unambiguous_existing_active_dot_room() {
-    let p = parse_dot_profiles(&serde_json::json!({"items":[
-      {"id":"one","aeon_kind":"orbit","messaging_room_id":"r1","status":"active","is_primary":true},
-      {"id":"two","aeon_kind":"orbit","messaging_room_id":"r2","status":"active","is_primary":false}
-    ]}));
-    assert_eq!(draft_profile(&p).unwrap().id, "one");
-    let mut p = p;
-    p[1].is_primary = true;
-    assert!(draft_profile(&p).is_none());
-    p[1].is_primary = false;
-    p[0].is_paused = true;
-    assert!(draft_profile(&p).is_none());
-    p[0].is_paused = false;
-    p[0].messaging_room_id = None;
-    assert!(draft_profile(&p).is_none());
-  }
-
-  #[test]
   fn selects_aeon_dot_profile_and_rejects_codex_fallback() {
     assert_eq!(DOT_PRODUCT_SKU, "aeon");
 
@@ -4364,19 +4844,12 @@ mod tests {
       }),
     ];
 
-    let receipt = |id: &str, req: &str| DotFollowupMeta {
-      sent_msg_id: Some(id.to_string()),
-      sent_req_id: req.to_string(),
-      dot_member_user_ids: dot_uids.clone(),
-      baseline_msg_ids: baseline.clone(),
-      ..Default::default()
-    };
-    let snap = extract_confirmed_room_reply(&items, &receipt("msg_user", "req_1"), false);
+    let snap = extract_room_dot_reply(&items, Some("msg_user"), "req_1", &dot_uids, &baseline);
     assert_eq!(snap.text, "你好，我是 dot！\n\n有什么可以帮你的？");
     assert!(!snap.in_progress);
 
     // Without msg_user present in list, baseline prevents old message leakage
-    let snap2 = extract_confirmed_room_reply(&items, &receipt("msg_missing", "req_1"), false);
+    let snap2 = extract_room_dot_reply(&items, Some("msg_missing"), "req_1", &dot_uids, &baseline);
     assert_eq!(snap2.text, "你好，我是 dot！\n\n有什么可以帮你的？");
     assert_eq!(snap2.messages.len(), 2);
     assert_eq!(snap2.messages[0].id, "msg_dot_1");
@@ -4406,8 +4879,12 @@ mod tests {
         "content": { "text": "请分段回复" }
       }),
     ];
-    let snap_desc = extract_confirmed_room_reply(
-      &descending_items, &receipt("msg_user", "req_desc"), false,
+    let snap_desc = extract_room_dot_reply(
+      &descending_items,
+      Some("msg_user"),
+      "req_desc",
+      &dot_uids,
+      &baseline,
     );
     assert_eq!(snap_desc.text, "第一条回复消息\n\n第二条总结消息");
     assert!(snap_desc.in_progress);
@@ -4425,58 +4902,6 @@ mod tests {
     );
     let asb_dedup = assemble_asb_turn_text(&["同一段已完成".to_string()], "同一段已完成");
     assert_eq!(asb_dedup, "同一段已完成");
-  }
-
-  #[test]
-  fn dot_asb_auth_and_transport_errors_are_distinct() {
-    let expired = serde_json::json!({"code":7,"detail":{"message":"Access token has expired"}});
-    assert!(matches!(map_asb_error::<()>(403, &expired, ""), ProtocolOutcome::NeedsAuth(_)));
-    let limited = serde_json::json!({"code":7,"message":"Requires Plus"});
-    assert!(matches!(map_asb_error::<()>(403, &limited, ""), ProtocolOutcome::FallbackWebView(s)
-      if s.contains("HTTP 403") && s.contains("Requires Plus")));
-    let down = serde_json::json!({"message":"Service temporarily unavailable"});
-    assert!(matches!(map_asb_error::<()>(503, &down, ""), ProtocolOutcome::FallbackWebView(s)
-      if s.contains("HTTP 503") && s.contains("temporarily unavailable")));
-  }
-
-  #[test]
-  fn dot_403_distinguishes_expired_credentials_from_plan_permissions() {
-    assert!(dot_auth_expired(&serde_json::json!({"error":{"code":"token_expired"}}), ""));
-    assert!(dot_auth_expired(&serde_json::json!({"detail":{"code":"invalid_access_token"}}), ""));
-    assert!(dot_auth_expired(&Value::Null, "Session has expired"));
-    assert!(!dot_auth_expired(&Value::Null, "Plus / Pro only"));
-  }
-
-  #[test]
-  fn nested_live_dot_portrait_beats_generic_tbo_sprite() {
-    let res = serde_json::json!({"data":{"items":[{"profile":{"id":"mine","avatarUrl":"https://example.invalid/default_avatar.png"},"isPrimary":true,"messagingRoomId":"room"}]}});
-    let profiles = parse_dot_profiles(&res);
-    let p = select_dot_profile(&profiles, None).unwrap();
-    assert_eq!(p.messaging_room_id.as_deref(), Some("room"));
-    let payload = serde_json::json!({"data":{"room":{"members":{"items":[
-      {"aeonId":"other","avatarUrl":"https://example.invalid/other"},
-      {"aeon":{"id":"mine","avatarManifest":{"snapshot":{"assetPointer":"file-service://file_1"}},"avatarUrl":"/me.png"}}
-    ]}}}});
-    assert_eq!(
-      extract_dot_avatar_candidates(&p, Some(&payload)),
-      vec!["file-service://file_1", "/me.png"]
-    );
-  }
-
-  #[test]
-  fn dot_avatar_is_scoped_to_exact_profile_even_in_a_shared_room() {
-    let profiles = parse_dot_profiles(&serde_json::json!([
-      {"id":"primary", "is_primary":true}, {"id":"mine", "messaging_room_id":"room_2"}
-    ]));
-    let mine = select_dot_profile(&profiles, Some("https://chatgpt.com/dots/mine")).unwrap();
-    assert_eq!(mine.id, "mine");
-    let mut room = serde_json::json!({"members":[
-      {"aeon_id":"primary","avatar_url":"https://example.com/other.png"},
-      {"account_user_id":"user","avatar_url":"https://example.com/owner.png"}
-    ]});
-    assert!(extract_dot_avatar_candidates(&mine, Some(&room)).is_empty());
-    room["members"].as_array_mut().unwrap().push(serde_json::json!({"aeon_id":"mine","avatar_url":"https://example.com/mine.png"}));
-    assert_eq!(extract_dot_avatar_candidates(&mine, Some(&room)), vec!["https://example.com/mine.png"]);
   }
 
   #[test]
@@ -4524,11 +4949,11 @@ mod tests {
     assert_eq!(
       cands,
       vec![
-        "file-service://file_member_snap".to_string(),
         "sediment://file_snap_123".to_string(),
+        "https://cdn.example.com/dot.png".to_string(),
+        "file-service://file_member_snap".to_string(),
         "https://cdn.example.com/member.png".to_string(),
         "file-service://file_raw_id".to_string(),
-        "https://cdn.example.com/dot.png".to_string(),
       ]
     );
 
@@ -4717,7 +5142,6 @@ mod tests {
       dot_member_user_ids: empty_uids.clone(),
       baseline_msg_ids: baseline.clone(),
       initial_remote_ids: Vec::new(),
-      ..Default::default()
     };
     let snap = extract_confirmed_room_reply(&items_no_role, &meta_no_sent, true);
     assert_eq!(snap.text, "Dot 已完成检查");
@@ -4732,7 +5156,6 @@ mod tests {
       dot_member_user_ids: empty_uids,
       baseline_msg_ids: baseline,
       initial_remote_ids: Vec::new(),
-      ..Default::default()
     };
     let snap_fallback = extract_confirmed_room_reply(&items_no_role, &meta_with_sent, false);
     assert_eq!(snap_fallback.text, "Dot 已完成检查");
@@ -4769,14 +5192,7 @@ mod tests {
       }),
     ];
 
-    let turn = DotFollowupMeta {
-      sent_msg_id: Some("msg_user".into()),
-      sent_req_id: "req_img".into(),
-      baseline_msg_ids: baseline,
-      dot_member_user_ids: dot_uids,
-      ..Default::default()
-    };
-    let snap = extract_confirmed_room_reply(&items, &turn, false);
+    let snap = extract_room_dot_reply(&items, Some("msg_user"), "req_img", &dot_uids, &baseline);
     assert_eq!(
       snap.text,
       "好，给你两张同风格、不同构图的原图。\n\n两张 PNG 原图都在附件里。"
@@ -4812,7 +5228,8 @@ mod tests {
       sent_msg_id: Some("msg_user".into()),
       sent_req_id: "req_dot_1".into(),
       dot_member_user_ids: HashSet::from(["au_dot_member".to_string()]),
-      ..Default::default()
+      baseline_msg_ids: HashSet::new(),
+      initial_remote_ids: Vec::new(),
     };
     let snap = extract_confirmed_room_reply(&items, &meta, true);
     assert_eq!(snap.text, "我在");
@@ -4865,5 +5282,46 @@ mod tests {
       extract_download_url_from_json(&serde_json::json!({ "data": { "signedUrl": "https://cdn.test/b.png" } })),
       Some("https://cdn.test/b.png".to_string())
     );
+  }
+
+  #[test]
+  fn builds_dot_multipart_upload_and_message_payload() {
+    assert_eq!(sanitize_dot_multipart_filename("a\"b\\c\r\n.png"), "a%22b%5Cc.png");
+    assert_eq!(sanitize_dot_multipart_filename("   "), "upload.bin");
+
+    let body = build_dot_multipart_body("Dot-123", "clip\"1.mp4", "video/mp4\r\nX: y", b"abc");
+    let text = String::from_utf8(body).unwrap();
+    assert!(text.starts_with("--Dot-123\r\n"));
+    assert!(text.contains("Content-Disposition: form-data; name=\"file\"; filename=\"clip%221.mp4\"\r\n"));
+    assert!(text.contains("Content-Type: video/mp4X: y\r\n\r\nabc\r\n--Dot-123--\r\n"));
+
+    let with_att = build_dot_room_message_payload(
+      "请看视频",
+      "req-1",
+      &["file_1".to_string(), "file_2".to_string()],
+    );
+    assert_eq!(with_att["content"]["text"], "请看视频");
+    assert_eq!(with_att["content"]["attachments"][0], serde_json::json!({"type": "file", "file_id": "file_1"}));
+    assert_eq!(with_att["content"]["attachments"][1], serde_json::json!({"type": "file", "file_id": "file_2"}));
+
+    let without_att = build_dot_room_message_payload("hi", "req-2", &[]);
+    assert!(without_att["content"].get("attachments").is_none());
+
+    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"id": "f1"})), Some("f1".to_string()));
+    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"file_id": "f2"})), Some("f2".to_string()));
+    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"file": {"id": "f3"}})), Some("f3".to_string()));
+    assert_eq!(extract_dot_uploaded_file_id(&serde_json::json!({"data": {"id": "f4"}})), Some("f4".to_string()));
+
+    let oversized = vec![0u8; DOT_MAX_UPLOAD_BYTES + 1];
+    let att = crate::protocol_client::DirectUploadAttachment {
+      name: "big.mp4".to_string(),
+      mime_type: "video/mp4".to_string(),
+      size: oversized.len(),
+      data_base64: base64::engine::general_purpose::STANDARD.encode(&oversized),
+      local_path: None,
+      extracted_text: None,
+    };
+    let err = dot_attachment_bytes(&att).unwrap_err();
+    assert!(err.contains("20MB"));
   }
 }

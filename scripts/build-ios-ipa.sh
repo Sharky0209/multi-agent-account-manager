@@ -11,7 +11,8 @@ npm run build
 
 # Cargo builds the Tauri entry point, the Swift plugins and the embedded network
 # library. Unsigned packaging needs no device discovery, pairing or debug tools.
-cargo build --locked --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --lib --features tauri/custom-protocol
+IOS_FEATURES="tauri/custom-protocol"
+cargo build --manifest-path src-tauri/Cargo.toml --target aarch64-apple-ios --release --lib --features "$IOS_FEATURES"
 
 APP_ID="$(node -p "require('./src-tauri/tauri.conf.json').identifier")"
 APP_NAME="$(node -p "require('./src-tauri/tauri.conf.json').productName")"

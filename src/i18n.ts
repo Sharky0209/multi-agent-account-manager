@@ -1,17 +1,31 @@
 import { english } from "./locales/en";
+import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 
 export type AppLanguage = "zh-CN" | "en";
 
 const LANGUAGE_STORAGE_KEY = "maam_language";
+const _bridge = getAgentPluginsBridge();
+if (_bridge?.englishEntries) {
+  Object.assign(english, _bridge.englishEntries);
+}
 const translations: Readonly<Record<string, string>> = english;
+
+export function isChineseLocale(raw?: string | null): boolean {
+  return /^zh(?:[-_]|$)/i.test((raw ?? "").trim());
+}
+
+export function resolveAppLanguage(raw?: string | null): AppLanguage {
+  return isChineseLocale(raw) ? "zh-CN" : "en";
+}
 
 function loadLanguage(): AppLanguage {
   try {
     const saved = localStorage.getItem(LANGUAGE_STORAGE_KEY);
-    if (saved === "zh-CN" || saved === "en") return saved;
+    if (saved) return resolveAppLanguage(saved);
   } catch {
   }
-  return /^zh(?:-|$)/i.test(navigator.language) ? "zh-CN" : "en";
+  const primary = navigator.language || navigator.languages?.[0] || "";
+  return resolveAppLanguage(primary);
 }
 
 let language = loadLanguage();
@@ -23,11 +37,12 @@ export function getLanguage(): AppLanguage {
 }
 
 export function setLanguage(next: AppLanguage): void {
-  language = next;
-  document.documentElement.lang = next;
-  document.title = next === "en" ? "Sharky · AI Account Manager" : "Sharky";
+  const normalized = resolveAppLanguage(next);
+  language = normalized;
+  document.documentElement.lang = normalized;
+  document.title = normalized === "en" ? "Sharky · AI Account Manager" : "Sharky";
   try {
-    localStorage.setItem(LANGUAGE_STORAGE_KEY, next);
+    localStorage.setItem(LANGUAGE_STORAGE_KEY, normalized);
   } catch {
   }
 }
@@ -170,6 +185,8 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "请先开启“允许安装未知来源应用”，开启后返回再次点击安装": "Enable \"Install unknown apps\" in settings, then return and tap Install again.",
   "已调起系统安装器，请按提示完成覆盖更新": "System installer opened. Follow prompts to update.",
   "已有更新任务正在进行中": "An update task is already in progress",
+  "更新包版本不匹配：当前为社区版，已阻止安装非社区版安装包": "Edition mismatch: blocked installing a non-Community package on Community Edition",
+  "更新包版本不匹配：当前为官方版，已阻止安装社区版安装包，请前往发布页下载官方版": "Edition mismatch: blocked installing a Community package on Official Edition. Please download Official Edition from the Releases page.",
   "当前仓库尚未发布任何 GitHub Release 版本。": "No GitHub Release has been published yet.",
   "已下载更新包并打开文件": "Update downloaded and opened",
   "已启动安装程序，正在退出并完成替换...": "Installer launched, exiting to update…",
@@ -373,6 +390,24 @@ const BACKEND_EXACT_EN: Readonly<Record<string, string>> = {
   "读取账号 Cookie 超时": "Timed out while reading account cookies",
   "请至少开启「系统弹窗通知」或「提示音」中的一项": "Enable at least one of Desktop Popup Notification or Sound Alert",
   "拉取订阅超时，请检查网络连接或代理设置": "Subscription fetch timed out. Check your network connection or proxy settings.",
+  "可选使用统计（默认开启，可随时关闭，帮助改进常用功能与稳定性）": "Optional usage statistics (on by default, can be disabled anytime; helps improve features & stability)",
+  "默认开启。仅上报版本号、平台与功能使用计数，使用临时匿名标识且不携带云账号 Token；不包含账号、Cookie、聊天记录、提示词或代理地址，取消勾选后立即停止。": "Enabled by default. Only sends app version, platform, and feature counts using a daily rotating anonymous ID without your cloud account token. Never includes accounts, cookies, chats, prompts, or proxy URLs. Uncheck to stop immediately.",
+  "一键收集并上报脱敏日志": "One-click Sanitized Diagnostic Report",
+  "遇到闪退、掉线或报错时可手动收集运行日志；已自动剥离 Cookie、Token、密钥、邮箱、手机号与本机用户名，决不会自动上传。": "Collect runtime logs manually when errors or crashes happen. Automatically redacts cookies, tokens, secrets, emails, phone numbers, and local usernames. Never auto-uploaded.",
+  "补充遇到的问题简述（选填，例如：macOS 切号闪退 / 群聊报 TLS 错误）": "Brief description (optional, e.g. crash on switch / group TLS error)",
+  "预览脱敏日志": "Preview Logs",
+  "一键上报日志": "Upload Report",
+  "导出本地日志": "Export Local File",
+  "生成中...": "Collecting...",
+  "工单号：": "Ticket ID: ",
+  "复制工单号": "Copy Ticket ID",
+  "已复制工单号": "Ticket ID copied",
+  "环境摘要（已脱敏）": "Environment Summary (Sanitized)",
+  "脱敏日志预览（{0} 行 · {1} KB）": "Sanitized Log Preview ({0} lines · {1} KB)",
+  "Shell 与文件读写也加入全局串行队列（防止多成员并发跑命令抢资源）": "Also serialize Shell & File tools in global queue (prevents concurrent resource contention)",
+  "控制队列：空闲": "Control Queue: Idle",
+  "控制队列：执行中 {0} ({1}) · 排队 {2}": "Control Queue: Running {0} ({1}) · Waiting {2}",
+  "刷新队列": "Refresh Queue",
 };
 
 const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[]) => string]> = [
@@ -454,6 +489,11 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
       "Hark 授权失败": "Hark authorization failed",
       "写入 Cookie 失败": "Failed to write cookies",
       "读取账号 Cookie 失败": "Failed to read account cookies",
+      "写入本地诊断日志失败": "Failed to export local diagnostic log",
+      "日志上报网络失败": "Failed to upload diagnostic report",
+      "日志上报失败": "Diagnostic report upload failed",
+      "桌面控制队列等待超时（45秒），当前有其他成员正在操作电脑，请稍后重试或改派云端任务": "Desktop control queue timed out (45s); another member is controlling the computer",
+      "仅账号管理页可以查看控制队列状态": "Only Account Manager can inspect desktop control queue status",
       "访问 Windows WebView2 失败": "Failed to access Windows WebView2",
       "提交账号记录写盘失败": "Failed to save account record",
       "下载更新包失败": "Failed to download update",
@@ -488,6 +528,8 @@ const BACKEND_PATTERN_RULES: ReadonlyArray<readonly [RegExp, (...args: string[])
   [/^读取缓存媒体失败[:：]\s*(.*)$/, (_, err) => `Failed to read cached media: ${tBackend(err)}`],
   [/^保存文件失败[:：]\s*(.*)$/, (_, err) => `Failed to save file: ${tBackend(err)}`],
   [/^指挥派单\s*·\s*R(\d+)$/, (_, r) => `Commander Dispatch · R${r}`],
+  [/^需升级到\s*v([^\s]+)\s*及以上版本方可参与抽奖$/, (_, v) => `Please update to v${v} or later to enter`],
+  [/^账号需注册满\s*(\d+)\s*小时才能参与本期抽奖$/, (_, h) => `Account must be registered for at least ${h} hours to enter`],
   [/^已将\s*(\d+)\s*个账号切换为原生轻量模式$/, (_, n) => `Switched ${n} accounts to native lightweight mode`],
   [/^已将\s*(\d+)\s*个账号切回网页端模式$/, (_, n) => `Switched ${n} accounts back to web view mode`],
 ];

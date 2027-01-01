@@ -48,3 +48,5 @@ src/extensions/local/
 /wechat-assistant/__pycache__/
 /wechat-assistant/*.sqlite*
 /wechat-assistant/sharky-wechat-todo-snapshot.json
+
+src-tauri/plugins/account-session/android/src/main/java/com/ldjx/accountmanager/DapCredentials.kt

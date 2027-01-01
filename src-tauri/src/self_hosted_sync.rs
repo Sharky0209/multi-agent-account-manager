@@ -1,7 +1,7 @@
 use crate::providers::ProviderId;
 use crate::session_manager::SessionManager;
 use crate::storage::{
-  CloudSyncProvider, GroupChatMessage, GroupChatRecord, NoteRecord, WebDavConfig,
+  AccountRecord, CloudSyncProvider, GroupChatMessage, GroupChatRecord, NoteRecord, WebDavConfig,
 };
 use crate::sync_bundle::{
   cloud_http_request, normalize_http_sync_url, CloudSyncTestResult, MAX_SYNC_BODY_BYTES,
@@ -85,6 +85,29 @@ pub struct SelfHostedEventEnvelope {
   pub entity_id: String,
   pub ciphertext: String,
   pub created_at_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerAccountAuthSummary {
+  pub provider_id: String,
+  pub uuid: String,
+  pub alias: String,
+  pub auth_state: String,
+  pub auth_updated_at_ms: u64,
+  pub cookie_count: usize,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub cookie_expires_at_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ForcedAccountCookieItem {
+  pub account: AccountRecord,
+  #[serde(default)]
+  pub cookies: Vec<crate::platform::ImportedCookieSpec>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub dot_oauth: Option<crate::protocol_dot::DotOAuthCredentials>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -214,6 +237,51 @@ pub enum SyncEventPayload {
     #[serde(rename = "outboundFileSizeBytes")]
     outbound_file_size_bytes: Option<u64>,
   },
+  AccountAuthStatusRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    #[serde(rename = "requesterDeviceId")]
+    requester_device_id: String,
+    #[serde(rename = "requestedAtMs")]
+    requested_at_ms: u64,
+  },
+  AccountAuthStatusReport {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    #[serde(rename = "deviceId")]
+    device_id: String,
+    #[serde(rename = "deviceName")]
+    device_name: String,
+    platform: String,
+    #[serde(rename = "reportedAtMs")]
+    reported_at_ms: u64,
+    #[serde(default)]
+    accounts: Vec<PeerAccountAuthSummary>,
+  },
+  AccountCookiePullRequest {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    #[serde(rename = "requesterDeviceId")]
+    requester_device_id: String,
+    #[serde(default, rename = "targetDeviceId")]
+    target_device_id: Option<String>,
+    #[serde(default, rename = "accountKeys")]
+    account_keys: Vec<String>,
+  },
+  AccountCookiePush {
+    #[serde(rename = "requestId")]
+    request_id: String,
+    #[serde(rename = "sourceDeviceId")]
+    source_device_id: String,
+    #[serde(rename = "sourceDeviceName")]
+    source_device_name: String,
+    #[serde(default, rename = "targetDeviceId")]
+    target_device_id: Option<String>,
+    #[serde(default)]
+    force: bool,
+    #[serde(default)]
+    accounts: Vec<ForcedAccountCookieItem>,
+  },
 }
 
 impl SyncEventPayload {
@@ -232,6 +300,10 @@ impl SyncEventPayload {
       Self::RemoteTaskCancel { .. } => "remote_task_cancel",
       Self::RemoteToolCall { .. } => "remote_tool_call",
       Self::RemoteToolResult { .. } => "remote_tool_result",
+      Self::AccountAuthStatusRequest { .. } => "account_auth_status_request",
+      Self::AccountAuthStatusReport { .. } => "account_auth_status_report",
+      Self::AccountCookiePullRequest { .. } => "account_cookie_pull_request",
+      Self::AccountCookiePush { .. } => "account_cookie_push",
     }
   }
 }
@@ -258,6 +330,44 @@ pub fn same_server_origin(a: &str, b: &str) -> bool {
       .zip(ub.host_str())
       .is_some_and(|(ha, hb)| ha.eq_ignore_ascii_case(hb))
     && ua.port_or_known_default() == ub.port_or_known_default()
+}
+
+const LEGACY_OFFICIAL_SERVER_URLS: &[&str] = &["https://ldjx7.dpdns.org"];
+
+pub fn is_legacy_official_server_url(raw: &str) -> bool {
+  LEGACY_OFFICIAL_SERVER_URLS
+    .iter()
+    .any(|legacy| same_server_origin(raw, legacy))
+}
+
+pub fn migrate_legacy_official_server_urls(store: &mut crate::storage::AccountsStoreFile) -> bool {
+  let Some(official) = official_server_url() else {
+    return false;
+  };
+  migrate_legacy_official_server_urls_to(store, &official)
+}
+
+fn migrate_legacy_official_server_urls_to(
+  store: &mut crate::storage::AccountsStoreFile,
+  official: &str,
+) -> bool {
+  let mut changed = false;
+  if !store.cloud_account.server_url.trim().is_empty()
+    && is_legacy_official_server_url(&store.cloud_account.server_url)
+    && !same_server_origin(&store.cloud_account.server_url, official)
+  {
+    store.cloud_account.server_url = official.to_string();
+    changed = true;
+  }
+  if store.settings.webdav.provider == CloudSyncProvider::SelfHosted
+    && !store.settings.webdav.url.trim().is_empty()
+    && is_legacy_official_server_url(&store.settings.webdav.url)
+    && !same_server_origin(&store.settings.webdav.url, official)
+  {
+    store.settings.webdav.url = official.to_string();
+    changed = true;
+  }
+  changed
 }
 
 pub fn normalize_self_hosted_url(raw_url: &str) -> Result<String, String> {
@@ -292,6 +402,7 @@ fn bearer_headers(token: &str, json_body: bool) -> Result<HashMap<String, String
   }
   let mut headers = HashMap::new();
   headers.insert("Authorization".to_string(), format!("Bearer {tok}"));
+  headers.insert("X-App-Version".to_string(), env!("CARGO_PKG_VERSION").to_string());
   if json_body {
     headers.insert(
       "Content-Type".to_string(),
@@ -538,13 +649,19 @@ pub async fn auth_register_or_login(
   username: &str,
   password: &str,
   invite_code: Option<&str>,
+  turnstile_token: Option<&str>,
   device_id: Option<&str>,
   is_register: bool,
 ) -> Result<(String, SelfHostedAuthResult), String> {
   let clean_base = normalize_self_hosted_url(base_url)?;
   let clean_user = username.trim();
-  if clean_user.len() < 3 || clean_user.len() > 64 {
-    return Err("用户名需为 3~64 个字符".to_string());
+  let max_user_len = if is_register { 64 } else { 128 };
+  if clean_user.len() < 3 || clean_user.len() > max_user_len {
+    return Err(if is_register {
+      "用户名需为 3~64 个字符".to_string()
+    } else {
+      "用户名或邮箱格式不正确".to_string()
+    });
   }
   if password.chars().count() < 6 || password.len() > 256 {
     return Err("登录密码长度需为 6~256 个字符".to_string());
@@ -575,12 +692,16 @@ pub async fn auth_register_or_login(
     if let Some(code) = invite_code.map(str::trim).filter(|s| !s.is_empty()) {
       body["inviteCode"] = Value::String(code.to_string());
     }
+    if let Some(ts) = turnstile_token.map(str::trim).filter(|s| !s.is_empty()) {
+      body["turnstileToken"] = Value::String(ts.to_string());
+    }
   }
   let mut headers = HashMap::new();
   headers.insert(
     "Content-Type".to_string(),
     "application/json; charset=utf-8".to_string(),
   );
+  headers.insert("X-App-Version".to_string(), env!("CARGO_PKG_VERSION").to_string());
   let (status, resp_body) =
     cloud_http_request(app, "POST", &endpoint, headers, Some(body.to_string()), false).await?;
   if !(200..300).contains(&status) {
@@ -659,6 +780,133 @@ pub async fn logout(app: &AppHandle, base_url: &str, token: &str) -> Result<(), 
   Ok(())
 }
 
+pub async fn change_password(
+  app: &AppHandle,
+  base_url: &str,
+  token: &str,
+  old_password: &str,
+  new_password: &str,
+) -> Result<(), String> {
+  let clean_base = normalize_self_hosted_url(base_url)?;
+  if new_password.chars().count() < 6 || new_password.len() > 256 {
+    return Err("新密码长度需为 6~256 个字符".to_string());
+  }
+  let mut headers = bearer_headers(token, false)?;
+  headers.insert(
+    "Content-Type".to_string(),
+    "application/json; charset=utf-8".to_string(),
+  );
+  let url = format!("{clean_base}/v1/auth/change-password");
+  let body = json!({
+    "oldPassword": old_password,
+    "newPassword": new_password,
+  })
+  .to_string();
+  let (status, resp_body) =
+    cloud_http_request(app, "POST", &url, headers, Some(body), false).await?;
+  if !(200..300).contains(&status) {
+    return Err(parse_error_message(&resp_body, format!("修改密码失败（HTTP {status}）")));
+  }
+  Ok(())
+}
+
+pub async fn send_password_reset_code(
+  app: &AppHandle,
+  base_url: &str,
+  email: &str,
+  turnstile_token: Option<&str>,
+) -> Result<u64, String> {
+  let clean_base = normalize_self_hosted_url(base_url)?;
+  let clean_email = email.trim();
+  if clean_email.is_empty() || !clean_email.contains('@') {
+    return Err("请输入有效的邮箱地址".to_string());
+  }
+  let mut headers = HashMap::new();
+  headers.insert(
+    "Content-Type".to_string(),
+    "application/json; charset=utf-8".to_string(),
+  );
+  headers.insert("X-App-Version".to_string(), env!("CARGO_PKG_VERSION").to_string());
+  let mut body = json!({ "email": clean_email });
+  if let Some(ts) = turnstile_token.map(str::trim).filter(|s| !s.is_empty()) {
+    body["turnstileToken"] = Value::String(ts.to_string());
+  }
+  let url = format!("{clean_base}/v1/auth/password-reset/send-code");
+  let (status, resp_body) =
+    cloud_http_request(app, "POST", &url, headers, Some(body.to_string()), false).await?;
+  if !(200..300).contains(&status) {
+    return Err(parse_error_message(&resp_body, format!("发送验证码失败（HTTP {status}）")));
+  }
+  let cooldown = serde_json::from_str::<Value>(&resp_body)
+    .ok()
+    .and_then(|v| v.get("cooldownSecs").and_then(|x| x.as_u64()))
+    .unwrap_or(60);
+  Ok(cooldown)
+}
+
+pub async fn confirm_password_reset(
+  app: &AppHandle,
+  base_url: &str,
+  email: &str,
+  code: &str,
+  new_password: &str,
+) -> Result<String, String> {
+  let clean_base = normalize_self_hosted_url(base_url)?;
+  let clean_email = email.trim();
+  let clean_code = code.trim();
+  if clean_email.is_empty() || !clean_email.contains('@') {
+    return Err("请输入有效的邮箱地址".to_string());
+  }
+  if clean_code.len() != 6 || !clean_code.bytes().all(|b| b.is_ascii_digit()) {
+    return Err("请输入 6 位数字验证码".to_string());
+  }
+  if new_password.chars().count() < 6 || new_password.len() > 256 {
+    return Err("新密码长度需为 6~256 个字符".to_string());
+  }
+  let mut headers = HashMap::new();
+  headers.insert(
+    "Content-Type".to_string(),
+    "application/json; charset=utf-8".to_string(),
+  );
+  headers.insert("X-App-Version".to_string(), env!("CARGO_PKG_VERSION").to_string());
+  let body = json!({
+    "email": clean_email,
+    "code": clean_code,
+    "newPassword": new_password,
+  })
+  .to_string();
+  let url = format!("{clean_base}/v1/auth/password-reset/confirm");
+  let (status, resp_body) =
+    cloud_http_request(app, "POST", &url, headers, Some(body), false).await?;
+  if !(200..300).contains(&status) {
+    return Err(parse_error_message(&resp_body, format!("重置密码失败（HTTP {status}）")));
+  }
+  let username = serde_json::from_str::<Value>(&resp_body)
+    .ok()
+    .and_then(|v| v.get("username").and_then(|x| x.as_str()).map(ToString::to_string))
+    .unwrap_or_default();
+  Ok(username)
+}
+
+pub async fn reset_cloud_e2ee(
+  app: &AppHandle,
+  base_url: &str,
+  token: &str,
+) -> Result<(), String> {
+  let clean_base = normalize_self_hosted_url(base_url)?;
+  let headers = bearer_headers(token, false)?;
+  let url = format!("{clean_base}/v1/sync/reset-e2ee");
+  let (status, resp_body) =
+    cloud_http_request(app, "POST", &url, headers, None, false).await?;
+  if status == 401 {
+    return Err("登录状态已失效，请重新登录".to_string());
+  }
+  if !(200..300).contains(&status) {
+    return Err(parse_error_message(&resp_body, format!("重置云端密文失败（HTTP {status}）")));
+  }
+  Ok(())
+}
+
 pub async fn test_connection(
   app: &AppHandle,
   base_url: &str,
@@ -692,7 +940,7 @@ pub async fn test_connection(
   }
 
   let headers = bearer_headers(token, false)?;
-  let snap_url = format!("{clean_base}/v1/snapshot");
+  let snap_url = format!("{clean_base}/v1/snapshot?metaOnly=1");
   let (status, body) = cloud_http_request(app, "GET", &snap_url, headers, None, false).await?;
   if status == 401 {
     return Err("自建同步登录已失效或被下线，请重新登录".to_string());
@@ -725,14 +973,219 @@ pub async fn test_connection(
   })
 }
 
-pub async fn push_snapshot(
+pub enum SnapshotPullOutcome {
+  NotModified,
+  Downloaded { payload: String, revision: u64 },
+}
+
+pub fn sanitize_sync_error_message(raw: &str) -> String {
+  let trimmed = raw.trim();
+  if trimmed.is_empty() {
+    return String::new();
+  }
+  let mut out = trimmed.to_string();
+  while let Some(idx) = out.to_ascii_lowercase().find("error sending request for url (") {
+    let end_rel = out[idx..].find(')').map(|p| p + 1).unwrap_or(out.len() - idx);
+    out.replace_range(idx..idx + end_rel, "请求对象存储失败（网络不可达或超时）");
+  }
+  let mut cursor = 0usize;
+  while let Some(rel) = out[cursor..]
+    .find("https://")
+    .or_else(|| out[cursor..].find("http://"))
+  {
+    let start = cursor + rel;
+    let end = out[start..]
+      .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '"' | '\''))
+      .map(|p| start + p)
+      .unwrap_or(out.len());
+    let snippet = &out[start..end];
+    if snippet.contains("X-Amz-")
+      || snippet.contains("r2.cloudflarestorage.com")
+      || snippet.contains("?X-Amz")
+    {
+      const MASK: &str = "[对象存储]";
+      out.replace_range(start..end, MASK);
+      cursor = start + MASK.len();
+    } else {
+      cursor = end;
+    }
+  }
+  out
+}
+
+fn describe_r2_transport_error(action: &str, err: reqwest::Error) -> String {
+  if err.is_timeout() {
+    format!("{action}超时")
+  } else if err.is_connect() {
+    format!("{action}失败（无法连接对象存储）")
+  } else {
+    let detail = sanitize_sync_error_message(&err.without_url().to_string());
+    format!("{action}失败（{detail}）")
+  }
+}
+
+fn presign_http_client(timeout_secs: u64) -> Result<reqwest::Client, String> {
+  crate::platform::new_reqwest_client_builder()
+    .user_agent("MultiAgentAccountManager/0.5")
+    .connect_timeout(std::time::Duration::from_secs(8))
+    .timeout(std::time::Duration::from_secs(timeout_secs))
+    .build()
+    .map_err(|e| format!("初始化对象存储客户端失败: {}", sanitize_sync_error_message(&e.to_string())))
+}
+
+async fn r2_presigned_put(upload_url: &str, bytes: &[u8]) -> Result<(), String> {
+  let clean = upload_url.trim();
+  if !clean.starts_with("https://") {
+    return Err("对象存储上传地址无效".to_string());
+  }
+  let client = presign_http_client(180)?;
+  let resp = client
+    .put(clean)
+    .header("Content-Type", "application/octet-stream")
+    .body(bytes.to_vec())
+    .send()
+    .await
+    .map_err(|e| describe_r2_transport_error("直传对象存储", e))?;
+  let status = resp.status();
+  if !status.is_success() {
+    return Err(format!("直传对象存储失败（HTTP {}）", status.as_u16()));
+  }
+  Ok(())
+}
+
+async fn r2_presigned_get(download_url: &str, max_bytes: usize) -> Result<Vec<u8>, String> {
+  let clean = download_url.trim();
+  if !clean.starts_with("https://") {
+    return Err("对象存储下载地址无效".to_string());
+  }
+  let client = presign_http_client(180)?;
+  let mut resp = client
+    .get(clean)
+    .send()
+    .await
+    .map_err(|e| describe_r2_transport_error("直连下载对象存储", e))?;
+  let status = resp.status();
+  if !status.is_success() {
+    return Err(format!("直连下载对象存储失败（HTTP {}）", status.as_u16()));
+  }
+  if resp.content_length().is_some_and(|len| len > max_bytes as u64) {
+    return Err("云端对象体积超出限制".to_string());
+  }
+  let mut buf = Vec::new();
+  while let Some(chunk) = resp
+    .chunk()
+    .await
+    .map_err(|e| describe_r2_transport_error("读取对象存储数据", e))?
+  {
+    if buf.len().saturating_add(chunk.len()) > max_bytes {
+      return Err("云端对象体积超出限制".to_string());
+    }
+    buf.extend_from_slice(&chunk);
+  }
+  Ok(buf)
+}
+
+pub async fn push_snapshot_with_revision(
   app: &AppHandle,
   base_url: &str,
   token: &str,
   encrypted_json: &str,
   expected_revision: Option<u64>,
-) -> Result<String, String> {
+) -> Result<(String, u64), String> {
   let clean_base = normalize_self_hosted_url(base_url)?;
+  let payload_bytes = encrypted_json.as_bytes();
+
+  // Prefer direct upload to Cloudflare R2 via presigned URL; fall back transparently on old servers / local mode.
+  let presign_url = format!("{clean_base}/v1/snapshot/presign-put");
+  let mut presign_body = json!({ "sizeBytes": payload_bytes.len() });
+  if let Some(rev) = expected_revision {
+    presign_body["expectedRevision"] = json!(rev);
+  }
+  if let Ok(presign_headers) = bearer_headers(token, true) {
+    if let Ok((p_status, p_body)) = cloud_http_request(
+      app,
+      "POST",
+      &presign_url,
+      presign_headers,
+      Some(presign_body.to_string()),
+      false,
+    )
+    .await
+    {
+      if p_status == 401 {
+        return Err("自建同步登录已失效，请重新登录".to_string());
+      }
+      if p_status == 409 {
+        return Err("云端快照已被其他设备更新，请先拉取一次再上传".to_string());
+      }
+      if matches!(p_status, 403 | 413 | 426 | 429) {
+        return Err(parse_error_message(
+          &p_body,
+          format!("上传云端快照被拒绝（HTTP {p_status}）"),
+        ));
+      }
+      if (200..300).contains(&p_status) {
+        if let Ok(val) = serde_json::from_str::<Value>(&p_body) {
+          let direct = val
+            .get("directUpload")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+          let upload_url = val
+            .get("uploadUrl")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+          let object_key = val
+            .get("objectKey")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+          if direct && !upload_url.is_empty() && !object_key.is_empty() {
+            match r2_presigned_put(upload_url, payload_bytes).await {
+              Ok(()) => {
+                let commit_headers = bearer_headers(token, true)?;
+                let commit_url = format!("{clean_base}/v1/snapshot/commit");
+                let mut commit_body = json!({ "objectKey": object_key });
+                if let Some(rev) = expected_revision {
+                  commit_body["expectedRevision"] = json!(rev);
+                }
+                let (c_status, c_body) = cloud_http_request(
+                  app,
+                  "POST",
+                  &commit_url,
+                  commit_headers,
+                  Some(commit_body.to_string()),
+                  false,
+                )
+                .await?;
+                if c_status == 401 {
+                  return Err("自建同步登录已失效，请重新登录".to_string());
+                }
+                if c_status == 409 {
+                  return Err("云端快照已被其他设备更新，请先拉取一次再上传".to_string());
+                }
+                if !(200..300).contains(&c_status) {
+                  return Err(parse_error_message(
+                    &c_body,
+                    format!("提交云端快照失败（HTTP {c_status}）"),
+                  ));
+                }
+                let rev = serde_json::from_str::<Value>(&c_body)
+                  .ok()
+                  .and_then(|v| v.get("revision").and_then(|r| r.as_u64()))
+                  .unwrap_or(0);
+                return Ok((clean_base, rev));
+              }
+              Err(err) => {
+                eprintln!("[self_hosted_sync] presigned snapshot PUT failed, falling back to server proxy: {err}");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   let headers = bearer_headers(token, true)?;
   let url = format!("{clean_base}/v1/snapshot");
   let mut req_body = json!({ "payload": encrypted_json });
@@ -753,18 +1206,41 @@ pub async fn push_snapshot(
   if !(200..300).contains(&status) {
     return Err(parse_error_message(&body, format!("上传快照到自建服务失败（HTTP {status}）")));
   }
-  Ok(clean_base)
+  let rev = serde_json::from_str::<Value>(&body)
+    .ok()
+    .and_then(|v| v.get("revision").and_then(|r| r.as_u64()))
+    .unwrap_or(0);
+  Ok((clean_base, rev))
 }
 
-pub async fn pull_snapshot(
+pub async fn push_snapshot(
   app: &AppHandle,
   base_url: &str,
   token: &str,
+  encrypted_json: &str,
+  expected_revision: Option<u64>,
 ) -> Result<String, String> {
+  push_snapshot_with_revision(app, base_url, token, encrypted_json, expected_revision)
+    .await
+    .map(|(clean_base, _)| clean_base)
+}
+
+pub async fn pull_snapshot_with_revision(
+  app: &AppHandle,
+  base_url: &str,
+  token: &str,
+  known_revision: Option<u64>,
+) -> Result<SnapshotPullOutcome, String> {
   let clean_base = normalize_self_hosted_url(base_url)?;
-  let headers = bearer_headers(token, false)?;
-  let url = format!("{clean_base}/v1/snapshot");
+  let mut headers = bearer_headers(token, false)?;
+  if let Some(rev) = known_revision.filter(|&r| r > 0) {
+    headers.insert("If-None-Match".to_string(), format!("\"rev-{rev}\""));
+  }
+  let url = format!("{clean_base}/v1/snapshot?presign=1");
   let (status, body) = cloud_http_request(app, "GET", &url, headers, None, false).await?;
+  if status == 304 {
+    return Ok(SnapshotPullOutcome::NotModified);
+  }
   if status == 401 {
     return Err("自建同步登录已失效，请重新登录".to_string());
   }
@@ -780,18 +1256,82 @@ pub async fn pull_snapshot(
     #[serde(default)]
     exists: bool,
     #[serde(default)]
+    revision: u64,
+    #[serde(default)]
     payload: String,
+    #[serde(default)]
+    download_url: String,
   }
   let parsed: SnapResp =
     serde_json::from_str(&body).map_err(|_| "解析自建服务快照失败".to_string())?;
-  let trimmed = parsed.payload.trim().to_string();
-  if !parsed.exists || trimmed.is_empty() {
+  if !parsed.exists {
+    return Err("自建同步服务尚无云端快照".to_string());
+  }
+  let (final_rev, trimmed) = if !parsed.download_url.trim().is_empty() {
+    match r2_presigned_get(&parsed.download_url, MAX_SYNC_BODY_BYTES).await {
+      Ok(bytes) => (
+        parsed.revision,
+        String::from_utf8(bytes)
+          .map_err(|_| "解析 R2 快照密文失败".to_string())?
+          .trim()
+          .to_string(),
+      ),
+      Err(err) => {
+        eprintln!("[self_hosted_sync] presigned snapshot GET failed, falling back to server proxy: {err}");
+        let mut fb_headers = bearer_headers(token, false)?;
+        if let Some(rev) = known_revision.filter(|&r| r > 0) {
+          fb_headers.insert("If-None-Match".to_string(), format!("\"rev-{rev}\""));
+        }
+        let fb_url = format!("{clean_base}/v1/snapshot");
+        let (fb_status, fb_body) =
+          cloud_http_request(app, "GET", &fb_url, fb_headers, None, false).await?;
+        if fb_status == 304 {
+          return Ok(SnapshotPullOutcome::NotModified);
+        }
+        if fb_status == 401 {
+          return Err("自建同步登录已失效，请重新登录".to_string());
+        }
+        if fb_status == 403 {
+          return Err(parse_error_message(&fb_body, "拉取快照未获授权（HTTP 403）".to_string()));
+        }
+        if !(200..300).contains(&fb_status) {
+          return Err(parse_error_message(
+            &fb_body,
+            format!("从自建服务拉取快照失败（HTTP {fb_status}）"),
+          ));
+        }
+        let fb_parsed: SnapResp =
+          serde_json::from_str(&fb_body).map_err(|_| "解析自建服务快照失败".to_string())?;
+        if !fb_parsed.exists {
+          return Err("自建同步服务尚无云端快照".to_string());
+        }
+        (fb_parsed.revision, fb_parsed.payload.trim().to_string())
+      }
+    }
+  } else {
+    (parsed.revision, parsed.payload.trim().to_string())
+  };
+  if trimmed.is_empty() {
     return Err("自建同步服务尚无云端快照".to_string());
   }
   if trimmed.len() > MAX_SYNC_BODY_BYTES {
     return Err("自建同步快照体积超出限制".to_string());
   }
-  Ok(trimmed)
+  Ok(SnapshotPullOutcome::Downloaded {
+    payload: trimmed,
+    revision: final_rev,
+  })
+}
+
+pub async fn pull_snapshot(
+  app: &AppHandle,
+  base_url: &str,
+  token: &str,
+) -> Result<String, String> {
+  match pull_snapshot_with_revision(app, base_url, token, None).await? {
+    SnapshotPullOutcome::Downloaded { payload, .. } => Ok(payload),
+    SnapshotPullOutcome::NotModified => Err("自建同步服务尚无新快照".to_string()),
+  }
 }
 
 pub async fn push_single_event(
@@ -899,6 +1439,84 @@ pub async fn upload_encrypted_blob(
   let clean_base = normalize_self_hosted_url(base_url)?;
   let (sha256, envelope_json) =
     crate::sync_bundle::encrypt_sync_blob_envelope(plaintext, passphrase, EVENT_SCOPE_DEFAULT)?;
+  let payload_bytes = envelope_json.as_bytes();
+
+  // Prefer direct R2 presigned upload when enabled by server
+  let presign_url = format!("{clean_base}/v1/blobs/{sha256}/presign-put");
+  if let Ok(presign_headers) = bearer_headers(token, true) {
+    if let Ok((p_status, p_body)) = cloud_http_request(
+      app,
+      "POST",
+      &presign_url,
+      presign_headers,
+      Some(json!({ "sizeBytes": payload_bytes.len() }).to_string()),
+      false,
+    )
+    .await
+    {
+      if p_status == 401 {
+        return Err("自建同步登录已失效，请重新登录".to_string());
+      }
+      if matches!(p_status, 403 | 413 | 426 | 429) {
+        return Err(parse_error_message(
+          &p_body,
+          format!("上传加密附件被拒绝（HTTP {p_status}）"),
+        ));
+      }
+      if (200..300).contains(&p_status) {
+        if let Ok(val) = serde_json::from_str::<Value>(&p_body) {
+          if val.get("exists").and_then(|v| v.as_bool()).unwrap_or(false) {
+            return Ok(sha256);
+          }
+          let direct = val
+            .get("directUpload")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+          let upload_url = val
+            .get("uploadUrl")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+          let object_key = val
+            .get("objectKey")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+          if direct && !upload_url.is_empty() && !object_key.is_empty() {
+            match r2_presigned_put(upload_url, payload_bytes).await {
+              Ok(()) => {
+                let commit_headers = bearer_headers(token, true)?;
+                let commit_url = format!("{clean_base}/v1/blobs/{sha256}/commit");
+                let (c_status, c_body) = cloud_http_request(
+                  app,
+                  "POST",
+                  &commit_url,
+                  commit_headers,
+                  Some(json!({ "objectKey": object_key }).to_string()),
+                  false,
+                )
+                .await?;
+                if c_status == 401 {
+                  return Err("自建同步登录已失效，请重新登录".to_string());
+                }
+                if !(200..300).contains(&c_status) {
+                  return Err(parse_error_message(
+                    &c_body,
+                    format!("提交加密附件失败（HTTP {c_status}）"),
+                  ));
+                }
+                return Ok(sha256);
+              }
+              Err(err) => {
+                eprintln!("[self_hosted_sync] presigned blob PUT failed, falling back to server proxy: {err}");
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   let head_headers = bearer_headers(token, false)?;
   let url = format!("{clean_base}/v1/blobs/{sha256}");
   if let Ok((head_status, _)) = cloud_http_request(app, "HEAD", &url, head_headers, None, false).await {
@@ -935,7 +1553,7 @@ pub async fn download_encrypted_blob(
   let clean_base = normalize_self_hosted_url(base_url)?;
   let clean_hash = validate_blob_sha256_hex(sha256)?;
   let headers = bearer_headers(token, false)?;
-  let url = format!("{clean_base}/v1/blobs/{clean_hash}");
+  let url = format!("{clean_base}/v1/blobs/{clean_hash}?presign=1");
   let (status, resp_body) =
     cloud_http_request(app, "GET", &url, headers, None, false).await?;
   if status == 401 {
@@ -950,11 +1568,50 @@ pub async fn download_encrypted_blob(
   if !(200..300).contains(&status) {
     return Err(parse_error_message(&resp_body, format!("下载加密附件失败（HTTP {status}）")));
   }
-  let actual = crate::sync_bundle::sha256_hex_bytes(resp_body.as_bytes());
+  let raw_envelope = if let Ok(val) = serde_json::from_str::<Value>(&resp_body) {
+    if let Some(dl_url) = val
+      .get("downloadUrl")
+      .and_then(|v| v.as_str())
+      .map(str::trim)
+      .filter(|s| s.starts_with("https://"))
+    {
+      match r2_presigned_get(dl_url, MAX_SYNC_BODY_BYTES).await {
+        Ok(bytes) => String::from_utf8(bytes).map_err(|_| "解析 R2 加密附件失败".to_string())?,
+        Err(err) => {
+          eprintln!("[self_hosted_sync] presigned blob GET failed, falling back to server proxy: {err}");
+          let fb_headers = bearer_headers(token, false)?;
+          let fb_url = format!("{clean_base}/v1/blobs/{clean_hash}");
+          let (fb_status, fb_body) =
+            cloud_http_request(app, "GET", &fb_url, fb_headers, None, false).await?;
+          if fb_status == 401 {
+            return Err("自建同步登录已失效，请重新登录".to_string());
+          }
+          if fb_status == 403 {
+            return Err(parse_error_message(&fb_body, "下载加密附件未获授权（HTTP 403）".to_string()));
+          }
+          if fb_status == 404 {
+            return Err("云端暂未同步该附件（请先在原设备上传同步）".to_string());
+          }
+          if !(200..300).contains(&fb_status) {
+            return Err(parse_error_message(
+              &fb_body,
+              format!("下载加密附件失败（HTTP {fb_status}）"),
+            ));
+          }
+          fb_body
+        }
+      }
+    } else {
+      resp_body
+    }
+  } else {
+    resp_body
+  };
+  let actual = crate::sync_bundle::sha256_hex_bytes(raw_envelope.as_bytes());
   if actual != clean_hash {
     return Err("同步附件哈希校验失败".to_string());
   }
-  crate::sync_bundle::decrypt_sync_blob_envelope(&resp_body, passphrase, EVENT_SCOPE_DEFAULT)
+  crate::sync_bundle::decrypt_sync_blob_envelope(&raw_envelope, passphrase, EVENT_SCOPE_DEFAULT)
 }
 
 pub struct SelfHostedRealtimeRuntime {
@@ -1057,6 +1714,27 @@ impl SelfHostedRealtimeRuntime {
 
     tauri::async_runtime::spawn(async move {
       let mut backoff_secs = 2u64;
+      let mut last_emitted: Option<(bool, bool, Option<String>)> = None;
+      let last_pulled_snap_rev = Arc::new(AtomicU64::new(cfg.last_remote_revision));
+      let pulling_snap_rev = Arc::new(AtomicU64::new(0));
+      let emit_if_changed = |rt: &SelfHostedRealtimeRuntime,
+                             mgr: &Arc<SessionManager>,
+                             app: &AppHandle,
+                             last_emitted: &mut Option<(bool, bool, Option<String>)>| {
+        let st = rt.status();
+        let key = (st.connected, st.connecting, st.last_error.clone());
+        let should_emit = last_emitted.as_ref() != Some(&key);
+        if should_emit {
+          *last_emitted = Some(key);
+        }
+        let mgr_ref = Arc::clone(mgr);
+        let app_ref = app.clone();
+        async move {
+          if should_emit {
+            mgr_ref.emit_current_snapshot(&app_ref).await;
+          }
+        }
+      };
       loop {
         if rt.generation.load(Ordering::SeqCst) != next_gen {
           break;
@@ -1076,12 +1754,15 @@ impl SelfHostedRealtimeRuntime {
               st.connected = false;
               st.last_error = Some(format!("构造 WS 请求失败: {err}"));
             });
-            mgr.emit_current_snapshot(&app).await;
+            emit_if_changed(&rt, &mgr, &app, &mut last_emitted).await;
             break;
           }
         };
         if let Ok(hv) = HeaderValue::from_str(&format!("Bearer {}", cfg.auth_token.trim())) {
           req.headers_mut().insert(header::AUTHORIZATION, hv);
+        }
+        if let Ok(hv) = HeaderValue::from_str(env!("CARGO_PKG_VERSION")) {
+          req.headers_mut().insert("X-App-Version", hv);
         }
 
         let ws_connect = tokio::select! {
@@ -1111,7 +1792,21 @@ impl SelfHostedRealtimeRuntime {
                   .unwrap_or_default();
                 parse_error_message(
                   &body_str,
-                  "当前同步服务未授权该账号或需要 Pro 会员".to_string(),
+                  "当前同步服务未授权该账号".to_string(),
+                )
+              }
+              tokio_tungstenite::tungstenite::Error::Http(resp)
+                if resp.status() == StatusCode::UPGRADE_REQUIRED =>
+              {
+                fatal_auth_or_policy = true;
+                let body_str = resp
+                  .body()
+                  .as_deref()
+                  .map(|b| String::from_utf8_lossy(b).into_owned())
+                  .unwrap_or_default();
+                parse_error_message(
+                  &body_str,
+                  "当前客户端版本过低，请升级至最新版本后继续使用云同步".to_string(),
                 )
               }
               _ => format!("连接实时同步通道失败: {err}"),
@@ -1121,7 +1816,7 @@ impl SelfHostedRealtimeRuntime {
               st.connected = false;
               st.last_error = Some(err_text);
             });
-            mgr.emit_current_snapshot(&app).await;
+            emit_if_changed(&rt, &mgr, &app, &mut last_emitted).await;
             if fatal_auth_or_policy {
               break;
             }
@@ -1129,18 +1824,18 @@ impl SelfHostedRealtimeRuntime {
               _ = stop_rx.changed() => break,
               _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
             }
-            backoff_secs = (backoff_secs * 2).min(30);
+            backoff_secs = (backoff_secs * 2).min(60);
             continue;
           }
         };
 
-        backoff_secs = 2;
+        let connected_at = std::time::Instant::now();
         rt.update_status(next_gen, |st| {
           st.connecting = false;
           st.connected = true;
           st.last_error = None;
         });
-        mgr.emit_current_snapshot(&app).await;
+        emit_if_changed(&rt, &mgr, &app, &mut last_emitted).await;
         {
           let mgr_hb = Arc::clone(&mgr);
           let app_hb = app.clone();
@@ -1153,6 +1848,7 @@ impl SelfHostedRealtimeRuntime {
         let mut heartbeat = tokio::time::interval(Duration::from_secs(25));
         heartbeat.tick().await;
         let mut hb_ticks = 0u64;
+        let mut last_inbound_at = std::time::Instant::now();
 
         loop {
           if rt.generation.load(Ordering::SeqCst) != next_gen {
@@ -1165,6 +1861,10 @@ impl SelfHostedRealtimeRuntime {
               return;
             }
             _ = heartbeat.tick() => {
+              if last_inbound_at.elapsed() >= Duration::from_secs(60) {
+                let _ = ws_tx.close().await;
+                break;
+              }
               let ping_msg = json!({ "type": "ping" }).to_string();
               if ws_tx.send(Message::Text(ping_msg.into())).await.is_err() {
                 break;
@@ -1187,6 +1887,13 @@ impl SelfHostedRealtimeRuntime {
                   mgr_hb.push_local_host_presence(&app_hb).await;
                 });
               }
+              if hb_ticks % 3 == 0 {
+                let mgr_catchup = Arc::clone(&mgr);
+                let app_catchup = app.clone();
+                tauri::async_runtime::spawn(async move {
+                  let _ = mgr_catchup.self_hosted_sync_pull_events_internal(&app_catchup).await;
+                });
+              }
             }
             msg_opt = ws_rx.next() => {
               let Some(msg_res) = msg_opt else {
@@ -1195,6 +1902,7 @@ impl SelfHostedRealtimeRuntime {
               let Ok(msg) = msg_res else {
                 break;
               };
+              last_inbound_at = std::time::Instant::now();
               match msg {
                 Message::Text(txt) => {
                   if let Ok(val) = serde_json::from_str::<Value>(&txt) {
@@ -1210,11 +1918,25 @@ impl SelfHostedRealtimeRuntime {
                         if srv_seq > cur_cursor {
                           let _ = mgr.self_hosted_sync_pull_events_internal(&app).await;
                         }
-                        if snap_rev > 0 {
+                        if snap_rev > last_pulled_snap_rev.load(Ordering::SeqCst)
+                          && pulling_snap_rev.load(Ordering::SeqCst) < snap_rev
+                        {
+                          pulling_snap_rev.store(snap_rev, Ordering::SeqCst);
                           let mgr_pull = Arc::clone(&mgr);
                           let app_pull = app.clone();
+                          let pulled_ref = Arc::clone(&last_pulled_snap_rev);
+                          let pulling_ref = Arc::clone(&pulling_snap_rev);
                           tauri::async_runtime::spawn(async move {
-                            mgr_pull.run_cloud_auto_pull(&app_pull, false).await;
+                            let ok = mgr_pull.run_cloud_auto_pull(&app_pull, false).await;
+                            if ok {
+                              pulled_ref.fetch_max(snap_rev, Ordering::SeqCst);
+                            }
+                            let _ = pulling_ref.compare_exchange(
+                              snap_rev,
+                              0,
+                              Ordering::SeqCst,
+                              Ordering::SeqCst,
+                            );
                           });
                         }
                       }
@@ -1227,12 +1949,32 @@ impl SelfHostedRealtimeRuntime {
                           });
                         }
                         if source_dev != local_device_id {
+                          let cur_cursor = mgr.current_self_hosted_cursor().await;
+                          let mut need_catchup = false;
                           if let Some(ev_val) = val.get("events") {
                             if let Ok(envelopes) = serde_json::from_value::<Vec<SelfHostedEventEnvelope>>(ev_val.clone()) {
                               if !envelopes.is_empty() {
-                                let _ = mgr.apply_self_hosted_sync_events(&app, envelopes).await;
+                                let min_seq = envelopes.iter().map(|e| e.seq).min().unwrap_or(0);
+                                let max_env_seq = envelopes.iter().map(|e| e.seq).max().unwrap_or(0);
+                                if min_seq > cur_cursor.saturating_add(1) {
+                                  need_catchup = true;
+                                } else {
+                                  let _ = mgr.apply_self_hosted_sync_events(&app, envelopes).await;
+                                  if srv_seq > max_env_seq {
+                                    need_catchup = true;
+                                  }
+                                }
+                              } else if srv_seq > cur_cursor {
+                                need_catchup = true;
                               }
+                            } else if srv_seq > cur_cursor {
+                              need_catchup = true;
                             }
+                          } else if srv_seq > cur_cursor {
+                            need_catchup = true;
+                          }
+                          if need_catchup {
+                            let _ = mgr.self_hosted_sync_pull_events_internal(&app).await;
                           }
                         }
                       }
@@ -1246,10 +1988,19 @@ impl SelfHostedRealtimeRuntime {
                           });
                         }
                       }
+                      "welfare_refresh" => {
+                        use tauri::Emitter as _;
+                        let reason = val.get("reason").and_then(|v| v.as_str()).unwrap_or("").to_string();
+                        let _ = app.emit("welfare-refresh", reason);
+                      }
                       _ => {}
                     }
                   }
                 }
+                Message::Ping(payload) => {
+                  let _ = ws_tx.send(Message::Pong(payload)).await;
+                }
+                Message::Pong(_) => {}
                 Message::Close(_) => break,
                 _ => {}
               }
@@ -1261,12 +2012,18 @@ impl SelfHostedRealtimeRuntime {
           st.connected = false;
           st.connecting = true;
         });
-        mgr.emit_current_snapshot(&app).await;
+        emit_if_changed(&rt, &mgr, &app, &mut last_emitted).await;
+        let session_dur = connected_at.elapsed();
+        if session_dur >= Duration::from_secs(30) {
+          backoff_secs = 2;
+        }
         tokio::select! {
           _ = stop_rx.changed() => break,
           _ = tokio::time::sleep(Duration::from_secs(backoff_secs)) => {}
         }
-        backoff_secs = (backoff_secs * 2).min(30);
+        if session_dur < Duration::from_secs(30) {
+          backoff_secs = (backoff_secs * 2).min(60);
+        }
       }
     });
   }
@@ -1437,5 +2194,34 @@ mod tests {
     let f2 = format_stable_device_id("mac", "ABC-123");
     assert_eq!(f1, f2);
     assert_eq!(f1.len(), 32);
+  }
+
+  #[test]
+  fn migrate_legacy_official_server_urls_rewrites_only_legacy_official() {
+    let mut store = crate::storage::AccountsStoreFile::default();
+    store.cloud_account.server_url = "https://ldjx7.dpdns.org".to_string();
+    store.settings.webdav.provider = CloudSyncProvider::SelfHosted;
+    store.settings.webdav.url = "https://ldjx7.dpdns.org/".to_string();
+    assert!(migrate_legacy_official_server_urls_to(&mut store, "https://api.diehao.top"));
+    assert_eq!(store.cloud_account.server_url, "https://api.diehao.top");
+    assert_eq!(store.settings.webdav.url, "https://api.diehao.top");
+    assert!(!migrate_legacy_official_server_urls_to(&mut store, "https://api.diehao.top"));
+
+    store.cloud_account.server_url = "https://my-self-host.example.com".to_string();
+    store.settings.webdav.provider = CloudSyncProvider::Webdav;
+    store.settings.webdav.url = "https://ldjx7.dpdns.org".to_string();
+    assert!(!migrate_legacy_official_server_urls_to(&mut store, "https://api.diehao.top"));
+    assert_eq!(store.cloud_account.server_url, "https://my-self-host.example.com");
+    assert_eq!(store.settings.webdav.url, "https://ldjx7.dpdns.org");
+  }
+
+  #[test]
+  fn sanitize_sync_error_message_strips_presigned_r2_url() {
+    let raw = "自动同步前检查云端失败：直连下载对象存储失败: error sending request for url (https://25f84198cfb9d7a1aae229b9f28c846d.r2.cloudflarestorage.com/diehao-sync/put-abc.enc?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=1e40%2F20261229%2Fauto%2Fs3%2Faws4_request&X-Amz-Signature=deadbeef)";
+    let clean = sanitize_sync_error_message(raw);
+    assert!(!clean.contains("r2.cloudflarestorage.com"));
+    assert!(!clean.contains("X-Amz-Signature"));
+    assert!(!clean.contains("deadbeef"));
+    assert!(clean.contains("请求对象存储失败"));
   }
 }

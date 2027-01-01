@@ -41,8 +41,10 @@ pub fn normalize_external_agent_input(
   provider_preset: &str,
   supports_vision: bool,
   enable_computer_use: bool,
+  avatar_url: Option<&str>,
   created_at_ms: Option<u64>,
 ) -> Result<ExternalAgentRecord, String> {
+  let clean_avatar_url = crate::storage::sanitize_custom_avatar_url(avatar_url)?;
   let clean_id = match id.map(str::trim).filter(|s| !s.is_empty()) {
     Some(raw) => normalize_uuid(raw).ok_or_else(|| "外部成员 ID 格式非法".to_string())?,
     None => Uuid::new_v4().hyphenated().to_string(),
@@ -93,6 +95,7 @@ pub fn normalize_external_agent_input(
         enable_computer_use,
         host_device_id: None,
         host_device_name: None,
+        avatar_url: clean_avatar_url,
       })
     }
     ExternalAgentKind::LocalCli => {
@@ -132,6 +135,7 @@ pub fn normalize_external_agent_input(
         enable_computer_use: false,
         host_device_id: None,
         host_device_name: None,
+        avatar_url: clean_avatar_url,
       })
     }
   }
@@ -162,19 +166,43 @@ pub fn build_openai_models_endpoint(base_url: &str) -> Result<String, String> {
 
 pub async fn fetch_openai_models(base_url: &str, api_key: &str) -> Result<Vec<String>, String> {
   let endpoint = build_openai_models_endpoint(base_url)?;
-  let client = crate::platform::new_reqwest_client_builder()
+  let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
+    .http1_only()
+    .tcp_nodelay(true)
     .connect_timeout(Duration::from_secs(10))
     .timeout(Duration::from_secs(15))
     .build()
     .map_err(|e| format!("初始化 HTTP 客户端失败: {e}"))?;
-  let mut req = client.get(&endpoint);
-  if !api_key.trim().is_empty() {
-    req = req.bearer_auth(api_key.trim());
-  }
-  let resp = req
-    .send()
-    .await
-    .map_err(|e| format!("拉取模型列表失败: {e}"))?;
+  let build_req = |cli: &reqwest::Client| {
+    let mut req = cli.get(&endpoint);
+    if !api_key.trim().is_empty() {
+      req = req.bearer_auth(api_key.trim());
+    }
+    req
+  };
+  let resp = match build_req(&client).send().await {
+    Ok(r) => r,
+    Err(first_err) if crate::protocol_client::is_retryable_transport_or_tls_error(&first_err) => {
+      let fresh = crate::platform::new_reqwest_client_builder_with_alpn(true)
+        .http1_only()
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(0)
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("初始化 HTTP/1.1 客户端失败: {e}"))?;
+      build_req(&fresh)
+        .send()
+        .await
+        .map_err(|e| format!("拉取模型列表失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+    }
+    Err(e) => {
+      return Err(format!(
+        "拉取模型列表失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      ));
+    }
+  };
   let status = resp.status();
   let raw = resp
     .text()
@@ -319,11 +347,39 @@ fn infer_attachment_mime(att: &crate::protocol_client::DirectUploadAttachment) -
   }
 }
 
+const MAX_INLINE_ATTACHMENT_BYTES: usize = 20 * 1024 * 1024;
+
+fn load_attachment_bytes_and_b64(
+  att: &crate::protocol_client::DirectUploadAttachment,
+) -> Option<(Vec<u8>, String)> {
+  use base64::Engine as _;
+  let b64 = att.data_base64.trim();
+  if !b64.is_empty() {
+    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
+      if bytes.len() <= MAX_INLINE_ATTACHMENT_BYTES {
+        return Some((bytes, b64.to_string()));
+      }
+    }
+    return None;
+  }
+  let lp = att
+    .local_path
+    .as_deref()
+    .map(str::trim)
+    .filter(|s| !s.is_empty())?;
+  let meta = std::fs::metadata(lp).ok()?;
+  if !meta.is_file() || meta.len() as usize > MAX_INLINE_ATTACHMENT_BYTES {
+    return None;
+  }
+  let bytes = std::fs::read(lp).ok()?;
+  let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+  Some((bytes, encoded))
+}
+
 fn build_openai_user_content(
   user_prompt: &str,
   attachments: &[crate::protocol_client::DirectUploadAttachment],
 ) -> Value {
-  use base64::Engine as _;
   let mut parts: Vec<Value> = Vec::new();
   if !user_prompt.trim().is_empty() {
     parts.push(serde_json::json!({
@@ -332,30 +388,50 @@ fn build_openai_user_content(
     }));
   }
   for att in attachments {
-    let mime = infer_attachment_mime(att);
-    let low_mime = mime.to_ascii_lowercase();
-    if low_mime.starts_with("image/") {
-      let b64_owned: String = if !att.data_base64.trim().is_empty() {
-        att.data_base64.trim().to_string()
-      } else if let Some(lp) = att.local_path.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        match std::fs::metadata(lp) {
-          Ok(meta) if meta.is_file() && meta.len() <= 20 * 1024 * 1024 => {
-            std::fs::read(lp)
-              .map(|bytes| base64::engine::general_purpose::STANDARD.encode(&bytes))
-              .unwrap_or_default()
-          }
-          _ => String::new(),
-        }
-      } else {
-        String::new()
-      };
-      if !b64_owned.is_empty() {
-        parts.push(serde_json::json!({
-          "type": "image_url",
-          "image_url": { "url": format!("data:{mime};base64,{b64_owned}") }
-        }));
-      }
+    let loaded = load_attachment_bytes_and_b64(att);
+    let sniffed = loaded
+      .as_ref()
+      .and_then(|(bytes, _)| crate::doc_extract::sniff_mime_from_bytes(bytes));
+
+    if let (Some(img_mime), Some((_, b64))) = (
+      sniffed.filter(|m| {
+        matches!(
+          *m,
+          "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+        )
+      }),
+      loaded.as_ref(),
+    ) {
+      parts.push(serde_json::json!({
+        "type": "image_url",
+        "image_url": { "url": format!("data:{img_mime};base64,{b64}") }
+      }));
       continue;
+    }
+
+    if sniffed == Some("application/pdf") {
+      if let Some((_, b64)) = loaded.as_ref().filter(|(_, b)| !b.is_empty()) {
+        let pdf_name = if att.name.to_ascii_lowercase().ends_with(".pdf") {
+          att.name.clone()
+        } else {
+          format!("{}.pdf", att.name)
+        };
+        parts.push(serde_json::json!({
+          "type": "file",
+          "file": {
+            "filename": pdf_name,
+            "file_data": format!("data:application/pdf;base64,{b64}")
+          }
+        }));
+        continue;
+      }
+      if let Some(doc_text) = crate::doc_extract::extract_attachment_text(att) {
+        parts.push(serde_json::json!({
+          "type": "text",
+          "text": format!("[附件文档内容: {}]\n{}", att.name, doc_text)
+        }));
+        continue;
+      }
     }
 
     if let Some(doc_text) = crate::doc_extract::extract_attachment_text(att) {
@@ -366,35 +442,29 @@ fn build_openai_user_content(
       continue;
     }
 
-    let b64 = att.data_base64.trim();
-    if b64.is_empty() {
-      if let Some(lp) = att
-        .local_path
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-      {
-        parts.push(serde_json::json!({
-          "type": "text",
-          "text": format!("[附件路径: {} ({})]", att.name, lp)
-        }));
-      }
-      continue;
-    }
-    if low_mime == "application/pdf" || att.name.to_ascii_lowercase().ends_with(".pdf") {
-      parts.push(serde_json::json!({
-        "type": "text",
-        "text": format!("[附件文档: {}]\n（未能提取到可选中文本，可能为扫描图片版 PDF 或受密码保护）", att.name)
-      }));
+    let display_mime = sniffed
+      .map(str::to_string)
+      .unwrap_or_else(|| infer_attachment_mime(att));
+    let notice = if let Some(lp) = att
+      .local_path
+      .as_deref()
+      .map(str::trim)
+      .filter(|s| !s.is_empty())
+    {
+      format!(
+        "[附件: {} ({display_mime})，当前 API 不支持直接二进制内联，本地路径: {lp}]",
+        att.name
+      )
     } else {
-      parts.push(serde_json::json!({
-        "type": "file",
-        "file": {
-          "filename": att.name,
-          "file_data": format!("data:{mime};base64,{b64}")
-        }
-      }));
-    }
+      format!(
+        "[附件: {} ({display_mime})，当前 API 不支持直接二进制内联]",
+        att.name
+      )
+    };
+    parts.push(serde_json::json!({
+      "type": "text",
+      "text": notice
+    }));
   }
   if parts.len() == 1
     && !user_prompt.trim().is_empty()
@@ -413,15 +483,62 @@ pub async fn execute_openai_api_turn_with_attachments<F>(
   system_prompt: &str,
   user_prompt: &str,
   attachments: &[crate::protocol_client::DirectUploadAttachment],
+  on_progress: F,
+) -> Result<String, String>
+where
+  F: FnMut(String),
+{
+  execute_openai_api_turn_with_attachments_cancellable(
+    agent,
+    system_prompt,
+    user_prompt,
+    attachments,
+    None,
+    on_progress,
+  )
+  .await
+}
+
+pub async fn execute_openai_api_turn_with_attachments_cancellable<F>(
+  agent: &ExternalAgentRecord,
+  system_prompt: &str,
+  user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
+  stop_rx: Option<tokio::sync::watch::Receiver<u64>>,
+  on_progress: F,
+) -> Result<String, String>
+where
+  F: FnMut(String),
+{
+  execute_openai_api_turn_with_history_cancellable(
+    agent,
+    system_prompt,
+    &[],
+    user_prompt,
+    attachments,
+    stop_rx,
+    on_progress,
+  )
+  .await
+}
+
+pub async fn execute_openai_api_turn_with_history_cancellable<F>(
+  agent: &ExternalAgentRecord,
+  system_prompt: &str,
+  history_messages: &[(String, String)],
+  user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
+  mut stop_rx: Option<tokio::sync::watch::Receiver<u64>>,
   mut on_progress: F,
 ) -> Result<String, String>
 where
   F: FnMut(String),
 {
   let endpoint = build_openai_endpoint(&agent.base_url);
-  let client = crate::platform::new_reqwest_client_builder()
+  let client = crate::platform::new_reqwest_client_builder_with_alpn(true)
+    .http1_only()
+    .tcp_nodelay(true)
     .connect_timeout(Duration::from_secs(15))
-    .timeout(Duration::from_secs(120))
     .build()
     .map_err(|e| format!("初始化 API HTTP 客户端失败: {e}"))?;
 
@@ -431,6 +548,15 @@ where
       "role": "system",
       "content": system_prompt.trim()
     }));
+  }
+  for (role, content) in history_messages {
+    let r = if role == "assistant" { "assistant" } else { "user" };
+    if !content.trim().is_empty() {
+      messages.push(serde_json::json!({
+        "role": r,
+        "content": content.trim()
+      }));
+    }
   }
   messages.push(serde_json::json!({
     "role": "user",
@@ -444,22 +570,90 @@ where
   });
 
   let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化 API 请求失败: {e}"))?;
-  let mut req = client
-    .post(&endpoint)
-    .header(reqwest::header::CONTENT_TYPE, "application/json")
-    .body(body_bytes);
-  if !agent.api_key.trim().is_empty() {
-    req = req.bearer_auth(agent.api_key.trim());
+  let build_req = |cli: &reqwest::Client| {
+    let mut req = cli
+      .post(&endpoint)
+      .header(reqwest::header::CONTENT_TYPE, "application/json")
+      .body(body_bytes.clone());
+    if !agent.api_key.trim().is_empty() {
+      req = req.bearer_auth(agent.api_key.trim());
+    }
+    req
+  };
+
+  let send_with_stop = |cli: &reqwest::Client| {
+    build_req(cli)
+  };
+  async fn await_send_with_stop(
+    req: reqwest::RequestBuilder,
+    stop_rx: &mut Option<tokio::sync::watch::Receiver<u64>>,
+  ) -> Result<Result<reqwest::Response, reqwest::Error>, String> {
+    let fut = tokio::time::timeout(Duration::from_secs(90), req.send());
+    if let Some(rx) = stop_rx.as_mut() {
+      tokio::select! {
+        _ = rx.changed() => Err("STOPPED".to_string()),
+        res = fut => match res {
+          Ok(inner) => Ok(inner),
+          Err(_) => Err("请求模型 API 首字节超时（90 秒）".to_string()),
+        }
+      }
+    } else {
+      match fut.await {
+        Ok(inner) => Ok(inner),
+        Err(_) => Err("请求模型 API 首字节超时（90 秒）".to_string()),
+      }
+    }
   }
 
-  let mut resp = req
-    .send()
-    .await
-    .map_err(|e| format!("请求模型 API 失败: {e}"))?;
+  let first_send = await_send_with_stop(send_with_stop(&client), &mut stop_rx).await;
+  let mut resp = match first_send {
+    Ok(Ok(r)) => r,
+    Err(e) if e == "STOPPED" => return Err("已手动停止接力".to_string()),
+    Err(e) => return Err(e),
+    Ok(Err(first_err)) if crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err) => {
+      let fresh_cli = crate::platform::new_reqwest_client_builder_with_alpn(true)
+        .http1_only()
+        .tcp_nodelay(true)
+        .pool_max_idle_per_host(0)
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| format!("初始化 HTTP/1.1 API 客户端失败: {e}"))?;
+      match await_send_with_stop(send_with_stop(&fresh_cli), &mut stop_rx).await {
+        Ok(Ok(r)) => r,
+        Err(e) if e == "STOPPED" => return Err("已手动停止接力".to_string()),
+        Err(e) => return Err(e),
+        Ok(Err(e)) => {
+          return Err(format!(
+            "请求模型 API 失败: {}",
+            crate::protocol_client::format_reqwest_error(&e)
+          ));
+        }
+      }
+    }
+    Ok(Err(e)) => {
+      return Err(format!(
+        "请求模型 API 失败: {}",
+        crate::protocol_client::format_reqwest_error(&e)
+      ));
+    }
+  };
 
   let status = resp.status();
   if !status.is_success() {
-    let raw_err = resp.text().await.unwrap_or_default();
+    let raw_err = if let Some(ref mut rx) = stop_rx {
+      tokio::select! {
+        _ = rx.changed() => return Err("已手动停止接力".to_string()),
+        res = tokio::time::timeout(Duration::from_secs(30), resp.text()) => {
+          res.ok().and_then(Result::ok).unwrap_or_default()
+        }
+      }
+    } else {
+      tokio::time::timeout(Duration::from_secs(30), resp.text())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .unwrap_or_default()
+    };
     let msg = serde_json::from_str::<Value>(&raw_err)
       .ok()
       .and_then(|v| {
@@ -480,10 +674,21 @@ where
     .to_ascii_lowercase();
 
   if !content_type.contains("text/event-stream") && content_type.contains("json") {
-    let raw_json = resp
-      .text()
-      .await
-      .map_err(|e| format!("读取模型响应失败: {e}"))?;
+    let raw_json = if let Some(ref mut rx) = stop_rx {
+      tokio::select! {
+        _ = rx.changed() => return Err("已手动停止接力".to_string()),
+        res = tokio::time::timeout(Duration::from_secs(30), resp.text()) => {
+          res
+            .map_err(|_| "读取模型响应超时".to_string())?
+            .map_err(|e| format!("读取模型响应失败: {e}"))?
+        }
+      }
+    } else {
+      tokio::time::timeout(Duration::from_secs(30), resp.text())
+        .await
+        .map_err(|_| "读取模型响应超时".to_string())?
+        .map_err(|e| format!("读取模型响应失败: {e}"))?
+    };
     let parsed: Value =
       serde_json::from_str(&raw_json).map_err(|e| format!("解析模型 JSON 失败: {e}"))?;
     let reply = parsed
@@ -505,11 +710,21 @@ where
     .checked_sub(Duration::from_secs(1))
     .unwrap_or_else(Instant::now);
 
-  while let Some(chunk) = resp
-    .chunk()
-    .await
-    .map_err(|e| format!("流式读取 API 响应中断: {e}"))?
-  {
+  loop {
+    let next_chunk = if let Some(rx) = stop_rx.as_mut() {
+      tokio::select! {
+        _ = rx.changed() => return Err("已手动停止接力".to_string()),
+        res = tokio::time::timeout(Duration::from_secs(60), resp.chunk()) => res,
+      }
+    } else {
+      tokio::time::timeout(Duration::from_secs(60), resp.chunk()).await
+    };
+    let chunk = match next_chunk {
+      Ok(Ok(Some(c))) => c,
+      Ok(Ok(None)) => break,
+      Ok(Err(e)) => return Err(format!("流式读取 API 响应中断: {e}")),
+      Err(_) => return Err("流式读取 API 响应空闲超时（60 秒无新输出）".to_string()),
+    };
     if raw_fallback.len() < 16384 {
       let take = (16384 - raw_fallback.len()).min(chunk.len());
       raw_fallback.extend_from_slice(&chunk[..take]);
@@ -587,6 +802,12 @@ fn prune_old_screenshots(messages: &mut [Value], keep_latest: usize) {
 }
 
 #[cfg(desktop)]
+pub type ExtraToolExecutor = Box<
+  dyn FnMut(String, Value) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>
+    + Send,
+>;
+
+#[cfg(desktop)]
 pub async fn execute_openai_computer_use_loop<FP, FA>(
   agent: &ExternalAgentRecord,
   system_prompt: &str,
@@ -595,6 +816,43 @@ pub async fn execute_openai_computer_use_loop<FP, FA>(
   settings: &ComputerUseSettings,
   mcp_servers: &[crate::storage::McpServerConfig],
   include_desktop_tools: bool,
+  on_progress: FP,
+  on_request_approval: FA,
+) -> Result<String, String>
+where
+  FP: FnMut(u8, u8, String, String),
+  FA: FnMut(DirectApprovalRequest) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>,
+{
+  execute_openai_computer_use_loop_with_extra_tools(
+    agent,
+    system_prompt,
+    user_prompt,
+    attachments,
+    settings,
+    mcp_servers,
+    include_desktop_tools,
+    &[],
+    None,
+    None,
+    on_progress,
+    on_request_approval,
+  )
+  .await
+}
+
+#[cfg(desktop)]
+#[allow(clippy::too_many_arguments)]
+pub async fn execute_openai_computer_use_loop_with_extra_tools<FP, FA>(
+  agent: &ExternalAgentRecord,
+  system_prompt: &str,
+  user_prompt: &str,
+  attachments: &[crate::protocol_client::DirectUploadAttachment],
+  settings: &ComputerUseSettings,
+  mcp_servers: &[crate::storage::McpServerConfig],
+  include_desktop_tools: bool,
+  extra_tool_schemas: &[Value],
+  extra_system_note: Option<&str>,
+  mut on_extra_tool: Option<ExtraToolExecutor>,
   mut on_progress: FP,
   mut on_request_approval: FA,
 ) -> Result<String, String>
@@ -603,13 +861,15 @@ where
   FA: FnMut(DirectApprovalRequest) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send>>,
 {
   use crate::desktop_tools::{
-    classify_tool_risk, desktop_tool_schemas, execute_desktop_tool, is_emergency_stopped,
+    classify_tool_risk, desktop_tool_schemas, is_emergency_stopped,
     reset_emergency_stop, summarize_tool_call, DesktopToolRisk,
   };
 
   reset_emergency_stop();
   let endpoint = build_openai_endpoint(&agent.base_url);
-  let client = crate::platform::new_reqwest_client_builder()
+  let mut client = crate::platform::new_reqwest_client_builder_with_alpn(true)
+    .http1_only()
+    .tcp_nodelay(true)
     .connect_timeout(Duration::from_secs(15))
     .timeout(Duration::from_secs(120))
     .build()
@@ -634,11 +894,14 @@ where
     );
   }
   let (mcp_schemas, mcp_bindings, mcp_warnings) = mcp_pool.discover_enabled_tools(mcp_servers).await;
-  let tools = if include_desktop_tools {
+  let mut tools = if include_desktop_tools {
     crate::mcp_bridge::build_openai_tool_schemas_with_mcp(&desktop_tool_schemas(), &mcp_schemas)
   } else {
     mcp_schemas.clone()
   };
+  if !extra_tool_schemas.is_empty() {
+    tools.extend(extra_tool_schemas.iter().cloned());
+  }
 
   let mut mcp_server_summary_map: std::collections::BTreeMap<String, usize> =
     std::collections::BTreeMap::new();
@@ -677,6 +940,11 @@ where
   } else {
     system_prompt.trim()
   };
+  let extra_note_suffix = extra_system_note
+    .map(str::trim)
+    .filter(|s| !s.is_empty())
+    .map(|s| format!("\n\n{s}"))
+    .unwrap_or_default();
   let full_sys = if include_desktop_tools {
     format!(
       "{base_sys}\n\n当前操作系统：{os_label}。\n\
@@ -687,12 +955,12 @@ where
       4. 查找网页文档、下载链接或搜索信息优先调用 desktop_browser（完全后台不弹窗）；目录浏览与文件读写优先使用 desktop_file，仅在必要时使用与 {os_label} 匹配的 desktop_shell 命令。\n\
       5. 严禁通过截屏、鼠标或键盘去操作「Sharky」自身聊天窗口！当用户（包含手机端远程对话）要求把电脑上的本地文件、压缩包或图片发回给用户时，直接调用 desktop_send_file(path=\"...\") 原生工具即可，系统会自动把该文件/图片作为消息附件回传到当前对话（并自动加密同步至手机端）。\n\
       6. 用户在当前聊天消息中发出的指令和附带的 [本地附件文件路径] 均已获得明确授权；不要仅因截图中看到Sharky自身窗口而向用户重复确认。仅当要把文件发送到**微信等第三方软件**时，才使用 desktop_clipboard / desktop_open / 快捷键粘贴发送。\n\
-      7. 每次仅执行必要动作，完成后直接给出最终结果，不要复述工具调用轨迹。{mcp_summary_note}"
+      7. 每次仅执行必要动作，完成后直接给出最终结果，不要复述工具调用轨迹。{mcp_summary_note}{extra_note_suffix}"
     )
   } else {
     format!(
-      "{base_sys}\n\n当前操作系统：{os_label}。{mcp_summary_note}\n\
-      每次仅执行必要的 MCP 工具调用，完成后直接给出清晰结果，不要复述多余调用轨迹。"
+      "{base_sys}\n\n当前操作系统：{os_label}。{mcp_summary_note}{extra_note_suffix}\n\
+      每次仅执行必要的工具调用，完成后直接给出清晰结果，不要复述多余调用轨迹。"
     )
   };
 
@@ -787,17 +1055,40 @@ where
       }
     }
     let body_bytes = serde_json::to_vec(&body).map_err(|e| format!("序列化请求失败: {e}"))?;
-    let mut req = client
-      .post(&endpoint)
-      .header(reqwest::header::CONTENT_TYPE, "application/json")
-      .body(body_bytes);
-    if !agent.api_key.trim().is_empty() {
-      req = req.bearer_auth(agent.api_key.trim());
-    }
-    let resp = req
-      .send()
-      .await
-      .map_err(|e| format!("请求模型 API 失败: {e}"))?;
+    let build_step_req = |cli: &reqwest::Client| {
+      let mut req = cli
+        .post(&endpoint)
+        .header(reqwest::header::CONTENT_TYPE, "application/json")
+        .body(body_bytes.clone());
+      if !agent.api_key.trim().is_empty() {
+        req = req.bearer_auth(agent.api_key.trim());
+      }
+      req
+    };
+    let resp = match build_step_req(&client).send().await {
+      Ok(r) => r,
+      Err(first_err) if crate::protocol_client::is_pre_send_connect_or_tls_error(&first_err) => {
+        let fresh_cli = crate::platform::new_reqwest_client_builder_with_alpn(true)
+          .http1_only()
+          .tcp_nodelay(true)
+          .pool_max_idle_per_host(0)
+          .connect_timeout(Duration::from_secs(15))
+          .timeout(Duration::from_secs(120))
+          .build()
+          .map_err(|e| format!("初始化 HTTP/1.1 API 客户端失败: {e}"))?;
+        client = fresh_cli;
+        build_step_req(&client)
+          .send()
+          .await
+          .map_err(|e| format!("请求模型 API 失败: {}", crate::protocol_client::format_reqwest_error(&e)))?
+      }
+      Err(e) => {
+        return Err(format!(
+          "请求模型 API 失败: {}",
+          crate::protocol_client::format_reqwest_error(&e)
+        ));
+      }
+    };
     let status = resp.status();
     let raw_json = resp
       .text()
@@ -880,13 +1171,23 @@ where
         .unwrap_or("{}");
       let args_val: Value = serde_json::from_str(raw_args).unwrap_or_else(|_| serde_json::json!({}));
 
-      let mcp_binding = mcp_bindings.get(&tool_name).cloned();
-      let risk = if mcp_binding.is_some() {
+      let is_extra_tool = on_extra_tool.is_some()
+        && crate::mcp_bridge::is_brain_orchestration_tool(&tool_name);
+      let mcp_binding = if is_extra_tool {
+        None
+      } else {
+        mcp_bindings.get(&tool_name).cloned()
+      };
+      let risk = if is_extra_tool {
+        DesktopToolRisk::ReadOnly
+      } else if mcp_binding.is_some() {
         DesktopToolRisk::Gui
       } else {
         classify_tool_risk(&tool_name, &args_val)
       };
-      let summary = if let Some(ref b) = mcp_binding {
+      let summary = if is_extra_tool {
+        crate::mcp_bridge::summarize_brain_orchestration_tool(&tool_name, &args_val)
+      } else if let Some(ref b) = mcp_binding {
         format!("MCP 工具 [{}]：{}", b.server.name, b.remote_name)
       } else {
         summarize_tool_call(&tool_name, &args_val)
@@ -987,21 +1288,23 @@ where
         continue;
       }
 
-      let call_sig = format!("{tool_name}::{args_val}");
-      if last_call_sig.as_deref() == Some(call_sig.as_str()) {
-        repeat_count += 1;
-      } else {
-        last_call_sig = Some(call_sig);
-        repeat_count = 1;
-      }
-      if repeat_count >= 4 {
-        return Ok(format!(
-          "{}\n\n检测到连续 4 次重复调用同一动作（{}），已自动熔断防止死循环，请检查目标窗口状态或给出进一步指示。",
-          trace_log.join("\n"),
-          compact_summary
-        )
-        .trim()
-        .to_string());
+      if tool_name != "diehao_get_task" {
+        let call_sig = format!("{tool_name}::{args_val}");
+        if last_call_sig.as_deref() == Some(call_sig.as_str()) {
+          repeat_count += 1;
+        } else {
+          last_call_sig = Some(call_sig);
+          repeat_count = 1;
+        }
+        if repeat_count >= 4 {
+          return Ok(format!(
+            "{}\n\n检测到连续 4 次重复调用同一动作（{}），已自动熔断防止死循环，请检查目标窗口状态或给出进一步指示。",
+            trace_log.join("\n"),
+            compact_summary
+          )
+          .trim()
+          .to_string());
+        }
       }
 
       let step_lbl = format_step_label(step, current_limit);
@@ -1011,7 +1314,19 @@ where
         compact_summary.clone(),
         format!("{loop_action_prefix}（{step_lbl}）：{compact_summary}"),
       );
-      let exec_res = if let Some(ref b) = mcp_binding {
+      let exec_res = if is_extra_tool {
+        if let Some(ref mut cb) = on_extra_tool {
+          cb(tool_name.clone(), args_val.clone())
+            .await
+            .map(|text| crate::desktop_tools::DesktopToolOutput {
+              text,
+              screenshot_jpeg_b64: None,
+              outbound_file: None,
+            })
+        } else {
+          Err("未挂载内置大脑调度执行器".to_string())
+        }
+      } else if let Some(ref b) = mcp_binding {
         mcp_pool
           .call_tool(b, args_val.clone())
           .await
@@ -1021,7 +1336,13 @@ where
             outbound_file: None,
           })
       } else if include_desktop_tools {
-        execute_desktop_tool(&tool_name, &args_val, settings).await
+        crate::desktop_tools::execute_desktop_tool_with_caller(
+          &tool_name,
+          &args_val,
+          settings,
+          Some("群聊成员"),
+        )
+        .await
       } else {
         Err("当前未开启桌面控制，仅允许调用已接入的 MCP 扩展工具。".to_string())
       };
@@ -1233,6 +1554,19 @@ enum CliStreamEvent {
 pub async fn execute_local_cli_turn<F>(
   agent: &ExternalAgentRecord,
   full_prompt: &str,
+  on_progress: F,
+) -> Result<String, String>
+where
+  F: FnMut(String),
+{
+  execute_local_cli_turn_cancellable(agent, full_prompt, None, on_progress).await
+}
+
+#[cfg(desktop)]
+pub async fn execute_local_cli_turn_cancellable<F>(
+  agent: &ExternalAgentRecord,
+  full_prompt: &str,
+  mut stop_rx: Option<tokio::sync::watch::Receiver<u64>>,
   mut on_progress: F,
 ) -> Result<String, String>
 where
@@ -1356,15 +1690,28 @@ where
   let mut last_emit = Instant::now()
     .checked_sub(Duration::from_secs(1))
     .unwrap_or_else(Instant::now);
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+  let max_deadline = tokio::time::Instant::now() + Duration::from_secs(600);
+  let idle_limit = Duration::from_secs(90);
 
   loop {
-    let remain = deadline.saturating_duration_since(tokio::time::Instant::now());
+    let remain = max_deadline.saturating_duration_since(tokio::time::Instant::now());
     if remain.is_zero() {
       let _ = kill_tx.send(());
-      return Err("本地 CLI 执行超时（120 秒）".to_string());
+      return Err("本地 CLI 执行超时（10 分钟总上限）".to_string());
     }
-    match tokio::time::timeout(remain, rx.recv()).await {
+    let wait_dur = remain.min(idle_limit);
+    let evt = if let Some(srx) = stop_rx.as_mut() {
+      tokio::select! {
+        _ = srx.changed() => {
+          let _ = kill_tx.send(());
+          return Err("已手动停止接力".to_string());
+        }
+        res = tokio::time::timeout(wait_dur, rx.recv()) => res,
+      }
+    } else {
+      tokio::time::timeout(wait_dur, rx.recv()).await
+    };
+    match evt {
       Ok(Some(CliStreamEvent::Stdout(chunk))) => {
         stdout_acc.push_str(&chunk);
         if last_emit.elapsed() >= Duration::from_millis(180) && !stdout_acc.trim().is_empty() {
@@ -1383,7 +1730,7 @@ where
       Ok(None) => break,
       Err(_) => {
         let _ = kill_tx.send(());
-        return Err("本地 CLI 执行超时（120 秒）".to_string());
+        return Err("本地 CLI 执行空闲超时（90 秒无输出）".to_string());
       }
     }
   }
@@ -1474,6 +1821,7 @@ mod tests {
       false,
       false,
       None,
+      None,
     );
     assert!(bad_url.is_err());
 
@@ -1490,6 +1838,7 @@ mod tests {
       "ollama",
       true,
       true,
+      None,
       None,
     )
     .expect("localhost http should succeed");
@@ -1518,6 +1867,7 @@ mod tests {
       "",
       false,
       false,
+      None,
       None,
     )
     .expect("cli agent should succeed");
@@ -1559,5 +1909,74 @@ mod tests {
     );
     assert!(messages[3]["content"].is_array());
     assert!(messages[4]["content"].is_array());
+  }
+
+  #[test]
+  fn build_openai_user_content_routes_attachments_by_sniffed_bytes() {
+    use base64::Engine as _;
+    let mk = |name: &str, mime: &str, bytes: &[u8]| crate::protocol_client::DirectUploadAttachment {
+      name: name.to_string(),
+      mime_type: mime.to_string(),
+      data_base64: base64::engine::general_purpose::STANDARD.encode(bytes),
+      size: bytes.len(),
+      local_path: None,
+      extracted_text: None,
+    };
+
+    let pdf_out = super::build_openai_user_content(
+      "汇总",
+      &[mk("blob", "application/octet-stream", b"%PDF-1.7\n1 0 obj\n<<>>\nendobj\n")],
+    );
+    assert_eq!(pdf_out[1]["type"].as_str(), Some("file"));
+    assert_eq!(pdf_out[1]["file"]["filename"].as_str(), Some("blob.pdf"));
+    assert!(pdf_out[1]["file"]["file_data"]
+      .as_str()
+      .unwrap()
+      .starts_with("data:application/pdf;base64,"));
+
+    let png_out = super::build_openai_user_content(
+      "看图",
+      &[mk("img_blob", "application/octet-stream", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")],
+    );
+    assert_eq!(png_out[1]["type"].as_str(), Some("image_url"));
+    assert!(png_out[1]["image_url"]["url"]
+      .as_str()
+      .unwrap()
+      .starts_with("data:image/png;base64,"));
+
+    let md_out = super::build_openai_user_content(
+      "阅读",
+      &[mk("notes_blob", "application/octet-stream", "# 计划\n完成修复".as_bytes())],
+    );
+    assert_eq!(md_out[1]["type"].as_str(), Some("text"));
+    assert!(md_out[1]["text"].as_str().unwrap().contains("完成修复"));
+
+    let fake_pdf_out = super::build_openai_user_content(
+      "阅读",
+      &[mk("fake.pdf", "application/pdf", "# 其实是Markdown".as_bytes())],
+    );
+    assert_eq!(fake_pdf_out[1]["type"].as_str(), Some("text"));
+    assert!(fake_pdf_out[1]["text"].as_str().unwrap().contains("其实是Markdown"));
+
+    let mp3_out = super::build_openai_user_content(
+      "检查",
+      &[mk("clip.mp3", "application/octet-stream", b"ID3\x03\x00\x00\x00\x00\x00\x00")],
+    );
+    assert_eq!(mp3_out[1]["type"].as_str(), Some("text"));
+    assert!(mp3_out[1]["text"].as_str().unwrap().contains("audio/mpeg"));
+
+    let bin_out = super::build_openai_user_content(
+      "检查",
+      &[mk("data.bin", "application/octet-stream", &[0x00, 0x01, 0x02, 0xFF])],
+    );
+    assert_eq!(bin_out[1]["type"].as_str(), Some("text"));
+    assert!(bin_out[1]["text"].as_str().unwrap().contains("application/octet-stream"));
+
+    let svg_out = super::build_openai_user_content(
+      "检查",
+      &[mk("icon.svg", "image/svg+xml", b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>")],
+    );
+    assert_eq!(svg_out[1]["type"].as_str(), Some("text"));
+    assert!(svg_out[1]["text"].as_str().unwrap().contains("<svg"));
   }
 }

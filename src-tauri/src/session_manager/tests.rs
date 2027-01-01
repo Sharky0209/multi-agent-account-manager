@@ -6,10 +6,14 @@
       provider_id,
       uuid: uuid.to_string(),
       alias: alias.to_string(),
+      account_email: None,
+      group_name: None,
       created_at_ms: 1,
       auto_alias: false,
       proxy_url: None,
       proxy_via_relay: false,
+      proxy_relay_url: None,
+      proxy_skip_system_proxy: false,
       proxy_pool_id: None,
       proxy_pool_node_id: None,
       proxy_session_nonce: None,
@@ -26,6 +30,12 @@
       lightweight_chat: false,
       cue_agents: Vec::new(),
       active_cue_agent_uid: None,
+      video_quota_cooldown_until_ms: None,
+      video_quota_cooldown_kind: None,
+      video_quota_cooldown_reason: None,
+      video_quota_streak: 0,
+      video_completed_timestamps_ms: Vec::new(),
+      video_observed_daily_cap: None,
     }
   }
 
@@ -252,6 +262,34 @@
     );
   }
 
+  #[test]
+  fn muse_connector_oauth_url_detection() {
+    for allowed in [
+      "https://api.notion.com/v1/oauth/authorize?client_id=abc&redirect_uri=https://muse.ai/cb&response_type=code",
+      "https://github.com/login/oauth/authorize?client_id=123&scope=repo",
+      "https://github.com/apps/meta-muse/installations/new?state=xyz",
+      "https://github.com/login?return_to=%2Fapps%2Fmeta-muse%2Finstallations%2Fnew",
+      "https://github.com/settings/installations/12345",
+      "https://github.com/sessions/two-factor/app",
+      "https://slack.com/oauth/v2/authorize?client_id=456&state=xyz",
+      "https://login.microsoftonline.com/common/oauth2/v2.0/authorize?client_id=789&response_type=code&redirect_uri=https://muse.ai/cb",
+      "https://connect.pipedream.com/oauth/start?token=t1",
+      "https://example.com/custom?response_type=code&redirect_uri=https://muse.ai/callback",
+    ] {
+      let u = Url::parse(allowed).unwrap();
+      assert!(SessionManager::is_muse_connector_oauth_url(&u), "expected allow: {allowed}");
+    }
+    for rejected in [
+      "http://github.com/login/oauth/authorize?client_id=123",
+      "https://accounts.google.com/o/oauth2/v2/auth?client_id=123&redirect_uri=https://muse.ai/cb",
+      "https://github.com/user/repo",
+      "https://example.com/post/hello-world",
+    ] {
+      let u = Url::parse(rejected).unwrap();
+      assert!(!SessionManager::is_muse_connector_oauth_url(&u), "expected reject: {rejected}");
+    }
+  }
+
   #[tokio::test]
   async fn group_chat_eligibility_and_member_validation() {
     let temp_dir = std::env::temp_dir().join(format!("maam-group-test-{}", Uuid::new_v4()));
@@ -472,6 +510,7 @@
         cue_agent_uid: None,
         work_note: "个人长期工作笔记：优先核对锁顺序".to_string(),
         work_note_updated_at_ms: 100,
+        muse_session_mode: None,
       }],
       workflow_mode: GroupWorkflowMode::Parallel,
       max_relay_hops: 2,
@@ -484,6 +523,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
       messages: vec![
         GroupChatMessage {
           id: "msg-old-removed".to_string(),
@@ -660,6 +700,7 @@
       cue_agent_uid: None,
       work_note: String::new(),
       work_note_updated_at_ms: 0,
+      muse_session_mode: None,
     }];
     mgr
       .update_group_knowledge(
@@ -667,6 +708,7 @@
         "新上下文：已通过压力测试".to_string(),
         new_skill,
         new_roles,
+        None,
       )
       .await
       .unwrap();
@@ -738,6 +780,7 @@
         Some("deepseek".to_string()),
         Some(false),
         Some(false),
+        None,
       )
       .await
       .expect("create api agent");
@@ -754,6 +797,7 @@
         String::new(),
         "claude".to_string(),
         vec!["-p".to_string()],
+        None,
         None,
         None,
         None,
@@ -846,6 +890,7 @@
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        muse_session_mode: None,
       });
     }
 
@@ -1010,6 +1055,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -1143,6 +1189,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
     });
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
 
@@ -1278,6 +1325,7 @@
         task_cards: Vec::new(),
         relay_templates: Vec::new(),
         automation: Default::default(),
+        muse_session_mode: None,
       }],
       external_agents: Vec::new(),
       cue_direct_chats: Vec::new(),
@@ -1311,6 +1359,7 @@
         watcher_running: false,
         probe_notify: Arc::new(tokio::sync::Notify::new()),
         last_used_ms: 1,
+        proxy_timeout_deadline_ms: 0,
         alive_flag: Arc::new(AtomicBool::new(true)),
         suspended: Arc::new(AtomicBool::new(false)),
       },
@@ -1466,6 +1515,7 @@
         watcher_running: false,
         probe_notify: Arc::new(tokio::sync::Notify::new()),
         last_used_ms: 1,
+        proxy_timeout_deadline_ms: 0,
         alive_flag: Arc::new(AtomicBool::new(true)),
         suspended: Arc::new(AtomicBool::new(false)),
       },
@@ -1529,15 +1579,34 @@
     assert_eq!(locked.store.accounts[0].alias, "alice@gmail.com");
     assert!(!locked.store.accounts[0].auto_alias);
 
-    // 4. Logout on a soft-fallback placeholder reverts "已登录账号" -> "待登录账号".
+    // 4. Logout on a soft-fallback placeholder reverts "已登录账号" -> "待登录账号",
+    // preserves quota snapshot, clears cookie expiry, and notifies if active.
     locked.store.accounts[0].alias = "已登录账号".to_string();
     locked.store.accounts[0].auto_alias = true;
+    locked.store.accounts[0].quota_text = Some("已使用 7%".to_string());
+    locked.store.accounts[0].quota_percent = Some(93);
+    locked.store.accounts[0].cookie_expires_at_ms = Some(1_900_000_000_000);
+    locked.store.accounts[0].cookie_session_only = true;
+    locked.active_slot = Some(ActiveSessionSlot {
+      account_key: key.clone(),
+      view_instance_id: vid,
+      switch_seq: 9,
+      committed: true,
+    });
     let snap_out = SessionManager::apply_logged_out_state_locked(&mut locked, &key, vid)
       .expect("logout should emit snapshot");
     let out_acc = &snap_out.accounts[0];
     assert_eq!(out_acc.auth_state, AuthState::LoggedOut);
     assert_eq!(out_acc.alias, "待登录账号");
     assert!(out_acc.auto_alias);
+    assert_eq!(out_acc.quota_text.as_deref(), Some("已使用 7%"));
+    assert_eq!(out_acc.quota_percent, Some(93));
+    assert_eq!(out_acc.cookie_expires_at_ms, None);
+    assert!(!out_acc.cookie_session_only);
+    assert!(snap_out
+      .notice
+      .as_deref()
+      .is_some_and(|n| n.contains("登录态已失效")));
 
     drop(locked);
     let _ = std::fs::remove_dir_all(&temp_dir);
@@ -1678,6 +1747,7 @@
         watcher_running: false,
         probe_notify: Arc::new(tokio::sync::Notify::new()),
         last_used_ms: 1,
+        proxy_timeout_deadline_ms: 0,
         alive_flag: Arc::new(AtomicBool::new(true)),
         suspended: Arc::new(AtomicBool::new(false)),
       },
@@ -1781,6 +1851,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
     });
 
     let eligible = SessionManager::collect_group_eligible_members_locked(&locked, 0);
@@ -1890,6 +1961,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
     });
 
     // 撤销 append 恢复原文
@@ -1986,6 +2058,10 @@
       "Allow Muse to share information with upload.gofile.io?",
       "upload.gofile.io への情報共有を Muse に許可しますか？",
       "Izinkan Muse membagikan informasi dengan upload.gofile.io?",
+      "Allow Muse to remove unused import",
+      "Allow Muse to subscribe to SSE stream",
+      "Allow Muse to read docs about password hashing",
+      "允许访问包含删除说明的页面",
     ] {
       let req = make_req(summary, Some("tool_consent | upload_file"), false);
       assert_eq!(
@@ -2049,6 +2125,24 @@
     assert_eq!(
       pick_protocol_auto_approve_decision(&ProviderId::muse(), &perm_req).as_deref(),
       Some("allow_always")
+    );
+  }
+
+  #[test]
+  fn auto_approve_watcher_handles_muse_review_banner_safely() {
+    let js = webview_scripts::WEBVIEW_AUTO_APPROVE_WATCHER_JS;
+    assert!(js.contains("MUSE_REVIEW_BANNER_RE"));
+    assert!(js.contains("MUSE_REVIEW_BTN_RE"));
+    assert!(js.contains("window.__maamMuseReviewBannerInfo"));
+    assert!(js.contains("window.__maamClickMuseReviewBannerIfSafe"));
+    assert!(js.contains("const onMuse = isMuseHost(host);"));
+    assert!(
+      js.contains("hasReject && promptMatched && txt.length < 1400 && boxBtns.length <= 10"),
+      "expected strict onMuse approval guard"
+    );
+    assert!(
+      !js.contains("host === 'muse.ai' ||\n              host.endsWith('.muse.ai') ||\n              host === 'museai.com' ||\n              host.endsWith('.museai.com')\n            ) {\n              return targets;"),
+      "expected blanket muse.ai early return to be removed"
     );
   }
 
@@ -2217,6 +2311,7 @@
       task_cards: Vec::new(),
       relay_templates: Vec::new(),
       automation: Default::default(),
+      muse_session_mode: None,
       messages: vec![
         GroupChatMessage {
           id: "u1".to_string(),
@@ -2682,6 +2777,13 @@
       assert!(IDENTITY_PROBE_JS.contains("__maamEmailScanAt"));
     }
     assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("__maamSyncAutoApproveWatcher"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("AUTH_PAGE_HOST_RE"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("data-hatch-status-panel-card"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("aria-pressed"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("visibleDialogs"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("EMPTY_PANEL_RE"));
+    assert!(WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("COOKIE_BANNER_RE"));
+    assert!(!WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("class*=\"consent\""));
     assert!(!WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("querySelectorAll('*')"));
     assert!(!WEBVIEW_AUTO_APPROVE_WATCHER_JS.contains("'style'"));
   }
@@ -2760,4 +2862,805 @@
     assert!(next.contains("前序成员"));
     assert!(next.contains("已完成接口草案"));
     assert!(next.contains("不要只复述前序内容"));
+  }
+
+  #[test]
+  fn group_effective_muse_session_mode_respects_default_and_override() {
+    let m1 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "11111111-1111-4111-8111-111111111111".to_string(),
+    };
+    let m2 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "22222222-2222-4222-8222-222222222222".to_string(),
+    };
+    let mut group = GroupChatRecord {
+      id: "g-muse-mode".to_string(),
+      name: "Muse 模式测试".to_string(),
+      members: vec![m1.clone(), m2.clone()],
+      created_at_ms: 1,
+      messages: Vec::new(),
+      shared_context: String::new(),
+      shared_skills: Vec::new(),
+      member_roles: Vec::new(),
+      workflow_mode: GroupWorkflowMode::Parallel,
+      max_relay_hops: 2,
+      commander: None,
+      thread_bindings: Vec::new(),
+      cross_member_context: true,
+      allow_relay_return: true,
+      max_revisits_per_member: 3,
+      task_cards: Vec::new(),
+      relay_templates: Vec::new(),
+      automation: Default::default(),
+      muse_session_mode: None,
+    };
+    assert_eq!(group.effective_muse_session_mode(&m1), "side_chat");
+    assert_eq!(group.effective_muse_session_mode(&m2), "side_chat");
+
+    group.muse_session_mode = Some("main".to_string());
+    assert_eq!(group.effective_muse_session_mode(&m1), "main");
+    assert_eq!(group.effective_muse_session_mode(&m2), "main");
+
+    group.member_roles.push(GroupMemberRole {
+      member: m2.clone(),
+      role: String::new(),
+      cue_agent_uid: None,
+      work_note: String::new(),
+      work_note_updated_at_ms: 0,
+      muse_session_mode: Some("side_chat".to_string()),
+    });
+    assert_eq!(group.effective_muse_session_mode(&m1), "main");
+    assert_eq!(group.effective_muse_session_mode(&m2), "side_chat");
+
+    group.muse_session_mode = Some("side_chat".to_string());
+    group.member_roles[0].muse_session_mode = Some("main".to_string());
+    assert_eq!(group.effective_muse_session_mode(&m1), "side_chat");
+    assert_eq!(group.effective_muse_session_mode(&m2), "main");
+  }
+
+  #[test]
+  fn expand_proxy_pool_entries_accepts_vless_and_http_mixed() {
+    let vless = "vless://11111111-1111-4111-8111-111111111111@1.2.3.4:443?encryption=none&security=tls#US-01";
+    let http = "http://user:pass@127.0.0.1:7890";
+    let res = SessionManager::expand_proxy_pool_entries(&[
+      vless.to_string(),
+      http.to_string(),
+      vless.to_string(),
+    ])
+    .expect("mixed proxy entries should pass");
+    assert_eq!(res.len(), 2);
+    assert_eq!(res[0], vless);
+    assert_eq!(res[1], http);
+  }
+
+  #[tokio::test]
+  async fn account_group_batch_rename_and_dissolve() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-acc-group-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let store_path = temp_dir.join("accounts.json");
+
+    let m1 = "00000000-0000-4000-8000-000000000101";
+    let m2 = "00000000-0000-4000-8000-000000000102";
+    let c1 = "00000000-0000-4000-8000-000000000103";
+    let initial = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![
+        make_test_account(ProviderId::muse(), m1, "M1"),
+        make_test_account(ProviderId::muse(), m2, "M2"),
+        make_test_account(ProviderId::cue(), c1, "C1"),
+      ],
+      last_committed: None,
+      pending_cleanup: Vec::new(),
+      group_chats: Vec::new(),
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      proxy_pools: Vec::new(),
+      custom_providers: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings: AppSettings::default(),
+    };
+    save_store_atomic(&store_path, &initial).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+
+    let keys = vec![
+      AccountKey {
+        provider_id: ProviderId::muse(),
+        uuid: m1.to_string(),
+      },
+      AccountKey {
+        provider_id: ProviderId::cue(),
+        uuid: c1.to_string(),
+      },
+    ];
+    let snap = mgr
+      .batch_set_account_group(&keys, Some("  工作组  "))
+      .await
+      .expect("batch set group");
+    assert_eq!(snap.accounts[0].group_name.as_deref(), Some("工作组"));
+    assert_eq!(snap.accounts[1].group_name, None);
+    assert_eq!(snap.accounts[2].group_name.as_deref(), Some("工作组"));
+
+    let snap = mgr
+      .rename_account_group("工作组", Some("主力组"), Some("muse"))
+      .await
+      .expect("provider scoped rename");
+    assert_eq!(snap.accounts[0].group_name.as_deref(), Some("主力组"));
+    assert_eq!(snap.accounts[2].group_name.as_deref(), Some("工作组"));
+
+    let snap = mgr
+      .rename_account_group("主力组", None, None)
+      .await
+      .expect("dissolve group");
+    assert_eq!(snap.accounts.len(), 3);
+    assert_eq!(snap.accounts[0].group_name, None);
+
+    let snap = mgr
+      .batch_set_account_group(&[keys[1].clone()], Some("   "))
+      .await
+      .expect("clear group");
+    assert_eq!(snap.accounts[2].group_name, None);
+    assert_eq!(snap.accounts.len(), 3);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn remove_accounts_from_store_cleans_accounts_groups_and_direct_chats() {
+    let m1 = "00000000-0000-4000-8000-000000000201";
+    let m2 = "00000000-0000-4000-8000-000000000202";
+    let c1 = "00000000-0000-4000-8000-000000000203";
+    let k_m1 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: m1.to_string(),
+    };
+    let k_m2 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: m2.to_string(),
+    };
+    let k_c1 = AccountKey {
+      provider_id: ProviderId::cue(),
+      uuid: c1.to_string(),
+    };
+    let mut store = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![
+        make_test_account(ProviderId::muse(), m1, "M1"),
+        make_test_account(ProviderId::muse(), m2, "M2"),
+        make_test_account(ProviderId::cue(), c1, "C1"),
+      ],
+      last_committed: Some(k_m1.clone()),
+      pending_cleanup: Vec::new(),
+      group_chats: vec![GroupChatRecord {
+        id: "g1".to_string(),
+        name: "G1".to_string(),
+        created_at_ms: 1,
+        workflow_mode: GroupWorkflowMode::Parallel,
+        max_relay_hops: 2,
+        cross_member_context: true,
+        allow_relay_return: true,
+        max_revisits_per_member: 3,
+        members: vec![k_m1.clone(), k_c1.clone(), k_m2.clone()],
+        commander: Some(k_m1.clone()),
+        member_roles: vec![
+          GroupMemberRole {
+            member: k_m1.clone(),
+            role: "r1".to_string(),
+            cue_agent_uid: None,
+            work_note: String::new(),
+            work_note_updated_at_ms: 0,
+            muse_session_mode: None,
+          },
+          GroupMemberRole {
+            member: k_m2.clone(),
+            role: "r2".to_string(),
+            cue_agent_uid: None,
+            work_note: String::new(),
+            work_note_updated_at_ms: 0,
+            muse_session_mode: None,
+          },
+        ],
+        shared_context: String::new(),
+        shared_skills: Vec::new(),
+        thread_bindings: vec![
+          GroupThreadBinding {
+            member: k_c1.clone(),
+            thread_url: "https://example.com/t1".to_string(),
+            updated_at_ms: 1,
+          },
+          GroupThreadBinding {
+            member: k_m2.clone(),
+            thread_url: "https://example.com/t2".to_string(),
+            updated_at_ms: 1,
+          },
+        ],
+        messages: Vec::new(),
+        task_cards: Vec::new(),
+        relay_templates: Vec::new(),
+        automation: Default::default(),
+        muse_session_mode: None,
+      }],
+      external_agents: Vec::new(),
+      cue_direct_chats: vec![
+        CueDirectChatRecord {
+          provider_id: Some(ProviderId::cue()),
+          account_uuid: c1.to_string(),
+          thread_url: None,
+          last_remote_event_id: None,
+          active_topic_id: None,
+          active_topic_title: None,
+          archived_topics: Vec::new(),
+          messages: Vec::new(),
+        },
+        CueDirectChatRecord {
+          provider_id: Some(ProviderId::muse()),
+          account_uuid: m2.to_string(),
+          thread_url: None,
+          last_remote_event_id: None,
+          active_topic_id: None,
+          active_topic_title: None,
+          archived_topics: Vec::new(),
+          messages: Vec::new(),
+        },
+      ],
+      proxy_pools: Vec::new(),
+      custom_providers: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings: AppSettings::default(),
+    };
+    let remove_set: HashSet<AccountKey> = [k_m1.clone(), k_c1.clone()].into_iter().collect();
+    let removed = SessionManager::remove_accounts_from_store(&mut store, &remove_set);
+    assert_eq!(removed.len(), 2);
+    assert_eq!(store.accounts.len(), 1);
+    assert_eq!(store.accounts[0].uuid, m2);
+    assert!(store.last_committed.is_none());
+    assert_eq!(store.pending_cleanup.len(), 2);
+    assert_eq!(store.cue_direct_chats.len(), 1);
+    assert_eq!(store.cue_direct_chats[0].account_uuid, m2);
+    let grp = &store.group_chats[0];
+    assert_eq!(grp.members, vec![k_m2.clone()]);
+    assert_eq!(grp.commander, Some(k_m2.clone()));
+    assert_eq!(grp.member_roles.len(), 1);
+    assert_eq!(grp.thread_bindings.len(), 1);
+  }
+
+  #[tokio::test]
+  async fn muse_video_cooldown_and_group_fallback_selection() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-muse-vid-sw-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let store_path = temp_dir.join("accounts.json");
+
+    let u1 = "00000000-0000-4000-8000-000000000101";
+    let u2 = "00000000-0000-4000-8000-000000000102";
+    let u3 = "00000000-0000-4000-8000-000000000103";
+    let u4 = "00000000-0000-4000-8000-000000000104";
+
+    let mut a1 = make_test_account(ProviderId::muse(), u1, "m1");
+    a1.auth_state = AuthState::Authenticated;
+    a1.group_name = Some("视频池".to_string());
+    a1.quota_percent = Some(90);
+
+    let mut a2 = make_test_account(ProviderId::muse(), u2, "m2");
+    a2.auth_state = AuthState::Authenticated;
+    a2.group_name = Some("视频池".to_string());
+    a2.quota_percent = Some(60);
+
+    let mut a3 = make_test_account(ProviderId::muse(), u3, "m3");
+    a3.auth_state = AuthState::Authenticated;
+    a3.group_name = Some("视频池".to_string());
+    a3.quota_percent = Some(95);
+    a3.video_quota_cooldown_until_ms = Some(now_ms() + 60_000);
+
+    let mut a4 = make_test_account(ProviderId::muse(), u4, "m4");
+    a4.auth_state = AuthState::Authenticated;
+    a4.group_name = Some("备用组".to_string());
+    a4.quota_percent = Some(80);
+
+    let mut settings = AppSettings::default();
+    assert!(!settings.muse_direct_include_history);
+    settings.muse_video_auto_switch_enabled = true;
+    settings.muse_video_switch_scope = "same_group".to_string();
+
+    let store = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![a1, a2, a3, a4],
+      last_committed: None,
+      pending_cleanup: Vec::new(),
+      group_chats: Vec::new(),
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      custom_providers: Vec::new(),
+      proxy_pools: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings,
+    };
+    save_store_atomic(&store_path, &store).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+
+    let excluded = HashSet::from([u1.to_string()]);
+    let same = mgr.pick_next_muse_video_fallback(u1, &excluded, true).await;
+    assert_eq!(same.as_ref().map(|(_, a)| a.as_str()), Some("m2"));
+
+    {
+      let mut locked = mgr.inner.lock().await;
+      locked.store.settings.muse_video_switch_scope = "specific_group".to_string();
+      locked.store.settings.muse_video_switch_group = Some("备用组".to_string());
+    }
+    let spec = mgr.pick_next_muse_video_fallback(u1, &excluded, true).await;
+    assert_eq!(spec.as_ref().map(|(_, a)| a.as_str()), Some("m4"));
+
+    {
+      let mut locked = mgr.inner.lock().await;
+      locked.store.settings.muse_video_switch_scope = "all".to_string();
+      locked.store.accounts[2].video_quota_cooldown_until_ms = None;
+    }
+    let all_pick = mgr.pick_next_muse_video_fallback(u1, &excluded, true).await;
+    assert_eq!(all_pick.as_ref().map(|(_, a)| a.as_str()), Some("m3"));
+
+    {
+      let mut locked = mgr.inner.lock().await;
+      locked.store.settings.muse_video_auto_switch_enabled = false;
+    }
+    assert!(mgr.pick_next_muse_video_fallback(u1, &excluded, true).await.is_none());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[tokio::test]
+  async fn muse_video_fallback_prefers_fewer_24h_completions_and_parses_resets() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-vid-24h-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let store_path = temp_dir.join("accounts.json");
+
+    let now = now_ms();
+    let u1 = "00000000-0000-4000-8000-000000000101";
+    let u2 = "00000000-0000-4000-8000-000000000102";
+    let u3 = "00000000-0000-4000-8000-000000000103";
+
+    let mut a1 = make_test_account(ProviderId::muse(), u1, "origin");
+    a1.auth_state = AuthState::Authenticated;
+    let mut a2 = make_test_account(ProviderId::muse(), u2, "busy-high-quota");
+    a2.auth_state = AuthState::Authenticated;
+    a2.quota_percent = Some(95);
+    a2.video_completed_timestamps_ms = vec![now - 3_600_000, now - 1_800_000, now - 600_000];
+    let mut a3 = make_test_account(ProviderId::muse(), u3, "idle-lower-quota");
+    a3.auth_state = AuthState::Authenticated;
+    a3.quota_percent = Some(60);
+    a3.video_completed_timestamps_ms = vec![now - 2 * 86_400_000]; // outside 24h window
+
+    let mut settings = AppSettings::default();
+    assert!(!settings.muse_direct_include_history);
+    settings.muse_video_auto_switch_enabled = true;
+    settings.muse_video_switch_scope = "all".to_string();
+    let store = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![a1, a2, a3],
+      last_committed: None,
+      pending_cleanup: Vec::new(),
+      group_chats: Vec::new(),
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      custom_providers: Vec::new(),
+      proxy_pools: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings,
+    };
+    save_store_atomic(&store_path, &store).unwrap();
+
+    // Verify new fields survive storage round-trip
+    let mut loaded_acc = store.accounts[1].clone();
+    loaded_acc.video_quota_cooldown_kind = Some("weekly".to_string());
+    loaded_acc.video_quota_cooldown_reason = Some("limit reached".to_string());
+    loaded_acc.video_quota_streak = 2;
+    loaded_acc.video_observed_daily_cap = Some(12);
+    let mut roundtrip_store = store.clone();
+    roundtrip_store.accounts[1] = loaded_acc;
+    save_store_atomic(&store_path, &roundtrip_store).unwrap();
+    let reloaded = crate::storage::load_or_migrate_store(&store_path).store;
+    assert_eq!(reloaded.accounts[1].video_quota_cooldown_kind.as_deref(), Some("weekly"));
+    assert_eq!(reloaded.accounts[1].video_quota_cooldown_reason.as_deref(), Some("limit reached"));
+    assert_eq!(reloaded.accounts[1].video_quota_streak, 2);
+    assert_eq!(reloaded.accounts[1].video_observed_daily_cap, Some(12));
+    assert_eq!(reloaded.accounts[1].video_completed_timestamps_ms.len(), 3);
+
+    let mgr = SessionManager::new(temp_dir.clone());
+    let excluded = HashSet::from([u1.to_string()]);
+    let picked = mgr.pick_next_muse_video_fallback(u1, &excluded, true).await;
+    assert_eq!(picked.as_ref().map(|(_, a)| a.as_str()), Some("idle-lower-quota"));
+
+    // Verify helper calculations
+    let (cnt24, oldest24) = super::accounts_proxy::video_24h_stats(
+      &[now - 2 * 86_400_000, now - 3_600_000, now - 600_000],
+      now,
+    );
+    assert_eq!(cnt24, 2);
+    assert_eq!(oldest24, Some(now - 3_600_000));
+
+    let pruned = super::accounts_proxy::prune_video_timestamps(
+      &[now - 8 * 86_400_000, now - 2 * 86_400_000, now + 999_000],
+      now,
+    );
+    assert_eq!(pruned, vec![now - 2 * 86_400_000]);
+
+    let rel = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("约 3 天后重置"), now).unwrap();
+    assert!((rel as i64 - (now + 3 * 86_400_000) as i64).abs() < 2_000);
+    let iso = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("2026-12-31"), now);
+    assert!(iso.is_some());
+    let en = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("Dec 31"), now);
+    assert!(en.is_some());
+    let zh = super::accounts_proxy::parse_muse_weekly_reset_ms(Some("12月31日"), now);
+    assert!(zh.is_some());
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[test]
+  fn cloud_sync_normalize_synced_cookie_specs_sanitizes_and_deduplicates() {
+    let raw = vec![
+      platform::ImportedCookieSpec {
+        name: "bad;name".to_string(),
+        value: "v".to_string(),
+        domain: "example.com".to_string(),
+        path: "/".to_string(),
+        secure: false,
+        http_only: false,
+        same_site: None,
+        max_age_secs: None,
+      },
+      platform::ImportedCookieSpec {
+        name: "bad=name".to_string(),
+        value: "v".to_string(),
+        domain: "example.com".to_string(),
+        path: "/".to_string(),
+        secure: false,
+        http_only: false,
+        same_site: None,
+        max_age_secs: None,
+      },
+      platform::ImportedCookieSpec {
+        name: "bad name".to_string(),
+        value: "v".to_string(),
+        domain: "example.com".to_string(),
+        path: "/".to_string(),
+        secure: false,
+        http_only: false,
+        same_site: None,
+        max_age_secs: None,
+      },
+      platform::ImportedCookieSpec {
+        name: "sid".to_string(),
+        value: "old\r\nvalue\0".to_string(),
+        domain: "EXAMPLE.COM".to_string(),
+        path: "app".to_string(),
+        secure: false,
+        http_only: true,
+        same_site: Some("none".to_string()),
+        max_age_secs: Some(3600),
+      },
+      platform::ImportedCookieSpec {
+        name: "sid".to_string(),
+        value: "new\nval".to_string(),
+        domain: "example.com".to_string(),
+        path: "/".to_string(),
+        secure: false,
+        http_only: true,
+        same_site: Some("NONE".to_string()),
+        max_age_secs: Some(7200),
+      },
+      platform::ImportedCookieSpec {
+        name: "__Secure-tok".to_string(),
+        value: "abc".to_string(),
+        domain: ".example.com".to_string(),
+        path: "/".to_string(),
+        secure: false,
+        http_only: false,
+        same_site: Some("invalid".to_string()),
+        max_age_secs: None,
+      },
+      platform::ImportedCookieSpec {
+        name: "__Host-sess".to_string(),
+        value: "xyz".to_string(),
+        domain: ".Example.COM".to_string(),
+        path: "/sub".to_string(),
+        secure: false,
+        http_only: true,
+        same_site: Some("strict".to_string()),
+        max_age_secs: None,
+      },
+    ];
+
+    let normalized = SessionManager::normalize_synced_cookie_specs(&raw);
+    assert_eq!(normalized.len(), 3);
+
+    let sid = &normalized[0];
+    assert_eq!(sid.name, "sid");
+    assert_eq!(sid.value, "newval");
+    assert_eq!(sid.domain, "example.com");
+    assert_eq!(sid.path, "/");
+    assert!(sid.secure);
+    assert_eq!(sid.same_site.as_deref(), Some("None"));
+    assert_eq!(sid.max_age_secs, Some(7200));
+
+    let sec = &normalized[1];
+    assert_eq!(sec.name, "__Secure-tok");
+    assert!(sec.secure);
+    assert_eq!(sec.same_site, None);
+
+    let host = &normalized[2];
+    assert_eq!(host.name, "__Host-sess");
+    assert_eq!(host.domain, "example.com");
+    assert_eq!(host.path, "/");
+    assert!(host.secure);
+    assert_eq!(host.same_site.as_deref(), Some("Strict"));
+  }
+
+  #[test]
+  fn cloud_sync_deferred_windows_cookies_roundtrip_and_clear() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-deferred-ck-{}", Uuid::new_v4()));
+    let specs = vec![platform::ImportedCookieSpec {
+      name: "session".to_string(),
+      value: "tok123".to_string(),
+      domain: ".example.com".to_string(),
+      path: "/".to_string(),
+      secure: true,
+      http_only: true,
+      same_site: Some("Lax".to_string()),
+      max_age_secs: Some(3600),
+    }];
+    SessionManager::save_deferred_windows_cookies(
+      &temp_dir,
+      &specs,
+      &["example.com".to_string()],
+    )
+    .unwrap();
+    let loaded = SessionManager::load_deferred_windows_cookies(&temp_dir).unwrap();
+    assert_eq!(loaded.specs.len(), 1);
+    assert_eq!(loaded.specs[0].name, "session");
+    assert_eq!(loaded.clear_hosts, vec!["example.com"]);
+
+    SessionManager::clear_deferred_windows_cookies(&temp_dir);
+    assert!(SessionManager::load_deferred_windows_cookies(&temp_dir).is_none());
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[tokio::test]
+  async fn group_stop_notifier_wakes_subscribers_on_bump() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-stop-watch-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let mut rx = mgr.subscribe_group_stop("grp-1");
+    assert_eq!(*rx.borrow(), 0);
+
+    let next = mgr.bump_group_stop_version("grp-1");
+    assert_eq!(next, 1);
+    tokio::time::timeout(std::time::Duration::from_millis(200), rx.changed())
+      .await
+      .expect("stop subscriber should wake immediately")
+      .unwrap();
+    assert_eq!(*rx.borrow(), 1);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[tokio::test]
+  async fn group_parallel_cutoff_excludes_same_round_sibling_reply() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-parallel-cut-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let m1 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "00000000-0000-4000-8000-000000000201".to_string(),
+    };
+    let m2 = AccountKey {
+      provider_id: ProviderId::hark(),
+      uuid: "00000000-0000-4000-8000-000000000202".to_string(),
+    };
+    let mut a1 = make_test_account(m1.provider_id.clone(), &m1.uuid, "Muse号");
+    a1.auth_state = AuthState::Authenticated;
+    let mut a2 = make_test_account(m2.provider_id.clone(), &m2.uuid, "Hark号");
+    a2.auth_state = AuthState::Authenticated;
+    let store = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![a1, a2],
+      last_committed: None,
+      pending_cleanup: Vec::new(),
+      group_chats: vec![GroupChatRecord {
+        id: "grp-par".to_string(),
+        name: "并行测试".to_string(),
+        members: vec![m1.clone(), m2.clone()],
+        created_at_ms: 1,
+        workflow_mode: GroupWorkflowMode::Parallel,
+        max_relay_hops: 2,
+        commander: None,
+        cross_member_context: true,
+        allow_relay_return: false,
+        max_revisits_per_member: 1,
+        shared_context: String::new(),
+        shared_skills: Vec::new(),
+        member_roles: Vec::new(),
+        thread_bindings: Vec::new(),
+        muse_session_mode: None,
+        relay_templates: Vec::new(),
+        task_cards: Vec::new(),
+        automation: Default::default(),
+        messages: vec![
+          GroupChatMessage {
+            id: "u-1".to_string(),
+            role: "user".to_string(),
+            sender: None,
+            sender_name: "用户".to_string(),
+            content: "比较一下方案".to_string(),
+            created_at_ms: 10,
+            status: GroupReplyStatus::Done,
+            error: None,
+            targets: vec![m1.clone(), m2.clone()],
+            stage_label: None,
+            hop_depth: 0,
+            reply_to_id: None,
+            auto_routed_channel: None,
+            media: Vec::new(),
+            note_actions: Vec::new(),
+            pending_approval: None,
+            task: None,
+            remote_id: None,
+          },
+          GroupChatMessage {
+            id: "a-1".to_string(),
+            role: "assistant".to_string(),
+            sender: Some(m1.clone()),
+            sender_name: "Muse号".to_string(),
+            content: "SECRET_SIBLING_REPLY_999".to_string(),
+            created_at_ms: 11,
+            status: GroupReplyStatus::Done,
+            error: None,
+            targets: Vec::new(),
+            stage_label: None,
+            hop_depth: 0,
+            reply_to_id: None,
+            auto_routed_channel: None,
+            media: Vec::new(),
+            note_actions: Vec::new(),
+            pending_approval: None,
+            task: None,
+            remote_id: None,
+          },
+          GroupChatMessage {
+            id: "a-2".to_string(),
+            role: "assistant".to_string(),
+            sender: Some(m2.clone()),
+            sender_name: "Hark号".to_string(),
+            content: String::new(),
+            created_at_ms: 12,
+            status: GroupReplyStatus::Queued,
+            error: None,
+            targets: Vec::new(),
+            stage_label: None,
+            hop_depth: 0,
+            reply_to_id: None,
+            auto_routed_channel: None,
+            media: Vec::new(),
+            note_actions: Vec::new(),
+            pending_approval: None,
+            task: None,
+            remote_id: None,
+          },
+        ],
+      }],
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      proxy_pools: Vec::new(),
+      custom_providers: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings: AppSettings::default(),
+    };
+    save_store_atomic(&temp_dir.join("accounts.json"), &store).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let prompt_res = mgr
+      .build_turn_prompt_for_member("grp-par", &m2, 0, "a-2", "u-1", "比较一下方案", None, 0)
+      .await
+      .expect("should build prompt");
+    assert!(
+      !prompt_res.2.contains("SECRET_SIBLING_REPLY_999"),
+      "parallel sibling reply must not leak into slower member: {}",
+      prompt_res.2
+    );
+    let _ = std::fs::remove_dir_all(&temp_dir);
+  }
+
+  #[tokio::test]
+  async fn group_reconciling_sanitizes_and_search_covers_cold_and_hot() {
+    let temp_dir = std::env::temp_dir().join(format!("maam-grp-search-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let m1 = AccountKey {
+      provider_id: ProviderId::muse(),
+      uuid: "00000000-0000-4000-8000-000000000301".to_string(),
+    };
+    let mut a1 = make_test_account(m1.provider_id.clone(), &m1.uuid, "Muse号");
+    a1.auth_state = AuthState::Authenticated;
+    let mut msgs = Vec::new();
+    for i in 0..135usize {
+      let content = if i == 2 {
+        "COLD_NEEDLE_777 历史消息".to_string()
+      } else if i == 133 {
+        "HOT_NEEDLE_777 热消息".to_string()
+      } else {
+        format!("普通消息 {i}")
+      };
+      msgs.push(GroupChatMessage {
+        id: format!("m-{i}"),
+        role: if i % 2 == 0 { "user".to_string() } else { "assistant".to_string() },
+        sender: (i % 2 == 1).then(|| m1.clone()),
+        sender_name: if i % 2 == 0 { "用户".to_string() } else { "Muse号".to_string() },
+        content,
+        created_at_ms: 1000 + i as u64,
+        status: if i == 134 { GroupReplyStatus::Reconciling } else { GroupReplyStatus::Done },
+        error: None,
+        targets: Vec::new(),
+        stage_label: None,
+        hop_depth: 0,
+        reply_to_id: None,
+        auto_routed_channel: None,
+        media: Vec::new(),
+        note_actions: Vec::new(),
+        pending_approval: None,
+        task: None,
+        remote_id: None,
+      });
+    }
+    let sanitized = SessionManager::sanitize_sync_message_for_event(&msgs[134]);
+    assert_eq!(sanitized.status, GroupReplyStatus::Streaming);
+
+    let store = AccountsStoreFile {
+      version: crate::storage::STORE_VERSION,
+      accounts: vec![a1],
+      last_committed: None,
+      pending_cleanup: Vec::new(),
+      group_chats: vec![GroupChatRecord {
+        id: "grp-search".to_string(),
+        name: "搜索测试".to_string(),
+        members: vec![m1],
+        created_at_ms: 1,
+        workflow_mode: GroupWorkflowMode::Parallel,
+        max_relay_hops: 2,
+        commander: None,
+        cross_member_context: true,
+        allow_relay_return: false,
+        max_revisits_per_member: 1,
+        shared_context: String::new(),
+        shared_skills: Vec::new(),
+        member_roles: Vec::new(),
+        thread_bindings: Vec::new(),
+        muse_session_mode: None,
+        relay_templates: Vec::new(),
+        task_cards: Vec::new(),
+        automation: Default::default(),
+        messages: msgs,
+      }],
+      external_agents: Vec::new(),
+      cue_direct_chats: Vec::new(),
+      proxy_pools: Vec::new(),
+      custom_providers: Vec::new(),
+      prompt_templates: Vec::new(),
+      notes: Vec::new(),
+      cloud_account: crate::storage::CloudAccountSession::default(),
+      settings: AppSettings::default(),
+    };
+    save_store_atomic(&temp_dir.join("accounts.json"), &store).unwrap();
+    let mgr = SessionManager::new(temp_dir.clone());
+    let hits = mgr
+      .search_group_messages("grp-search".to_string(), "NEEDLE_777".to_string(), Some(20))
+      .await
+      .unwrap();
+    let ids: Vec<&str> = hits.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, vec!["m-133", "m-2"]);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
   }

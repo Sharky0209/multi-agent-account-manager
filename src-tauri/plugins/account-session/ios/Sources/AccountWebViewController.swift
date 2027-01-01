@@ -300,6 +300,16 @@ final class AccountSessionCoordinator {
     vc?.revealCommittedSession(switchSeq: spec.switchSeq, viewInstanceId: spec.viewInstanceId, title: title)
   }
 
+  func updateActiveProxy(switchSeq: UInt64, proxyUrl: String?) {
+    lock.lock()
+    let cur = activeSpec
+    let vc = controllerRef
+    let valid = cur != nil && latestSwitchSeq == switchSeq && cur?.switchSeq == switchSeq
+    lock.unlock()
+    guard valid else { return }
+    vc?.applyUpdatedProxyUrl(proxyUrl)
+  }
+
   func invalidateAndClose(_ nextSeq: UInt64) -> AccountWebViewController? {
     lock.lock()
     defer { lock.unlock() }
@@ -309,6 +319,30 @@ final class AccountSessionCoordinator {
     latestSwitchSeq = nextSeq
     activeSpec = nil
     return controllerRef
+  }
+
+  private static let embeddedWidgetHosts = [
+    "challenges.cloudflare.com",
+    "turnstile.cloudflare.com",
+    "hcaptcha.com",
+    "recaptcha.net",
+    "gstatic.com",
+    "stripe.com",
+    "js.stripe.com",
+    "metaaivm.com",
+    "novnc.com",
+    "livekit.cloud",
+    "browserbase.com",
+    "e2b.dev",
+    "e2b.app",
+    "daytona.io",
+  ]
+
+  func isEmbeddedWidgetHost(_ url: URL?) -> Bool {
+    guard let host = url?.host?.lowercased(), !host.isEmpty else { return false }
+    return Self.embeddedWidgetHosts.contains { clean in
+      host == clean || host.hasSuffix(".\(clean)")
+    }
   }
 
   func hostMatchesAllowed(_ url: URL?, allowedHosts: [String]) -> Bool {
@@ -322,10 +356,13 @@ final class AccountSessionCoordinator {
     if allowedHosts.contains("*") {
       return true
     }
-    return allowedHosts.contains { allowed in
+    if allowedHosts.contains(where: { allowed in
       let clean = allowed.lowercased()
       return host == clean || host.hasSuffix(".\(clean)")
+    }) {
+      return true
     }
+    return !isGoogleOAuthHost(url) && isEmbeddedWidgetHost(url)
   }
 
   func isGoogleOAuthHost(_ url: URL?) -> Bool {
@@ -544,10 +581,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var museSidebarDocumentRevision: UInt64 = 0
   private var museSidebarHandoffStarted: TimeInterval?
   private var museSidebarHandoffEvidence: [String: Any] = [:]
+  private var lastProcessTerminateReloadAt: TimeInterval = 0
 
   private let headerView = UIView()
   private let backButton = UIButton(type: .system)
   private let titleLabel = UILabel()
+  private let desktopModeButton = UIButton(type: .system)
   private let reloadButton = SharkyPixelButton(frame: .zero)
   private let switchButton = SharkyPixelButton(frame: .zero)
   private var drawer: SharkyDrawer?
@@ -563,17 +602,206 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   private var mainWebView: WKWebView?
   private var popupWebView: WKWebView?
   private var popupCommitted = false
+  private var isConnectorOAuthPopup = false
+  private var isConnectorOAuthMain = false
+  private var isCloudPopup = false
+  private var desktopModeEnabled: Bool
   private var pendingDismiss = false
-  private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?)] = [:]
+  private var activeDownloads: [ObjectIdentifier: (download: AnyObject, file: URL?, hintName: String?, mimeType: String?)] = [:]
+  private var jsDownloadSessions: [String: (fileUrl: URL, handle: FileHandle, filename: String, mimeType: String, totalBytes: Int64)] = [:]
+  private let jsDownloadLock = NSLock()
+
+  private static let desktopModeDefaultsKey = "maam_ios_webview_desktop_mode"
+  private static let maxJsDownloadBytes: Int64 = 256 * 1024 * 1024
+
+  private static let downloadBridgeScript = #"""
+(() => {
+  try {
+    if (window.__maamIosDownloadInstalled) return;
+    window.__maamIosDownloadInstalled = true;
+    const objectUrls = new Map();
+    const recent = new Map();
+    const dlHost = (location.hostname || '').toLowerCase();
+    const skipObjectUrlHook = (window !== window.top) || ['muse.ai', 'museai.com', 'hatch.ai', 'meta.ai', 'metaaiusercontent.com', 'ecto1usercontent.com', 'metaaivm.com', 'novnc.com', 'livekit.cloud', 'browserbase.com', 'e2b.dev', 'e2b.app', 'daytona.io'].some((d) => dlHost === d || dlHost.endsWith('.' + d));
+    if (!skipObjectUrlHook) {
+      const createObjectURL = URL.createObjectURL.bind(URL);
+      const revokeObjectURL = URL.revokeObjectURL.bind(URL);
+      URL.createObjectURL = (obj) => {
+        const url = createObjectURL(obj);
+        if (obj instanceof Blob && obj.size <= 67108864) {
+          if (objectUrls.size >= 32) {
+            const oldest = objectUrls.keys().next().value;
+            if (oldest) objectUrls.delete(oldest);
+          }
+          objectUrls.set(url, obj);
+        }
+        return url;
+      };
+      URL.revokeObjectURL = (url) => {
+        const key = String(url);
+        if (objectUrls.has(key)) {
+          setTimeout(() => {
+            objectUrls.delete(key);
+            try { revokeObjectURL(key); } catch (_) {}
+          }, 15000);
+          return;
+        }
+        return revokeObjectURL(url);
+      };
+    }
+    const shouldSkipDup = (key) => {
+      const now = Date.now();
+      const prev = recent.get(key) || 0;
+      if (now - prev < 1500) return true;
+      recent.set(key, now);
+      setTimeout(() => {
+        if (recent.get(key) === now) recent.delete(key);
+      }, 2000);
+      return false;
+    };
+    const post = (payload) => {
+      const handler = window.webkit?.messageHandlers?.maamDownload;
+      if (!handler) return false;
+      handler.postMessage(payload);
+      return true;
+    };
+    const sendBlob = (blobUrl, hintName) => {
+      if (!window.webkit?.messageHandlers?.maamDownload) return false;
+      const token = 'dl_' + Date.now() + '_' + Math.random().toString(36).slice(2);
+      (async () => {
+        try {
+          let blob = objectUrls.get(blobUrl);
+          if (!blob) {
+            const res = await fetch(blobUrl);
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            blob = await res.blob();
+          }
+          if (blob.size > 268435456) throw new Error('File exceeds 256MB limit');
+          post({ action: 'begin', token, filename: hintName || '', mimeType: blob.type || '' });
+          const chunkSize = 384 * 1024;
+          let offset = 0;
+          while (offset < blob.size) {
+            const buf = await blob.slice(offset, offset + chunkSize).arrayBuffer();
+            const bytes = new Uint8Array(buf);
+            let binary = '';
+            const step = 0x8000;
+            for (let i = 0; i < bytes.length; i += step) {
+              binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+            }
+            post({ action: 'chunk', token, data: btoa(binary) });
+            offset += chunkSize;
+          }
+          post({ action: 'finish', token });
+        } catch (e) {
+          post({ action: 'fail', token, reason: (e && e.message) ? String(e.message) : 'Failed to read blob' });
+        }
+      })();
+      return true;
+    };
+    const handleAnchor = (link) => {
+      const url = link?.href;
+      if (!url) return false;
+      const hasDownload = link.hasAttribute('download');
+      const isBlob = url.startsWith('blob:');
+      const isData = url.startsWith('data:');
+      if (!hasDownload && !isBlob && !isData) return false;
+      const name = link.download || '';
+      if (isBlob) {
+        if (shouldSkipDup(url)) return true;
+        return sendBlob(url, name);
+      }
+      if (isData || url.startsWith('https://') || url.startsWith('http://')) {
+        if (shouldSkipDup(url)) return true;
+        return post({ action: 'url', url, filename: name });
+      }
+      return false;
+    };
+    const origClick = HTMLAnchorElement.prototype.click;
+    HTMLAnchorElement.prototype.click = function () {
+      if (handleAnchor(this)) return;
+      return origClick.call(this);
+    };
+    document.addEventListener('click', (event) => {
+      const path = typeof event.composedPath === 'function' ? event.composedPath() : null;
+      let link = path ? path.find((el) => el instanceof HTMLAnchorElement && el.hasAttribute('href')) : null;
+      if (!link) link = event.target?.closest?.('a[href]');
+      if (link instanceof HTMLAnchorElement && handleAnchor(link)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    }, true);
+  } catch (_) {}
+})();
+"""#
 
   var currentMainWebView: WKWebView? { mainWebView }
   var currentProfileUuid: String { currentSpec.uuid }
 
-  private static let safariUserAgent =
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.5 Mobile/15E148 Safari/604.1"
+  func applyUpdatedProxyUrl(_ proxyUrl: String?) {
+    guard #available(iOS 17.0, *) else { return }
+    let normalized = proxyUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let nextVal = (normalized?.isEmpty == false) ? normalized : nil
+    let prevVal = currentSpec.proxyUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let cleanPrev = (prevVal?.isEmpty == false) ? prevVal : nil
+    if nextVal == cleanPrev {
+      return
+    }
+    let old = currentSpec
+    currentSpec = MobileAccountSessionSpec(
+      providerId: old.providerId,
+      providerName: old.providerName,
+      uuid: old.uuid,
+      alias: old.alias,
+      autoAlias: old.autoAlias,
+      entryUrl: old.entryUrl,
+      allowedHosts: old.allowedHosts,
+      proxyUrl: nextVal,
+      timezone: old.timezone,
+      timezoneInitScript: old.timezoneInitScript,
+      switchSeq: old.switchSeq,
+      viewInstanceId: old.viewInstanceId,
+      isColdStart: old.isColdStart,
+      desktopBridgeScript: old.desktopBridgeScript
+    )
+    guard let wv = mainWebView else { return }
+    if let raw = nextVal, let cfg = Self.buildHttpConnectProxyConfig(raw: raw) {
+      wv.configuration.websiteDataStore.proxyConfigurations = [cfg]
+    } else if nextVal == nil {
+      wv.configuration.websiteDataStore.proxyConfigurations = []
+    }
+    let curUrl = wv.url?.absoluteString ?? ""
+    if (curUrl.isEmpty || curUrl == "about:blank"), let entry = URL(string: currentSpec.entryUrl) {
+      wv.load(URLRequest(url: entry))
+    }
+  }
+
+  private static func userAgent(desktop: Bool) -> String {
+    if desktop {
+      return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Safari/605.1.15"
+    }
+    return "Mozilla/5.0 (iPhone; CPU iPhone OS 18_3 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.3 Mobile/15E148 Safari/604.1"
+  }
+
+  private func isCloudBrowserProvider(_ id: String) -> Bool {
+    id == "muse" || id == "hark" || id == "cue"
+  }
+
+  private func updateDesktopModeButtonTitle() {
+    desktopModeButton.setTitle(
+      desktopModeEnabled
+        ? AccountSessionLanguage.text("移动", "Mobile")
+        : AccountSessionLanguage.text("桌面", "Desktop"),
+      for: .normal
+    )
+  }
 
   init(initialSpec: MobileAccountSessionSpec) {
     self.currentSpec = initialSpec
+    if UserDefaults.standard.object(forKey: Self.desktopModeDefaultsKey) != nil {
+      self.desktopModeEnabled = UserDefaults.standard.bool(forKey: Self.desktopModeDefaultsKey)
+    } else {
+      self.desktopModeEnabled = UIDevice.current.userInterfaceIdiom == .pad
+    }
     super.init(nibName: nil, bundle: nil)
   }
 
@@ -599,9 +827,37 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   deinit {
-    probeTimer?.invalidate()
-    mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "diehaoDesktop")
-    cancelAllDownloads()
+    let timer = probeTimer
+    let wv = mainWebView
+    let pendingDownloads = Array(activeDownloads.values)
+    activeDownloads.removeAll()
+    jsDownloadLock.lock()
+    let jsEntries = Array(jsDownloadSessions.values)
+    jsDownloadSessions.removeAll()
+    jsDownloadLock.unlock()
+    for s in jsEntries {
+      try? s.handle.close()
+      try? FileManager.default.removeItem(at: s.fileUrl.deletingLastPathComponent())
+    }
+    let cleanup = {
+      timer?.invalidate()
+      wv?.configuration.userContentController.removeScriptMessageHandler(forName: "diehaoDesktop")
+      wv?.configuration.userContentController.removeScriptMessageHandler(forName: "maamDownload")
+      for entry in pendingDownloads {
+        if #available(iOS 14.5, *), let wk = entry.download as? WKDownload {
+          wk.delegate = nil
+          wk.cancel(nil)
+        }
+        if let file = entry.file {
+          try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
+        }
+      }
+    }
+    if Thread.isMainThread {
+      cleanup()
+    } else {
+      DispatchQueue.main.async(execute: cleanup)
+    }
     AccountSessionCoordinator.shared.detachController(self)
   }
 
@@ -624,6 +880,14 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       if let file = entry.file {
         try? FileManager.default.removeItem(at: file.deletingLastPathComponent())
       }
+    }
+    jsDownloadLock.lock()
+    let jsEntries = Array(jsDownloadSessions.values)
+    jsDownloadSessions.removeAll()
+    jsDownloadLock.unlock()
+    for entry in jsEntries {
+      try? entry.handle.close()
+      try? FileManager.default.removeItem(at: entry.fileUrl.deletingLastPathComponent())
     }
   }
 
@@ -656,6 +920,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     spinner.hidesWhenStopped = true
     spinner.translatesAutoresizingMaskIntoConstraints = false
     headerView.addSubview(spinner)
+
+    desktopModeButton.titleLabel?.font = .systemFont(ofSize: 13, weight: .medium)
+    desktopModeButton.addTarget(self, action: #selector(handleDesktopModeTapped), for: .touchUpInside)
+    desktopModeButton.translatesAutoresizingMaskIntoConstraints = false
+    headerView.addSubview(desktopModeButton)
 
     reloadButton.titleLabel?.font = .systemFont(ofSize: 14, weight: .medium)
     reloadButton.addTarget(self, action: #selector(handleReloadTapped), for: .touchUpInside)
@@ -724,7 +993,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       reloadButton.trailingAnchor.constraint(equalTo: switchButton.leadingAnchor, constant: -8),
       reloadButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
-      spinner.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -8),
+      desktopModeButton.trailingAnchor.constraint(equalTo: reloadButton.leadingAnchor, constant: -10),
+      desktopModeButton.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
+
+      spinner.trailingAnchor.constraint(equalTo: desktopModeButton.leadingAnchor, constant: -8),
       spinner.centerYAnchor.constraint(equalTo: headerView.centerYAnchor),
 
       titleLabel.leadingAnchor.constraint(equalTo: backButton.trailingAnchor, constant: 8),
@@ -1039,7 +1311,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     capturedTypedIdentity = ""
     staleResetDone = false
     hasConfirmedAuth = false
+    isConnectorOAuthMain = false
+    isCloudPopup = false
     backButton.setTitle(AccountSessionLanguage.text("← 返回", "← Back"), for: .normal)
+    updateDesktopModeButtonTitle()
     reloadButton.setTitle(AccountSessionLanguage.text("刷新", "Refresh"), for: .normal)
     popupCloseButton.setTitle(AccountSessionLanguage.text("关闭弹窗", "Close"), for: .normal)
     titleLabel.text = AccountSessionLanguage.localizeTitle("\(spec.providerName) · \(spec.alias)")
@@ -1050,6 +1325,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     spinner.stopAnimating()
     if let cached = SharkyPages.shared.take(spec) {
       cached.configuration.userContentController.add(WeakScriptMessageProxy(self), name: "diehaoDesktop")
+      cached.configuration.userContentController.add(WeakScriptMessageProxy(self), name: "maamDownload")
       install(cached, spec)
       if spec.navigate, let url = URL(string: spec.entryUrl) {
         cached.load(URLRequest(url: url))
@@ -1064,6 +1340,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       }
       return
     }
+    probeTimer?.invalidate()
+    mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "diehaoDesktop")
+    mainWebView?.configuration.userContentController.removeScriptMessageHandler(forName: "maamDownload")
+    mainWebView?.removeFromSuperview()
+    mainWebView = nil
 
     guard let uuid = UUID(uuidString: spec.uuid) else {
       AccountSessionCoordinator.shared.emitSessionFailed(
@@ -1106,9 +1387,11 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let config = WKWebViewConfiguration()
     config.websiteDataStore = dataStore
     config.allowsInlineMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
     config.preferences.javaScriptCanOpenWindowsAutomatically = true
     if #available(iOS 14.0, *) {
       config.defaultWebpagePreferences.allowsContentJavaScript = true
+      config.defaultWebpagePreferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
     } else {
       config.preferences.javaScriptEnabled = true
     }
@@ -1118,8 +1401,12 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       // together. A failure in the page-world timezone code cannot skip it.
       SharkyDrawer.installSidebar(source, into: config.userContentController)
     }
+    config.userContentController.add(WeakScriptMessageProxy(self), name: "maamDownload")
     config.userContentController.addUserScript(
       WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    )
+    config.userContentController.addUserScript(
+      WKUserScript(source: Self.downloadBridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
     )
     if let tzScript = spec.timezoneInitScript, !tzScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       config.userContentController.addUserScript(
@@ -1133,6 +1420,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
 
     let wv = WKWebView(frame: .zero, configuration: config)
+    wv.customUserAgent = Self.userAgent(desktop: desktopModeEnabled)
     install(wv, spec)
 
     if let entryUrl = URL(string: spec.entryUrl) {
@@ -1295,6 +1583,10 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
   }
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    if message.name == "maamDownload" {
+      handleJsDownloadMessage(message.body, webView: message.webView)
+      return
+    }
     guard message.name == "diehaoDesktop", message.webView === mainWebView, message.frameInfo.isMainFrame else { return }
     guard let bodyStr = message.body as? String,
           let data = bodyStr.data(using: .utf8),
@@ -1346,7 +1638,16 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           approvedByUser: true
         )
       })
-      self.present(alert, animated: true)
+      if self.presentedViewController == nil && !self.isBeingDismissed && !self.isBeingPresented {
+        self.present(alert, animated: true)
+      } else {
+        AccountSessionCoordinator.shared.emitDesktopActionRequested(
+          spec: spec,
+          requestId: requestId,
+          rawJson: rawJson,
+          approvedByUser: false
+        )
+      }
     }
   }
 
@@ -1360,6 +1661,28 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     let spec = currentSpec
     AccountSessionCoordinator.shared.emitActivityClosed(spec: spec)
     dismiss(animated: true)
+  }
+
+  @objc private func handleDesktopModeTapped() {
+    desktopModeEnabled.toggle()
+    UserDefaults.standard.set(desktopModeEnabled, forKey: Self.desktopModeDefaultsKey)
+    updateDesktopModeButtonTitle()
+    let ua = Self.userAgent(desktop: desktopModeEnabled)
+    for wv in [mainWebView, popupWebView].compactMap({ $0 }) {
+      wv.customUserAgent = ua
+      if #available(iOS 14.0, *) {
+        wv.configuration.defaultWebpagePreferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
+      }
+    }
+    if let popup = popupWebView, !popupContainer.isHidden {
+      popup.reload()
+    } else if let wv = mainWebView {
+      if wv.url == nil, let entry = URL(string: currentSpec.entryUrl) {
+        wv.load(URLRequest(url: entry))
+      } else {
+        wv.reload()
+      }
+    }
   }
 
   @objc private func handleReloadTapped() {
@@ -1381,7 +1704,60 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     closePopupWebView()
   }
 
+  private func isMuseConnectorOAuthUrl(_ url: URL) -> Bool {
+    guard url.scheme?.lowercased() == "https", let host = url.host?.lowercased() else {
+      return false
+    }
+    if host == "accounts.google.com" || host.hasSuffix(".accounts.google.com") {
+      return false
+    }
+    var hasGithubFlowParam = false
+    if let comps = URLComponents(url: url, resolvingAgainstBaseURL: false),
+       let items = comps.queryItems {
+      let keys = Set(items.map(\.name))
+      if (keys.contains("client_id") && (!keys.isDisjoint(with: ["redirect_uri", "response_type", "scope", "state"])))
+        || (keys.contains("response_type") && keys.contains("redirect_uri")) {
+        return true
+      }
+      hasGithubFlowParam = !keys.isDisjoint(with: ["state", "setup_action", "installation_id", "return_to"])
+    }
+    let path = url.path.lowercased()
+    let oauthPaths = [
+      "/oauth", "/authorize", "/consent", "/connect/", "/connectors/", "/mcp/oauth",
+      "/sso", "/login/oauth", "/dialog/oauth", "/installations", "/login/device",
+      "/sessions/two-factor", "/sessions/verified-device",
+    ]
+    if oauthPaths.contains(where: { path.contains($0) }) {
+      return true
+    }
+    if host == "github.com" || host.hasSuffix(".github.com") {
+      if path == "/login"
+        || path.hasPrefix("/login/")
+        || path == "/session"
+        || path.hasPrefix("/sessions/")
+        || path.hasPrefix("/settings/installations")
+        || path.hasPrefix("/settings/connections")
+        || (path.hasPrefix("/apps/") && path.contains("/installations"))
+        || (hasGithubFlowParam && (path.hasPrefix("/apps/") || path.hasPrefix("/login"))) {
+        return true
+      }
+    }
+    let brokerHosts = [
+      "pipedream.com", "composio.dev", "nango.dev", "merge.dev", "paragon.com", "smithery.ai",
+      "login.microsoftonline.com", "login.live.com", "auth.atlassian.com", "api.notion.com",
+      "accounts.spotify.com", "okta.com", "auth0.com", "duosecurity.com",
+      "open.feishu.cn", "open.larksuite.com", "login.dingtalk.com",
+    ]
+    return brokerHosts.contains(where: { host == $0 || host.hasSuffix(".\($0)") })
+  }
+
   private func closePopupWebView() {
+    isConnectorOAuthPopup = false
+    isCloudPopup = false
+    if let popup = popupWebView,
+       popup.configuration.userContentController !== mainWebView?.configuration.userContentController {
+      popup.configuration.userContentController.removeScriptMessageHandler(forName: "maamDownload")
+    }
     popupWebView?.stopLoading()
     popupWebView?.removeFromSuperview()
     popupWebView = nil
@@ -1424,7 +1800,9 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
         sourceUrl, allowedHosts: self.currentSpec.allowedHosts
       )
     }
-    if #available(iOS 14.5, *), navigationAction.shouldPerformDownload,
+    let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
+    if #available(iOS 14.5, *),
+       (navigationAction.shouldPerformDownload || (isMainFrame && shouldTreatUrlAsDirectDownload(url, isPopup: webView === popupWebView))),
        (scheme == "https" || scheme == "blob" || scheme == "data"),
        targetIsAllowed || resolveSourceIsAllowed() {
       decisionHandler(.download)
@@ -1435,7 +1813,6 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       decisionHandler(.allow)
       return
     }
-    let isMainFrame = navigationAction.targetFrame?.isMainFrame ?? true
     if !isMainFrame {
       let policy: WKNavigationActionPolicy =
         (scheme == "https" || scheme == "http" || scheme == "about" || scheme == "blob" || scheme == "data") ? .allow : .cancel
@@ -1468,11 +1845,42 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     }
     if targetIsAllowed
       || (currentSpec.providerId == "muse" && AccountSessionCoordinator.shared.isGoogleAuthSupportHost(url)) {
+      if webView !== popupWebView && targetIsAllowed {
+        isConnectorOAuthMain = false
+      }
       if webView === popupWebView, let host = url.host {
         popupDomainLabel.text = "🔒 \(host)"
       }
       decisionHandler(.allow)
       return
+    }
+    if scheme == "https" {
+      if currentSpec.providerId == "muse" {
+        if webView === popupWebView && (isConnectorOAuthPopup || isMuseConnectorOAuthUrl(url)) {
+          isConnectorOAuthPopup = true
+          if let host = url.host {
+            popupDomainLabel.text = "🔒 \(host)"
+          }
+          decisionHandler(.allow)
+          return
+        }
+        if webView !== popupWebView && (isConnectorOAuthMain || isMuseConnectorOAuthUrl(url)) {
+          isConnectorOAuthMain = true
+          decisionHandler(.allow)
+          return
+        }
+      }
+      if isCloudBrowserProvider(currentSpec.providerId),
+         webView === popupWebView,
+         !AccountSessionCoordinator.shared.isGoogleOAuthHost(url),
+         (isCloudPopup || resolveSourceIsAllowed()) {
+        isCloudPopup = true
+        if let host = url.host {
+          popupDomainLabel.text = "🔒 \(host)"
+        }
+        decisionHandler(.allow)
+        return
+      }
     }
     if navigationAction.request.httpMethod == "GET",
        (navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .other),
@@ -1504,11 +1912,20 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     )
     let isGoogleAuthSupport =
       currentSpec.providerId == "muse" && AccountSessionCoordinator.shared.isGoogleAuthSupportHost(response.url)
+    let isPopupView = (webView === popupWebView)
+    let cloudOrOAuthAllowed =
+      (isPopupView && isCloudPopup && !AccountSessionCoordinator.shared.isGoogleOAuthHost(response.url))
+      || (isPopupView && isConnectorOAuthPopup)
+      || (!isPopupView && isConnectorOAuthMain)
     let mime = response.mimeType?.lowercased() ?? ""
     let isHtmlMime = mime == "text/html" || mime == "application/xhtml+xml"
-    let externalNonHtml = navigationResponse.isForMainFrame && !targetIsAllowed && !isGoogleAuthSupport && !mime.isEmpty && !isHtmlMime
+    let externalNonHtml = navigationResponse.isForMainFrame && !targetIsAllowed && !isGoogleAuthSupport && !cloudOrOAuthAllowed && !mime.isEmpty && !isHtmlMime
+    let directMediaResponse = navigationResponse.isForMainFrame && (
+      shouldTreatUrlAsDirectDownload(response.url, isPopup: webView === popupWebView) ||
+      (webView === popupWebView && !mime.isEmpty && !isHtmlMime && (mime.hasPrefix("image/") || mime.hasPrefix("video/") || mime.hasPrefix("audio/") || mime == "application/pdf"))
+    )
     let isDownload = navigationResponse.isForMainFrame
-      ? (isAttachment || !navigationResponse.canShowMIMEType || externalNonHtml)
+      ? (isAttachment || !navigationResponse.canShowMIMEType || externalNonHtml || directMediaResponse)
       : (isAttachment && (targetIsAllowed || pageIsAllowed))
     let scheme = response.url?.scheme?.lowercased() ?? ""
     if #available(iOS 14.5, *), isDownload, (200..<300).contains(http?.statusCode ?? 200),
@@ -1516,7 +1933,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       decisionHandler(.download)
     } else if navigationResponse.isForMainFrame, scheme == "https",
               !targetIsAllowed,
-              !isGoogleAuthSupport {
+              !isGoogleAuthSupport,
+              !cloudOrOAuthAllowed {
       if webView === popupWebView && !popupCommitted {
         closePopupWebView()
       }
@@ -1574,6 +1992,26 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
             url: nil
           )
         }
+      }
+    }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    DispatchQueue.main.async { [weak self, weak webView] in
+      guard let self = self, let webView = webView else { return }
+      if webView === self.popupWebView {
+        self.closePopupWebView()
+        return
+      }
+      guard webView === self.mainWebView else { return }
+      let now = Date().timeIntervalSince1970
+      guard now - self.lastProcessTerminateReloadAt >= 2.0 else { return }
+      self.lastProcessTerminateReloadAt = now
+      self.spinner.startAnimating()
+      if webView.url != nil {
+        webView.reload()
+      } else if let entry = URL(string: self.currentSpec.entryUrl) {
+        webView.load(URLRequest(url: entry))
       }
     }
   }
@@ -1642,6 +2080,336 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     )
   }
 
+  private func shouldTreatUrlAsDirectDownload(_ url: URL?, isPopup: Bool) -> Bool {
+    guard let url = url else { return false }
+    let scheme = url.scheme?.lowercased() ?? ""
+    if scheme == "data" { return true }
+    guard scheme == "https" || scheme == "http" else { return false }
+    let pathLower = url.path.lowercased()
+    if pathLower.contains("/media/raw/") || pathLower.contains("/fs/raw/") {
+      return true
+    }
+    if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+       let items = components.queryItems {
+      for item in items {
+        let name = item.name.lowercased()
+        if name == "response-content-disposition" ||
+           name == "content-disposition" ||
+           name == "rscd" ||
+           name == "download" ||
+           name == "media_grant" ||
+           name == "x-amz-signature" {
+          return true
+        }
+      }
+    }
+    if isPopup {
+      let ext = url.pathExtension.lowercased()
+      if ["png", "jpg", "jpeg", "gif", "webp", "heic", "bmp", "svg", "mp4", "mov", "webm", "pdf", "zip"].contains(ext) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private static func sanitizeDownloadFilename(_ rawName: String?, mimeType: String?) -> String {
+    let leaf = (rawName ?? "").split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
+    var cleaned = leaf.components(separatedBy: .controlCharacters)
+      .joined()
+      .replacingOccurrences(of: ":", with: "_")
+      .replacingOccurrences(of: "*", with: "_")
+      .replacingOccurrences(of: "?", with: "_")
+      .replacingOccurrences(of: "\"", with: "_")
+      .replacingOccurrences(of: "<", with: "_")
+      .replacingOccurrences(of: ">", with: "_")
+      .replacingOccurrences(of: "|", with: "_")
+      .trimmingCharacters(in: CharacterSet(charactersIn: " ."))
+    if cleaned.isEmpty {
+      cleaned = "download_\(Int(Date().timeIntervalSince1970 * 1000))"
+    }
+    let ext = (cleaned as NSString).pathExtension
+    if ext.isEmpty, let mime = mimeType?.split(separator: ";", maxSplits: 1).first {
+      let cleanMime = String(mime).trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+      let mapped: String?
+      switch cleanMime {
+      case "image/png": mapped = "png"
+      case "image/jpeg", "image/jpg": mapped = "jpg"
+      case "image/gif": mapped = "gif"
+      case "image/webp": mapped = "webp"
+      case "image/heic": mapped = "heic"
+      case "image/heif": mapped = "heif"
+      case "image/svg+xml": mapped = "svg"
+      case "image/bmp": mapped = "bmp"
+      case "video/mp4": mapped = "mp4"
+      case "video/quicktime": mapped = "mov"
+      case "video/webm": mapped = "webm"
+      case "application/pdf": mapped = "pdf"
+      case "application/zip": mapped = "zip"
+      case "text/plain": mapped = "txt"
+      case "application/json": mapped = "json"
+      default: mapped = nil
+      }
+      if let mapped {
+        cleaned += ".\(mapped)"
+      }
+    }
+    return cleaned
+  }
+
+  private func persistDownloadedTempFile(_ tempFile: URL, suggestedName: String, mimeType: String?) {
+    let fileManager = FileManager.default
+    defer { try? fileManager.removeItem(at: tempFile.deletingLastPathComponent()) }
+    do {
+      let documents = try fileManager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+      let directory = documents.appendingPathComponent("Downloads", isDirectory: true)
+      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+      let safeName = Self.sanitizeDownloadFilename(suggestedName, mimeType: mimeType)
+      let baseUrl = URL(fileURLWithPath: safeName)
+      let stem = baseUrl.deletingPathExtension().lastPathComponent
+      let suffix = baseUrl.pathExtension.isEmpty ? "" : ".\(baseUrl.pathExtension)"
+      var counter = 0
+      while true {
+        let name = counter == 0 ? safeName : "\(stem) (\(counter))\(suffix)"
+        let destination = directory.appendingPathComponent(name, isDirectory: false)
+        do {
+          try fileManager.moveItem(at: tempFile, to: destination)
+          finishSavedFileUi(destination: destination, filename: name, mimeType: mimeType ?? "")
+          return
+        } catch let error as CocoaError where error.code == .fileWriteFileExists {
+          counter += 1
+        }
+      }
+    } catch {
+      DispatchQueue.main.async { [weak self] in
+        self?.showDownloadFailure(error)
+      }
+    }
+  }
+
+  private func finishSavedFileUi(destination: URL, filename: String, mimeType: String) {
+    if let mediaKind = IosMediaSaver.photoLibraryMediaKind(
+      mimeType: mimeType,
+      pathExtension: destination.pathExtension
+    ) {
+      IosMediaSaver.saveMediaFileToPhotoLibrary(fileUrl: destination, kind: mediaKind) { [weak self] savedToPhotos in
+        guard let self = self else { return }
+        if savedToPhotos {
+          self.presentDownloadCompletedAlert(
+            destination: destination,
+            message: AccountSessionLanguage.text(
+              "已保存到相册，并备份至「文件」→「叠号」→ Downloads：\(filename)",
+              "Saved to Photos and Files → 叠号 → Downloads: \(filename)"
+            )
+          )
+        } else {
+          IosMediaSaver.presentShareSheet(fileUrl: destination, from: self)
+        }
+      }
+    } else {
+      DispatchQueue.main.async { [weak self] in
+        self?.presentDownloadCompletedAlert(
+          destination: destination,
+          message: AccountSessionLanguage.text(
+            "已保存到「文件」→「叠号」→ Downloads：\(filename)",
+            "Saved in Files → 叠号 → Downloads: \(filename)"
+          )
+        )
+      }
+    }
+  }
+
+  private func presentDownloadCompletedAlert(destination: URL, message: String) {
+    guard viewIfLoaded?.window != nil, !isBeingDismissed, presentedViewController == nil else { return }
+    let alert = UIAlertController(
+      title: AccountSessionLanguage.text("下载完成", "Download complete"),
+      message: message,
+      preferredStyle: .alert
+    )
+    alert.addAction(UIAlertAction(
+      title: AccountSessionLanguage.text("分享 / 存储", "Share / Save"),
+      style: .default
+    ) { [weak self] _ in
+      guard let self = self else { return }
+      IosMediaSaver.presentShareSheet(fileUrl: destination, from: self)
+    })
+    alert.addAction(UIAlertAction(title: AccountSessionLanguage.text("确定", "OK"), style: .cancel))
+    present(alert, animated: true)
+  }
+
+  private func handleJsDownloadMessage(_ body: Any, webView: WKWebView?) {
+    guard let dict = body as? [String: Any],
+          let action = dict["action"] as? String else { return }
+    switch action {
+    case "url":
+      guard let rawUrl = dict["url"] as? String, !rawUrl.isEmpty else { return }
+      let hintName = (dict["filename"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+      if rawUrl.lowercased().hasPrefix("data:") {
+        saveDataUrlDownload(rawUrl, hintName: hintName)
+      } else if let targetUrl = URL(string: rawUrl),
+                let scheme = targetUrl.scheme?.lowercased(),
+                scheme == "https" || scheme == "http" {
+        startNativeUrlDownload(targetUrl, hintName: hintName, webView: webView ?? mainWebView)
+      }
+    case "begin":
+      guard let token = dict["token"] as? String, !token.isEmpty else { return }
+      let hintName = (dict["filename"] as? String) ?? ""
+      let mimeType = (dict["mimeType"] as? String) ?? ""
+      let filename = Self.sanitizeDownloadFilename(hintName.isEmpty ? nil : hintName, mimeType: mimeType)
+      let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("maam-jsdl-\(UUID().uuidString)", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let tmpFile = tmpDir.appendingPathComponent(filename, isDirectory: false)
+        FileManager.default.createFile(atPath: tmpFile.path, contents: nil)
+        let handle = try FileHandle(forWritingTo: tmpFile)
+        jsDownloadLock.lock()
+        jsDownloadSessions[token] = (fileUrl: tmpFile, handle: handle, filename: filename, mimeType: mimeType, totalBytes: 0)
+        jsDownloadLock.unlock()
+      } catch {
+        try? FileManager.default.removeItem(at: tmpDir)
+        showDownloadFailure(error)
+      }
+    case "chunk":
+      guard let token = dict["token"] as? String,
+            let b64 = dict["data"] as? String,
+            let bytes = Data(base64Encoded: b64) else { return }
+      jsDownloadLock.lock()
+      guard var session = jsDownloadSessions[token] else {
+        jsDownloadLock.unlock()
+        return
+      }
+      if session.totalBytes + Int64(bytes.count) > Self.maxJsDownloadBytes {
+        jsDownloadSessions.removeValue(forKey: token)
+        jsDownloadLock.unlock()
+        try? session.handle.close()
+        try? FileManager.default.removeItem(at: session.fileUrl.deletingLastPathComponent())
+        showDownloadMessage(
+          title: AccountSessionLanguage.text("下载失败", "Download failed"),
+          message: AccountSessionLanguage.text("文件超过 256MB 大小限制", "File exceeds 256MB limit")
+        )
+        return
+      }
+      do {
+        try session.handle.write(contentsOf: bytes)
+      } catch {
+        jsDownloadSessions.removeValue(forKey: token)
+        jsDownloadLock.unlock()
+        try? session.handle.close()
+        try? FileManager.default.removeItem(at: session.fileUrl.deletingLastPathComponent())
+        showDownloadFailure(error)
+        return
+      }
+      session.totalBytes += Int64(bytes.count)
+      jsDownloadSessions[token] = session
+      jsDownloadLock.unlock()
+    case "finish":
+      guard let token = dict["token"] as? String else { return }
+      jsDownloadLock.lock()
+      let session = jsDownloadSessions.removeValue(forKey: token)
+      jsDownloadLock.unlock()
+      guard let session else { return }
+      try? session.handle.close()
+      DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+        self?.persistDownloadedTempFile(session.fileUrl, suggestedName: session.filename, mimeType: session.mimeType)
+      }
+    case "fail":
+      guard let token = dict["token"] as? String else { return }
+      jsDownloadLock.lock()
+      let session = jsDownloadSessions.removeValue(forKey: token)
+      jsDownloadLock.unlock()
+      if let session {
+        try? session.handle.close()
+        try? FileManager.default.removeItem(at: session.fileUrl.deletingLastPathComponent())
+      }
+      let reason = (dict["reason"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+      showDownloadMessage(
+        title: AccountSessionLanguage.text("下载失败", "Download failed"),
+        message: (reason?.isEmpty == false) ? reason! : AccountSessionLanguage.text("读取下载文件失败", "Failed to read download")
+      )
+    default:
+      break
+    }
+  }
+
+  private func saveDataUrlDownload(_ dataUrl: String, hintName: String) {
+    guard let commaIdx = dataUrl.firstIndex(of: ",") else { return }
+    let meta = String(dataUrl[dataUrl.index(dataUrl.startIndex, offsetBy: 5)..<commaIdx])
+    let payload = String(dataUrl[dataUrl.index(after: commaIdx)...])
+    let metaParts = meta.split(separator: ";").map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+    let isBase64 = metaParts.contains { $0.caseInsensitiveCompare("base64") == .orderedSame }
+    let mimeType = metaParts.first.flatMap { $0.isEmpty ? nil : $0 } ?? "application/octet-stream"
+    let filename = Self.sanitizeDownloadFilename(hintName.isEmpty ? nil : hintName, mimeType: mimeType)
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      let data: Data?
+      if isBase64 {
+        data = Data(base64Encoded: payload, options: .ignoreUnknownCharacters)
+      } else {
+        data = payload.removingPercentEncoding?.data(using: .utf8) ?? payload.data(using: .utf8)
+      }
+      guard let data else {
+        DispatchQueue.main.async {
+          self?.showDownloadMessage(
+            title: AccountSessionLanguage.text("下载失败", "Download failed"),
+            message: AccountSessionLanguage.text("无效的数据下载链接", "Invalid data download link")
+          )
+        }
+        return
+      }
+      let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("maam-datadl-\(UUID().uuidString)", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let tmpFile = tmpDir.appendingPathComponent(filename, isDirectory: false)
+        try data.write(to: tmpFile)
+        self?.persistDownloadedTempFile(tmpFile, suggestedName: filename, mimeType: mimeType)
+      } catch {
+        try? FileManager.default.removeItem(at: tmpDir)
+        DispatchQueue.main.async {
+          self?.showDownloadFailure(error)
+        }
+      }
+    }
+  }
+
+  private func startNativeUrlDownload(_ url: URL, hintName: String, webView: WKWebView?) {
+    if #available(iOS 14.5, *), let wv = webView {
+      var req = URLRequest(url: url)
+      req.setValue(Self.userAgent(desktop: desktopModeEnabled), forHTTPHeaderField: "User-Agent")
+      wv.startDownload(using: req) { [weak self] download in
+        guard let self = self else { return }
+        download.delegate = self
+        let cleanHint = hintName.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.activeDownloads[ObjectIdentifier(download)] = (
+          download: download,
+          file: nil,
+          hintName: cleanHint.isEmpty ? nil : cleanHint,
+          mimeType: nil
+        )
+      }
+      return
+    }
+    let session = URLSession(configuration: .ephemeral)
+    let task = session.downloadTask(with: url) { [weak self] location, response, error in
+      session.finishTasksAndInvalidate()
+      if let error {
+        DispatchQueue.main.async { self?.showDownloadFailure(error) }
+        return
+      }
+      guard let location else { return }
+      let mime = response?.mimeType
+      let suggested = hintName.isEmpty ? (response?.suggestedFilename ?? url.lastPathComponent) : hintName
+      let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("maam-urldl-\(UUID().uuidString)", isDirectory: true)
+      do {
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        let tmpFile = tmpDir.appendingPathComponent(Self.sanitizeDownloadFilename(suggested, mimeType: mime), isDirectory: false)
+        try FileManager.default.moveItem(at: location, to: tmpFile)
+        self?.persistDownloadedTempFile(tmpFile, suggestedName: suggested, mimeType: mime)
+      } catch {
+        try? FileManager.default.removeItem(at: tmpDir)
+        DispatchQueue.main.async { self?.showDownloadFailure(error) }
+      }
+    }
+    task.resume()
+  }
+
   func webView(
     _ webView: WKWebView,
     createWebViewWith configuration: WKWebViewConfiguration,
@@ -1663,18 +2431,34 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       return nil
     }
     closePopupWebView()
-    configuration.userContentController.addUserScript(
-      WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
-    )
-    if let tzScript = currentSpec.timezoneInitScript, !tzScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+    isCloudPopup = isCloudBrowserProvider(currentSpec.providerId)
+      && AccountSessionCoordinator.shared.hostMatchesAllowed(mainWebView?.url, allowedHosts: currentSpec.allowedHosts)
+    configuration.allowsInlineMediaPlayback = true
+    configuration.mediaTypesRequiringUserActionForPlayback = []
+    if #available(iOS 14.0, *) {
+      configuration.defaultWebpagePreferences.preferredContentMode = desktopModeEnabled ? .desktop : .mobile
+    }
+    let sharesMainContentController =
+      mainWebView?.configuration.userContentController === configuration.userContentController
+    if !sharesMainContentController {
+      configuration.userContentController.removeScriptMessageHandler(forName: "maamDownload")
+      configuration.userContentController.add(WeakScriptMessageProxy(self), name: "maamDownload")
       configuration.userContentController.addUserScript(
-        WKUserScript(source: tzScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        WKUserScript(source: Self.hookInitScript, injectionTime: .atDocumentStart, forMainFrameOnly: true)
       )
+      configuration.userContentController.addUserScript(
+        WKUserScript(source: Self.downloadBridgeScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+      )
+      if let tzScript = currentSpec.timezoneInitScript, !tzScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        configuration.userContentController.addUserScript(
+          WKUserScript(source: tzScript, injectionTime: .atDocumentStart, forMainFrameOnly: false)
+        )
+      }
     }
     let popup = WKWebView(frame: .zero, configuration: configuration)
     popup.navigationDelegate = self
     popup.uiDelegate = self
-    popup.customUserAgent = Self.safariUserAgent
+    popup.customUserAgent = Self.userAgent(desktop: desktopModeEnabled)
     popup.translatesAutoresizingMaskIntoConstraints = false
     popupWebSlot.addSubview(popup)
     NSLayoutConstraint.activate([
@@ -1683,6 +2467,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
       popup.trailingAnchor.constraint(equalTo: popupWebSlot.trailingAnchor),
       popup.bottomAnchor.constraint(equalTo: popupWebSlot.bottomAnchor),
     ])
+    view.layoutIfNeeded()
     popupWebView = popup
     popupCommitted = false
     popupDomainLabel.text = navigationAction.request.url?.host.map { "🔒 \($0)" }
@@ -1705,7 +2490,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
     decisionHandler: @escaping (WKPermissionDecision) -> Void
   ) {
     let url = URL(string: "https://\(origin.host)")
-    if AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts) {
+    if AccountSessionCoordinator.shared.hostMatchesAllowed(url, allowedHosts: currentSpec.allowedHosts)
+      || (webView === popupWebView && isCloudPopup && !AccountSessionCoordinator.shared.isGoogleOAuthHost(url)) {
       decisionHandler(.prompt)
     } else {
       decisionHandler(.deny)
@@ -1800,8 +2586,8 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
           AccountSessionCoordinator.shared.emitSessionLoggedOut(spec: spec)
           if stale && !self.staleResetDone && self.hasConfirmedAuth && self.capturedTypedIdentity.isEmpty {
             self.staleResetDone = true
-            if spec.providerId == "muse", let logoutUrl = URL(string: "https://muse.ai/api/logout") {
-              self.mainWebView?.load(URLRequest(url: logoutUrl))
+            if spec.providerId == "muse", let entryUrl = URL(string: "https://muse.ai/") {
+              self.mainWebView?.load(URLRequest(url: entryUrl))
             } else if spec.providerId == "hark", let loginUrl = URL(string: "https://app.hark.com/login") {
               self.mainWebView?.load(URLRequest(url: loginUrl))
             } else if spec.providerId == "cue", let loginUrl = URL(string: "https://cue.im/login?from=desktop&type=signIn&desktopAgents=1&redirectUrl=https%3A%2F%2Fcue.im%2Flogin-success%3FdesktopAgents%3D1%26agentsScheme%3Dcue") {
@@ -2237,7 +3023,7 @@ final class AccountWebViewController: UIViewController, WKNavigationDelegate, WK
 extension AccountWebViewController: WKDownloadDelegate {
   func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
     download.delegate = self
-    activeDownloads[ObjectIdentifier(download)] = (download: download, file: nil)
+    activeDownloads[ObjectIdentifier(download)] = (download: download, file: nil, hintName: nil, mimeType: nil)
     if webView === popupWebView && !popupCommitted {
       closePopupWebView()
     }
@@ -2245,7 +3031,7 @@ extension AccountWebViewController: WKDownloadDelegate {
 
   func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
     download.delegate = self
-    activeDownloads[ObjectIdentifier(download)] = (download: download, file: nil)
+    activeDownloads[ObjectIdentifier(download)] = (download: download, file: nil, hintName: nil, mimeType: nil)
     if webView === popupWebView && !popupCommitted {
       closePopupWebView()
     }
@@ -2267,17 +3053,23 @@ extension AccountWebViewController: WKDownloadDelegate {
     suggestedFilename: String,
     completionHandler: @escaping (URL?) -> Void
   ) {
-    let leaf = suggestedFilename.split(whereSeparator: { $0 == "/" || $0 == "\\" }).last.map(String.init) ?? ""
-    let cleanName = leaf.components(separatedBy: .controlCharacters)
-      .joined().trimmingCharacters(in: CharacterSet(charactersIn: " ."))
-    let filename = cleanName.isEmpty ? "download" : cleanName
+    let existing = activeDownloads[ObjectIdentifier(download)]
+    let preferredName = (existing?.hintName?.isEmpty == false)
+      ? existing?.hintName
+      : (suggestedFilename.isEmpty ? response.suggestedFilename : suggestedFilename)
+    let filename = Self.sanitizeDownloadFilename(preferredName, mimeType: response.mimeType)
     let temporaryDirectory = FileManager.default.temporaryDirectory.appendingPathComponent(
       "maam-download-\(UUID().uuidString)", isDirectory: true
     )
     do {
       try FileManager.default.createDirectory(at: temporaryDirectory, withIntermediateDirectories: false)
       let file = temporaryDirectory.appendingPathComponent(filename, isDirectory: false)
-      activeDownloads[ObjectIdentifier(download)] = (download: download, file: file)
+      activeDownloads[ObjectIdentifier(download)] = (
+        download: download,
+        file: file,
+        hintName: existing?.hintName,
+        mimeType: response.mimeType
+      )
       completionHandler(file)
     } catch {
       activeDownloads.removeValue(forKey: ObjectIdentifier(download))
@@ -2289,34 +3081,10 @@ extension AccountWebViewController: WKDownloadDelegate {
   func downloadDidFinish(_ download: WKDownload) {
     guard let entry = activeDownloads.removeValue(forKey: ObjectIdentifier(download)),
           let file = entry.file else { return }
-    let fileManager = FileManager.default
-    defer { try? fileManager.removeItem(at: file.deletingLastPathComponent()) }
-    do {
-      let documents = try fileManager.url(for: .documentDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
-      let directory = documents.appendingPathComponent("Downloads", isDirectory: true)
-      try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-      let stem = file.deletingPathExtension().lastPathComponent
-      let suffix = file.pathExtension.isEmpty ? "" : ".\(file.pathExtension)"
-      var counter = 0
-      while true {
-        let name = counter == 0 ? file.lastPathComponent : "\(stem) (\(counter))\(suffix)"
-        let destination = directory.appendingPathComponent(name, isDirectory: false)
-        do {
-          try fileManager.moveItem(at: file, to: destination)
-          showDownloadMessage(
-            title: AccountSessionLanguage.text("下载完成", "Download complete"),
-            message: AccountSessionLanguage.text(
-              "已保存到「文件」→「Sharky」→ Downloads：\(name)",
-              "Saved in Files → Sharky → Downloads: \(name)"
-            )
-          )
-          return
-        } catch let error as CocoaError where error.code == .fileWriteFileExists {
-          counter += 1
-        }
-      }
-    } catch {
-      showDownloadFailure(error)
+    let filename = file.lastPathComponent
+    let mimeType = entry.mimeType
+    DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+      self?.persistDownloadedTempFile(file, suggestedName: filename, mimeType: mimeType)
     }
   }
 

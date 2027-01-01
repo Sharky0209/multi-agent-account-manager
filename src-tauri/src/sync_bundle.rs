@@ -29,8 +29,11 @@ use url::Url;
 
 pub const SYNC_BUNDLE_MAGIC: &str = "MAAM_SYNC";
 pub const SYNC_BUNDLE_VERSION: u32 = 1;
+pub const SYNC_BUNDLE_GZIP_VERSION: u32 = 2;
 pub const PBKDF2_ITERATIONS: u32 = 120_000;
-pub const MAX_SYNC_BODY_BYTES: usize = 16 * 1024 * 1024;
+pub const MAX_SYNC_BODY_BYTES: usize = 128 * 1024 * 1024;
+const SYNC_BUNDLE_GZIP_THRESHOLD_BYTES: usize = 8 * 1024;
+const MAX_SYNC_DECOMPRESSED_BYTES: usize = 256 * 1024 * 1024;
 pub const MAX_RELAY_BODY_BYTES: usize = 2 * 1024 * 1024;
 pub const OFFICIAL_RELAY_URL: &str = match option_env!("MAAM_RELAY_URL") {
   Some(v) => v,
@@ -53,6 +56,8 @@ pub struct SyncAppPreferences {
   pub auto_approve: Option<bool>,
   #[serde(default)]
   pub isolate_same_proxy_keep_alive: Option<bool>,
+  #[serde(default)]
+  pub shared_ip_warning_enabled: Option<bool>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_warm_desktop_views: Option<u8>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -81,6 +86,20 @@ pub struct SyncAppPreferences {
   pub translation_secondary_lang: Option<String>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub translation_muse_uuids: Vec<String>,
+  #[serde(default)]
+  pub muse_video_auto_switch_enabled: Option<bool>,
+  #[serde(default)]
+  pub muse_direct_include_history: Option<bool>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muse_video_switch_scope: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muse_video_switch_group: Option<String>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muse_video_cooldown_hours: Option<u16>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub muse_video_max_switches: Option<u8>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub user_avatar_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -102,6 +121,8 @@ pub struct SyncAppConfigBundle {
   pub relay_proxy: Option<RelayProxyConfig>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub preferences: Option<SyncAppPreferences>,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  pub installed_plugins: Vec<crate::storage::SyncedPluginRef>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -258,9 +279,36 @@ pub fn validate_sync_passphrase(raw: &str) -> Result<String, String> {
   Ok(trimmed.to_string())
 }
 
+pub fn compute_sync_bundle_content_hash(payload: &SyncBundlePayload) -> String {
+  let mut normalized = payload.clone();
+  normalized.exported_at_ms = 0;
+  let bytes = serde_json::to_vec(&normalized).unwrap_or_default();
+  let digest = Sha256::digest(&bytes);
+  let mut out = String::with_capacity(64);
+  for b in digest {
+    use std::fmt::Write as _;
+    let _ = write!(&mut out, "{b:02x}");
+  }
+  out
+}
+
 pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Result<String, String> {
   let pass = validate_sync_passphrase(passphrase)?;
-  let plaintext = serde_json::to_vec(payload).map_err(|e| format!("序列化同步数据失败: {e}"))?;
+  let raw_json = serde_json::to_vec(payload).map_err(|e| format!("序列化同步数据失败: {e}"))?;
+  let (plaintext, bundle_version) = if raw_json.len() > SYNC_BUNDLE_GZIP_THRESHOLD_BYTES {
+    use std::io::Write as _;
+    let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    if enc.write_all(&raw_json).is_ok() {
+      match enc.finish() {
+        Ok(gz) if gz.len() < raw_json.len() => (gz, SYNC_BUNDLE_GZIP_VERSION),
+        _ => (raw_json, SYNC_BUNDLE_VERSION),
+      }
+    } else {
+      (raw_json, SYNC_BUNDLE_VERSION)
+    }
+  } else {
+    (raw_json, SYNC_BUNDLE_VERSION)
+  };
 
   let mut salt = [0u8; 16];
   let mut nonce_bytes = [0u8; 12];
@@ -278,7 +326,7 @@ pub fn encrypt_sync_bundle(payload: &SyncBundlePayload, passphrase: &str) -> Res
 
   let env = EncryptedSyncEnvelope {
     magic: SYNC_BUNDLE_MAGIC.to_string(),
-    version: SYNC_BUNDLE_VERSION,
+    version: bundle_version,
     kdf: "pbkdf2-sha256".to_string(),
     iterations: PBKDF2_ITERATIONS,
     cipher: "aes-256-gcm".to_string(),
@@ -304,7 +352,9 @@ pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBu
   }
   let env: EncryptedSyncEnvelope =
     serde_json::from_str(trimmed).map_err(|_| "同步备份格式无效，请确认使用 .maam 加密文件".to_string())?;
-  if env.magic != SYNC_BUNDLE_MAGIC || env.version != SYNC_BUNDLE_VERSION {
+  if env.magic != SYNC_BUNDLE_MAGIC
+    || (env.version != SYNC_BUNDLE_VERSION && env.version != SYNC_BUNDLE_GZIP_VERSION)
+  {
     return Err("不支持的同步备份版本".to_string());
   }
   if env.cipher != "aes-256-gcm" || env.kdf != "pbkdf2-sha256" {
@@ -335,8 +385,24 @@ pub fn decrypt_sync_bundle(bundle_json: &str, passphrase: &str) -> Result<SyncBu
     .decrypt(nonce, ciphertext.as_ref())
     .map_err(|_| "同步口令错误或备份文件已损坏".to_string())?;
 
-  serde_json::from_slice::<SyncBundlePayload>(&plaintext)
-    .map_err(|_| "同步备份内容解析失败".to_string())
+  let json_bytes = if plaintext.starts_with(&[0x1f, 0x8b]) {
+    use std::io::Read as _;
+    let dec = flate2::read::GzDecoder::new(plaintext.as_slice());
+    let mut out = Vec::new();
+    dec
+      .take((MAX_SYNC_DECOMPRESSED_BYTES + 1) as u64)
+      .read_to_end(&mut out)
+      .map_err(|_| "同步备份解压失败".to_string())?;
+    if out.len() > MAX_SYNC_DECOMPRESSED_BYTES {
+      return Err("同步备份解压后体积过大".to_string());
+    }
+    out
+  } else {
+    plaintext
+  };
+
+  serde_json::from_slice::<SyncBundlePayload>(&json_bytes)
+    .map_err(|e| format!("同步备份内容解析失败: {e}"))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1665,6 +1731,229 @@ struct GithubGistApiResp {
   files: BTreeMap<String, Option<GithubGistFileEntry>>,
 }
 
+fn sync_method_allows_timeout_retry(method: &reqwest::Method, path: &str) -> bool {
+  matches!(
+    *method,
+    reqwest::Method::GET | reqwest::Method::HEAD | reqwest::Method::PUT
+  ) || path.ends_with("/v1/auth/login")
+}
+
+fn is_retryable_sync_transport_error(err: &reqwest::Error, allow_timeout_retry: bool) -> bool {
+  if err.status().is_some() {
+    return false;
+  }
+  if allow_timeout_retry {
+    err.is_connect() || err.is_timeout() || err.is_request()
+  } else {
+    err.is_connect()
+  }
+}
+
+fn format_sync_error_chain(chain: &str, is_timeout: bool, is_connect: bool) -> String {
+  let low = chain.to_ascii_lowercase();
+  let summary = if is_timeout || low.contains("timed out") || low.contains("deadline") {
+    "连接超时（可能受网络或代理节点抖动影响）"
+  } else if low.contains("dns error")
+    || low.contains("failed to lookup address")
+    || low.contains("name or service not known")
+    || low.contains("nodename nor servname")
+  {
+    "域名解析失败，请检查 DNS 或网络设置"
+  } else if low.contains("connection refused") || low.contains("os error 61") || low.contains("os error 10061") {
+    "连接被拒绝（请检查本机系统代理端口或目标服务状态）"
+  } else if low.contains("connection reset")
+    || low.contains("unexpected eof")
+    || low.contains("early eof")
+    || low.contains("broken pipe")
+    || low.contains("close_notify")
+    || low.contains("os error 54")
+    || low.contains("os error 104")
+    || low.contains("os error 10054")
+  {
+    "连接或 TLS 握手被中断，请稍后重试或切换代理节点"
+  } else if is_connect || low.contains("proxy") {
+    "建立连接失败，请检查网络或本机系统代理"
+  } else {
+    "请求发送失败，请检查网络或代理设置"
+  };
+  let short_detail: String = chain.chars().take(180).collect();
+  if short_detail.trim().is_empty() {
+    summary.to_string()
+  } else {
+    format!("{summary}（{short_detail}）")
+  }
+}
+
+fn format_sync_reqwest_error(err: &reqwest::Error) -> String {
+  use std::error::Error as _;
+  let mut parts = vec![err.to_string()];
+  let mut cur = err.source();
+  while let Some(src) = cur {
+    let s = src.to_string();
+    if !s.trim().is_empty() && !parts.iter().any(|p| p == &s) {
+      parts.push(s);
+    }
+    cur = src.source();
+  }
+  let chain = parts.join(" -> ");
+  format_sync_error_chain(&chain, err.is_timeout(), err.is_connect())
+}
+
+async fn send_sync_request_with_retry(
+  default_client: &reqwest::Client,
+  http_method: &reqwest::Method,
+  url: &Url,
+  headers: &HashMap<String, String>,
+  body: Option<&str>,
+  user_agent: &str,
+  timeout_secs: u64,
+  err_label: &str,
+) -> Result<reqwest::Response, String> {
+  let build_req = |client: &reqwest::Client| {
+    let mut req = client.request(http_method.clone(), url.clone());
+    for (k, v) in headers {
+      req = req.header(k.as_str(), v.as_str());
+    }
+    if let Some(payload) = body {
+      req = req.body(payload.to_string());
+    }
+    req
+  };
+
+  let allow_timeout_retry = sync_method_allows_timeout_retry(http_method, url.path());
+  let mut last_err: Option<reqwest::Error> = None;
+  for attempt in 0..2 {
+    if attempt > 0 {
+      tokio::time::sleep(Duration::from_millis(400)).await;
+    }
+    match build_req(default_client).send().await {
+      Ok(resp) => return Ok(resp),
+      Err(err) => {
+        if !is_retryable_sync_transport_error(&err, allow_timeout_retry) {
+          return Err(format!("连接{err_label}服务失败: {}", format_sync_reqwest_error(&err)));
+        }
+        last_err = Some(err);
+      }
+    }
+  }
+
+  // Fallback once without system proxy in case the local proxy transiently stalls or drops TLS
+  let direct_client = crate::platform::new_reqwest_client_builder()
+    .user_agent(user_agent)
+    .no_proxy()
+    .redirect(reqwest::redirect::Policy::none())
+    .connect_timeout(Duration::from_secs(12))
+    .timeout(Duration::from_secs(timeout_secs))
+    .build();
+  if let Ok(direct) = direct_client {
+    if let Ok(resp) = build_req(&direct).send().await {
+      return Ok(resp);
+    }
+  }
+
+  match last_err {
+    Some(err) => Err(format!("连接{err_label}服务失败: {}", format_sync_reqwest_error(&err))),
+    None => Err(format!("连接{err_label}服务失败")),
+  }
+}
+
+async fn sync_http_request_with_redirects(
+  method: &str,
+  raw_url: &str,
+  mut headers: HashMap<String, String>,
+  body: Option<String>,
+  allow_redirect: bool,
+  user_agent: &str,
+  err_label: &str,
+) -> Result<(u16, String), String> {
+  let timeout_secs = if matches!(method, "GET" | "PUT" | "POST") {
+    180
+  } else {
+    30
+  };
+  let client = crate::platform::new_reqwest_client_builder()
+    .user_agent(user_agent)
+    .redirect(reqwest::redirect::Policy::none())
+    .connect_timeout(Duration::from_secs(15))
+    .timeout(Duration::from_secs(timeout_secs))
+    .build()
+    .map_err(|e| format!("初始化{err_label}请求失败: {e}"))?;
+  let http_method =
+    reqwest::Method::from_bytes(method.as_bytes()).map_err(|_| "不支持的 HTTP 方法".to_string())?;
+  let mut current_url =
+    Url::parse(raw_url.trim()).map_err(|_| format!("{err_label}地址格式无效"))?;
+  let can_follow_read = allow_redirect && matches!(method, "GET" | "HEAD");
+  let can_follow_preserve = allow_redirect && matches!(method, "PUT" | "MKCOL");
+
+  for hop in 0..=5 {
+    let mut resp = send_sync_request_with_retry(
+      &client,
+      &http_method,
+      &current_url,
+      &headers,
+      body.as_deref(),
+      user_agent,
+      timeout_secs,
+      err_label,
+    )
+    .await?;
+    let status = resp.status().as_u16();
+    let should_follow = (can_follow_read && matches!(status, 301 | 302 | 303 | 307 | 308))
+      || (can_follow_preserve && matches!(status, 307 | 308));
+    if should_follow {
+      let Some(loc) = resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+      else {
+        return Ok((status, String::new()));
+      };
+      if hop == 5 {
+        return Err(format!("{err_label}重定向次数过多"));
+      }
+      let next_url = current_url
+        .join(loc.trim())
+        .map_err(|_| format!("{err_label}重定向地址无效"))?;
+      let next_scheme = next_url.scheme().to_ascii_lowercase();
+      if current_url.scheme().eq_ignore_ascii_case("https") && next_scheme == "http" {
+        return Err(format!("{err_label}重定向降级为非 HTTPS 地址，已拒绝"));
+      }
+      let same_origin = current_url.scheme().eq_ignore_ascii_case(next_url.scheme())
+        && current_url
+          .host_str()
+          .is_some_and(|h| next_url.host_str().is_some_and(|nh| h.eq_ignore_ascii_case(nh)))
+        && current_url.port_or_known_default() == next_url.port_or_known_default();
+      if can_follow_preserve && !same_origin {
+        return Ok((status, String::new()));
+      }
+      if !same_origin {
+        headers.retain(|k, _| !k.eq_ignore_ascii_case("authorization"));
+      }
+      current_url = next_url;
+      continue;
+    }
+
+    let max_bytes = MAX_SYNC_BODY_BYTES + 1024;
+    if resp.content_length().is_some_and(|len| len > max_bytes as u64) {
+      return Err("远端 WebDAV 备份文件体积超出限制".to_string());
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp
+      .chunk()
+      .await
+      .map_err(|e| format!("读取{err_label}响应失败: {e}"))?
+    {
+      if buf.len().saturating_add(chunk.len()) > max_bytes {
+        return Err("远端 WebDAV 备份文件体积超出限制".to_string());
+      }
+      buf.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&buf).into_owned();
+    return Ok((status, text));
+  }
+  Err(format!("{err_label}重定向次数过多"))
+}
+
 pub(crate) async fn cloud_http_request(
   app: &tauri::AppHandle,
   method: &str,
@@ -1673,47 +1962,17 @@ pub(crate) async fn cloud_http_request(
   body: Option<String>,
   allow_redirect: bool,
 ) -> Result<(u16, String), String> {
-  #[cfg(desktop)]
-  {
-    let _ = app;
-    let policy = if allow_redirect {
-      reqwest::redirect::Policy::limited(3)
-    } else {
-      reqwest::redirect::Policy::none()
-    };
-    let client = crate::platform::new_reqwest_client_builder()
-      .user_agent("MultiAgentAccountManager/0.5")
-      .redirect(policy)
-      .connect_timeout(Duration::from_secs(15))
-      .timeout(Duration::from_secs(60))
-      .build()
-      .map_err(|e| format!("初始化云同步请求失败: {e}"))?;
-    let http_method = reqwest::Method::from_bytes(method.as_bytes())
-      .map_err(|_| "不支持的 HTTP 方法".to_string())?;
-    let mut req = client.request(http_method, url);
-    for (k, v) in headers {
-      req = req.header(&k, v);
-    }
-    if let Some(payload) = body {
-      req = req.body(payload);
-    }
-    let resp = req
-      .send()
-      .await
-      .map_err(|e| format!("连接云同步服务失败: {e}"))?;
-    let status = resp.status().as_u16();
-    let text = resp
-      .text()
-      .await
-      .map_err(|e| format!("读取云同步响应失败: {e}"))?;
-    Ok((status, text))
-  }
-  #[cfg(mobile)]
-  {
-    let _ = allow_redirect;
-    let resp = crate::platform::mobile::http_request(app, method, url, headers, body).await?;
-    Ok((resp.status, resp.body))
-  }
+  let _ = app;
+  sync_http_request_with_redirects(
+    method,
+    url,
+    headers,
+    body,
+    allow_redirect,
+    "MultiAgentAccountManager/0.5",
+    "云同步",
+  )
+  .await
 }
 
 pub async fn test_cloud_sync_connection(
@@ -2178,7 +2437,7 @@ pub fn normalize_webdav_target(
 ) -> Result<(String, String, String), String> {
   let trimmed_url = raw_url.trim();
   if trimmed_url.is_empty() {
-    return Err("请填写 WebDAV 服务地址（如 https://dav.jianguoyun.com/dav/）".to_string());
+    return Err("请填写 WebDAV 服务地址（如 https://dav.jianguoyun.com/dav/diehao/）".to_string());
   }
   let mut parsed = Url::parse(trimmed_url).map_err(|_| "WebDAV 服务地址格式无效".to_string())?;
   let scheme = parsed.scheme().to_ascii_lowercase();
@@ -2259,41 +2518,18 @@ async fn webdav_http_request(
   headers: HashMap<String, String>,
   body: Option<String>,
 ) -> Result<(u16, String), String> {
-  #[cfg(desktop)]
-  {
-    let _ = app;
-    let client = crate::platform::new_reqwest_client_builder()
-      .user_agent("MultiAgentAccountManager/0.2")
-      .redirect(reqwest::redirect::Policy::none())
-      .connect_timeout(Duration::from_secs(15))
-      .timeout(Duration::from_secs(60))
-      .build()
-      .map_err(|e| format!("初始化 WebDAV 请求失败: {e}"))?;
-    let http_method = reqwest::Method::from_bytes(method.as_bytes())
-      .map_err(|_| "不支持的 HTTP 方法".to_string())?;
-    let mut req = client.request(http_method, url);
-    for (k, v) in headers {
-      req = req.header(&k, v);
-    }
-    if let Some(payload) = body {
-      req = req.body(payload);
-    }
-    let resp = req
-      .send()
-      .await
-      .map_err(|e| format!("连接 WebDAV 服务失败: {e}"))?;
-    let status = resp.status().as_u16();
-    let text = resp
-      .text()
-      .await
-      .map_err(|e| format!("读取 WebDAV 响应失败: {e}"))?;
-    Ok((status, text))
-  }
-  #[cfg(mobile)]
-  {
-    let resp = crate::platform::mobile::http_request(app, method, url, headers, body).await?;
-    Ok((resp.status, resp.body))
-  }
+  let _ = app;
+  let follow = matches!(method, "GET" | "HEAD" | "PUT" | "MKCOL");
+  sync_http_request_with_redirects(
+    method,
+    url,
+    headers,
+    body,
+    follow,
+    "MultiAgentAccountManager/0.2",
+    "WebDAV",
+  )
+  .await
 }
 
 pub async fn test_webdav_connection(
@@ -2363,6 +2599,60 @@ pub async fn test_webdav_connection(
   })
 }
 
+fn webdav_ancestor_dir_urls(full_url: &str) -> Vec<String> {
+  let Ok(parsed) = Url::parse(full_url) else {
+    return Vec::new();
+  };
+  let segments: Vec<&str> = parsed
+    .path()
+    .split('/')
+    .filter(|s| !s.is_empty())
+    .collect();
+  if segments.len() <= 1 {
+    return Vec::new();
+  }
+  let dir_segments = &segments[..segments.len() - 1];
+  let mut out = Vec::new();
+  let mut acc = String::new();
+  for (idx, seg) in dir_segments.iter().enumerate() {
+    acc.push('/');
+    acc.push_str(seg);
+    if idx == 0 && (seg.eq_ignore_ascii_case("dav") || seg.eq_ignore_ascii_case("webdav")) {
+      continue;
+    }
+    let mut dir_url = parsed.clone();
+    dir_url.set_path(&format!("{acc}/"));
+    out.push(dir_url.to_string());
+  }
+  out
+}
+
+fn is_webdav_root_dir_url(dir_url: &str) -> bool {
+  let Ok(parsed) = Url::parse(dir_url) else {
+    return false;
+  };
+  let trimmed = parsed.path().trim_matches('/');
+  trimmed.is_empty()
+    || trimmed.eq_ignore_ascii_case("dav")
+    || trimmed.eq_ignore_ascii_case("webdav")
+}
+
+async fn ensure_webdav_parent_dirs(
+  app: &tauri::AppHandle,
+  full_url: &str,
+  username: &str,
+  password: &str,
+) {
+  let dirs = webdav_ancestor_dir_urls(full_url);
+  if dirs.is_empty() {
+    return;
+  }
+  let mkcol_headers = build_webdav_headers(username, password, None);
+  for dir_url in dirs {
+    let _ = webdav_http_request(app, "MKCOL", &dir_url, mkcol_headers.clone(), None).await;
+  }
+}
+
 pub async fn upload_webdav_bundle(
   app: &tauri::AppHandle,
   raw_url: &str,
@@ -2373,30 +2663,48 @@ pub async fn upload_webdav_bundle(
 ) -> Result<String, String> {
   let (base_dir_url, clean_filename, full_url) = normalize_webdav_target(raw_url, raw_filename)?;
   let headers = build_webdav_headers(username, password, Some("application/json; charset=utf-8"));
-  #[cfg_attr(target_os = "android", allow(unused_mut))]
   let (mut status, _) =
     webdav_http_request(app, "PUT", &full_url, headers.clone(), Some(encrypted_json.clone())).await?;
-  #[cfg(not(target_os = "android"))]
-  if status == 409 || status == 404 {
-    let mkcol_headers = build_webdav_headers(username, password, None);
-    let _ = webdav_http_request(app, "MKCOL", &base_dir_url, mkcol_headers.clone(), None).await;
-    if let Some((sub_parent, _)) = clean_filename.rsplit_once('/') {
-      if let Ok(base_parsed) = Url::parse(&base_dir_url) {
-        if let Ok(sub_url) = base_parsed.join(&format!("{sub_parent}/")) {
-          let _ = webdav_http_request(app, "MKCOL", sub_url.as_str(), mkcol_headers, None).await;
-        }
-      }
-    }
+  if matches!(status, 404 | 405 | 409) && !webdav_ancestor_dir_urls(&full_url).is_empty() {
+    ensure_webdav_parent_dirs(app, &full_url, username, password).await;
     (status, _) = webdav_http_request(app, "PUT", &full_url, headers, Some(encrypted_json)).await?;
   }
-  #[cfg(target_os = "android")]
-  let _ = (base_dir_url, clean_filename);
   match status {
     200..=299 => Ok(full_url),
     401 | 403 => Err("WebDAV 认证失败，请检查账号或应用密码".to_string()),
     404 | 409 => Err(format!(
       "远端目录不存在（HTTP {status}），请先在 WebDAV 网盘中创建对应目录"
     )),
+    405 => {
+      let mut propfind_headers = build_webdav_headers(username, password, None);
+      propfind_headers.insert("Depth".to_string(), "0".to_string());
+      let is_collection = match webdav_http_request(
+        app,
+        "PROPFIND",
+        &full_url,
+        propfind_headers,
+        None,
+      )
+      .await
+      {
+        Ok((207, body)) => {
+          let lower = body.to_ascii_lowercase();
+          lower.contains("collection>")
+            || lower.contains("collection/>")
+            || lower.contains("collection />")
+        }
+        _ => false,
+      };
+      if is_collection {
+        Err(format!(
+          "上传到 WebDAV 失败（HTTP 405）：远端路径「{clean_filename}」是已存在的目录，请将目录填在 WebDAV 地址中，文件名填具体文件（如 maam-sync.maam）"
+        ))
+      } else if is_webdav_root_dir_url(&base_dir_url) && !clean_filename.contains('/') {
+        Err("上传到 WebDAV 失败（HTTP 405）：根目录不允许直接写入文件，请在 WebDAV 地址末尾加上子目录（如 …/dav/diehao/）".to_string())
+      } else {
+        Err("上传到 WebDAV 失败（HTTP 405）：服务端拒绝写入该路径，请检查 WebDAV 地址是否包含独立子目录（如 /dav/diehao/）以及账号写权限".to_string())
+      }
+    }
     _ => Err(format!("上传到 WebDAV 失败（HTTP {status}）")),
   }
 }
@@ -2458,10 +2766,14 @@ mod tests {
         provider_id: ProviderId::muse(),
         uuid: "11111111-1111-4111-8111-111111111111".to_string(),
         alias: "work@example.com".to_string(),
+        account_email: None,
+        group_name: None,
         created_at_ms: 1700000000000,
         auto_alias: false,
         proxy_url: None,
         proxy_via_relay: false,
+        proxy_relay_url: None,
+        proxy_skip_system_proxy: false,
         proxy_pool_id: None,
         proxy_pool_node_id: None,
         proxy_session_nonce: None,
@@ -2478,6 +2790,12 @@ mod tests {
         lightweight_chat: false,
         cue_agents: Vec::new(),
         active_cue_agent_uid: None,
+        video_quota_cooldown_until_ms: None,
+        video_quota_cooldown_kind: None,
+        video_quota_cooldown_reason: None,
+        video_quota_streak: 0,
+        video_completed_timestamps_ms: Vec::new(),
+        video_observed_daily_cap: None,
       }],
       account_cookies: cookies,
       dot_oauth_credentials: BTreeMap::new(),
@@ -2523,6 +2841,7 @@ mod tests {
           allow_lan: false,
           api_key: "gw-test".to_string(),
           pools: Vec::new(),
+          ..LocalGatewayConfig::default()
         }),
         preferences: Some(SyncAppPreferences {
           prevent_sleep: Some(true),
@@ -2692,5 +3011,44 @@ mod tests {
     .is_ok());
     assert!(validate_github_gist_raw_url("http://gist.githubusercontent.com/a").is_err());
     assert!(validate_github_gist_raw_url("https://evil.example.com/raw").is_err());
+  }
+
+  #[test]
+  fn webdav_ancestor_dirs_and_root_detection() {
+    assert_eq!(
+      webdav_ancestor_dir_urls("https://dav.jianguoyun.com/dav/a/b/maam-sync.maam"),
+      vec![
+        "https://dav.jianguoyun.com/dav/a/",
+        "https://dav.jianguoyun.com/dav/a/b/",
+      ]
+    );
+    assert!(webdav_ancestor_dir_urls("https://dav.jianguoyun.com/dav/maam-sync.maam").is_empty());
+    assert!(webdav_ancestor_dir_urls("https://example.com/maam-sync.maam").is_empty());
+    assert!(is_webdav_root_dir_url("https://dav.jianguoyun.com/dav/"));
+    assert!(is_webdav_root_dir_url("https://example.com/WebDAV/"));
+    assert!(is_webdav_root_dir_url("https://example.com/"));
+    assert!(!is_webdav_root_dir_url("https://dav.jianguoyun.com/dav/diehao/"));
+  }
+
+  #[test]
+  fn sync_error_formatter_expands_root_causes() {
+    let timeout_msg = format_sync_error_chain("error sending request -> operation timed out", true, false);
+    assert!(timeout_msg.contains("连接超时"));
+    let eof_msg = format_sync_error_chain("error sending request -> unexpected eof during handshake", false, true);
+    assert!(eof_msg.contains("TLS 握手被中断"));
+    let dns_msg = format_sync_error_chain("failed to lookup address information", false, true);
+    assert!(dns_msg.contains("域名解析失败"));
+    let refused_msg = format_sync_error_chain("tcp connect error -> Connection refused (os error 61)", false, true);
+    assert!(refused_msg.contains("连接被拒绝"));
+  }
+
+  #[test]
+  fn sync_timeout_retry_only_allows_idempotent_or_login() {
+    assert!(sync_method_allows_timeout_retry(&reqwest::Method::GET, "/v1/sync/pull"));
+    assert!(sync_method_allows_timeout_retry(&reqwest::Method::HEAD, "/v1/sync/head"));
+    assert!(sync_method_allows_timeout_retry(&reqwest::Method::PUT, "/dav/maam.bin"));
+    assert!(sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/auth/login"));
+    assert!(!sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/auth/register"));
+    assert!(!sync_method_allows_timeout_retry(&reqwest::Method::POST, "/v1/sync/push"));
   }
 }

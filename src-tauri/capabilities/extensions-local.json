@@ -1,0 +1,10 @@
+{
+  "identifier": "extensions-local",
+  "description": "Grant the pro plugin commands to the local manager webview (extensions_local)",
+  "local": true,
+  "windows": ["main", "manager"],
+  "webviews": ["manager"],
+  "permissions": [
+    "pro:default"
+  ]
+}
