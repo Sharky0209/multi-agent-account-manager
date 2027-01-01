@@ -324,7 +324,7 @@ fn main() {
           "pro",
           tauri_build::InlinedPlugin::new()
             .commands(leaked)
-            .default_permission(tauri_build::DefaultPluginPermissions::AllowAllCommands),
+            .default_permission(tauri_build::DefaultPermissionRule::AllowAllCommands),
         );
       }
     }
