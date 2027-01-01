@@ -78,7 +78,7 @@ pub async fn start_background_services(
 /// - `capabilities/manager.json`：`permissions` 里加 `"pro:default"`
 pub fn register_plugins(builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
   builder.plugin(
-    tauri::plugin::Builder::new("pro")
+    tauri::plugin::Builder::<tauri::Wry, ()>::new("pro")
       .invoke_handler(tauri::generate_handler![
         command_impl::get_local_gateway_status,
         command_impl::update_local_gateway_config,
