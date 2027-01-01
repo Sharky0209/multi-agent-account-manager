@@ -205,6 +205,25 @@ test('async single-contact command accepts immediately and publishes source-devi
     text_verified:true,sticker_verified:false});
 });
 
+test('async send publishes text-submitted progress when the paired broker admits a part',async t=>{
+  const folder=workspace(t), ledger=path.join(folder,'ledger'), sourceA=path.join(folder,'source-a'), sourceB=path.join(folder,'source-b');
+  fs.mkdirSync(ledger);fs.mkdirSync(sourceA);fs.mkdirSync(sourceB);
+  const adapter=require('./wechat-todo.cjs').createAdapter({folder,directLedger:ledger,now:()=>1700000000000,
+    execute:async(script,body)=>{
+      if(script==='session_paths.py')return [sourceA,sourceB];
+      await new Promise(resolve=>setTimeout(resolve,250));
+      return {operationId:body.operationId,action:body.action,accountRole:body.accountRole,rowKey:body.rowKey,itemVersion:body.itemVersion,status:'verified',reason:'delivery_verified'};
+    }});
+  const command={operationId:'async-progress-1',action:'send',asyncReceipt:true,createdAtMs:1700000000000,
+    accountRole:'primary',rowKey:'primary:P1',itemVersion:'v1',contactKey:'b'.repeat(32),confirmed:true,confirmedAccount:'acct',confirmedRecipient:'peer',bubbles:['fixture']};
+  const accepted=await adapter.command(command,'paired-device');
+  assert.equal(accepted.status,'accepted');
+  fs.writeFileSync(path.join(ledger,'sharky-private-asyncprogress1-1.intent.json'),'{}');
+  await new Promise(resolve=>setTimeout(resolve,150));
+  const event=await adapter.events('',null,'paired-device');
+  assert.deepEqual(event.receipts,[{operationId:command.operationId,action:'send',accountRole:'primary',rowKey:'primary:P1',itemVersion:'v1',contactKey:'b'.repeat(32),status:'pending',phase:'text_submitted',text_submitted:true,sticker_verified:false}]);
+});
+
 test('only the paired phone can request v36 snapshots and a validated focus',async t=>{
   const focus='a'.repeat(32), route='wechat-todo/snapshot';
   const calls=[];

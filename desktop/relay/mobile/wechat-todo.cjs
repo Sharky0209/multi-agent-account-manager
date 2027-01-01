@@ -29,10 +29,41 @@ function run(script, payload, options={}) {
     child.stdin.end(payload?JSON.stringify(payload)+'\n':'');
   });
 }
-function createAdapter({folder=data,execute=run,now=Date.now}={}) {
+function createAdapter({folder=data,execute=run,now=Date.now,directLedger=path.join(os.homedir(),'Documents/ChatGPT/New project/weixin413-direct-probe/work/output/sidecar/automation/direct-text-ipc/durable-ledger')}={}) {
   const pending=new Map(), inflight=new Map(), eventReceipts=[];
   const events=require('./source-events.cjs').sourceEvents(()=>execute('session_paths.py',{}),undefined,folder);
   let published,priorFocus;
+  function progressReceipt(command){
+    return {operationId:command.operationId,action:command.action,accountRole:command.accountRole,
+      rowKey:command.rowKey,itemVersion:command.itemVersion,...(typeof command.contactKey==='string'?{contactKey:command.contactKey}:{}),
+      status:'pending',phase:'text_submitted',text_submitted:true,sticker_verified:false};
+  }
+  async function hasDispatchIntent(command,acceptedAt){
+    const count=Array.isArray(command.bubbles)&&command.bubbles.length?command.bubbles.length:1;
+    const stem=`sharky-private-${String(command.operationId).replaceAll('-','')}`;
+    for(let i=1;i<=count;i++){
+      try{
+        const stat=await fs.stat(path.join(directLedger,`${stem}-${i}.intent.json`));
+        if(stat.isFile() && stat.mtimeMs>=acceptedAt-2000)return true;
+      }catch{}
+    }
+    return false;
+  }
+  function watchDispatchIntent(entry,command,deviceId){
+    const acceptedAt=Date.now();
+    const timer=setInterval(async()=>{
+      if(entry.result||entry.progressPublished){clearInterval(timer);return}
+      if(await hasDispatchIntent(command,acceptedAt)){
+        entry.progressPublished=true;
+        eventReceipts.push({deviceId,receipt:progressReceipt(command)});
+        events.change();
+        clearInterval(timer);
+      }
+    },100);
+    timer.unref?.();
+    const expiry=setTimeout(()=>clearInterval(timer),10000);
+    expiry.unref?.();
+  }
   async function read(file) {
     const raw=await fs.readFile(file,'utf8');
     if(Buffer.byteLength(raw)>1450000)throw failure(413);
@@ -111,6 +142,7 @@ function createAdapter({folder=data,execute=run,now=Date.now}={}) {
     if(typeof command.contactKey==='string')acceptedResult.contactKey=command.contactKey;
     const entry={intent:intentOf(command),accepted:acceptedResult,deviceId};
     inflight.set(command.operationId,entry);
+    watchDispatchIntent(entry,command,deviceId);
     Promise.resolve().then(()=>execute('phone_command.py',command)).then(result=>{
       if(!result || result.operationId!==command.operationId ||
           !['verified','rejected','unavailable','stale','unknown'].includes(result.status))

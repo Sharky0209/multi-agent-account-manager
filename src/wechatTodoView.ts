@@ -65,6 +65,7 @@ const row=()=>snapshot?.items.find(i=>keyOf(i)===key);
 const unresolved=(op:Operation)=>op.status==="pending"||op.status==="unknown";
 function pendingText(r:Item){
   const op=user.log.find(o=>o.accountRole===r.accountRole&&o.rowKey===r.rowKey&&o.itemVersion===r.itemVersion&&unresolved(o));
+  if(op?.textSubmitted)return "电脑已接收 · 回读中";
   return op?.action==="send"||op?.action==="proactive"?"发送核对中":op?.action==="ignore"?"忽略同步中":op?.action==="regenerate"?"建议生成中":op?.action==="profile"?"档案保存中":op?"操作核对中":"待核实";
 }
 const blocked=(r:Item,action?:Action)=>user.log.some(op=>op.accountRole===r.accountRole&&
@@ -239,6 +240,11 @@ async function subscribe(){
         for(const receipt of event.receipts||[]){
           const op=user.log.find(item=>item.operationId===receipt.operationId);
           if(op&&unresolved(op)){
+            if(receipt.phase==="text_submitted"&&receipt.text_submitted===true){
+              op.status="unknown";op.inFlight=true;op.textSubmitted=true;
+              message="电脑已接收，正在核验微信回执";
+              await save();repaint();continue;
+            }
             await finish(op,receipt);
             if(op.status==="verified"&&sending(op.action)&&sameCard(op)){
               key="";pane="list";message="发送结果已确认";
@@ -712,9 +718,10 @@ function watchReceipt(op:Operation){
         return;
       }
     }
-    window.setTimeout(checkReceipt,Date.now()-op.createdAtMs<12000?1000:3000);
+    const elapsed=Date.now()-op.createdAtMs;
+    window.setTimeout(checkReceipt,op.textSubmitted?(elapsed<15000?5000:10000):(elapsed<12000?1000:3000));
   }
-  window.setTimeout(checkReceipt,op.action==="ignore"?400:700);
+  window.setTimeout(checkReceipt,op.action==="ignore"?400:(sending(op.action)?1200:700));
 }
 function sameCard(op:Operation){
   const r=row();

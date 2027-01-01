@@ -96,10 +96,11 @@ export interface Operation {
   contactKey?:string;
   partialDelivery?:boolean;
   stickerPending?:boolean;
+  textSubmitted?:boolean;
   inFlight?:boolean;
   createdAtMs:number;status:"pending"|"verified"|"unknown"|"stale"|"unavailable"|"rejected";
 }
-export type Receipt = Operation & {reason?:string;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};
+export type Receipt = Operation & {reason?:string;phase?:string;text_submitted?:boolean;options?:Choice[];optionsVersion?:string;profile?:Item["profile"];suggestionSource?:Item["suggestionSource"]};
 export function matches(op:Operation,receipt:Receipt) {
   return receipt?.operationId===op.operationId && receipt.action===op.action &&
     receipt.rowKey===op.rowKey && receipt.itemVersion===op.itemVersion && receipt.accountRole===op.accountRole &&
