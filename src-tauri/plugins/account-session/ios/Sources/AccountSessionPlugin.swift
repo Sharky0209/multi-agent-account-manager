@@ -721,10 +721,6 @@ public class AccountSessionPlugin: Plugin {
     }
   }
 
-  @objc public func setUiTheme(_ invoke: Invoke) {
-    invoke.resolve([:])
-  }
-
   @objc public func subscribeEvents(_ invoke: Invoke) {
     do {
       let args = try invoke.parseArgs(SubscribeEventsArgs.self)

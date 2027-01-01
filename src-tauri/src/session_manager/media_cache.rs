@@ -946,6 +946,23 @@ impl SessionManager {
   ) -> bool {
     if has_handoff_attachment {
       return false;
+    }
+    if hop_depth == 0 {
+      return true;
+    }
+    if hop_depth == 1 {
+      let locked = self.inner.lock().await;
+      return locked
+        .store
+        .group_chats
+        .iter()
+        .find(|g| g.id == group_id)
+        .and_then(|g| g.messages.iter().find(|m| m.id == msg_id))
+        .and_then(|m| m.stage_label.as_deref())
+        .is_some_and(|lbl| lbl.starts_with("指挥派单 · R1"));
+    }
+    false
+  }
 
   fn is_attachable_media(m: &GroupMediaAttachment) -> bool {
     m.local_path

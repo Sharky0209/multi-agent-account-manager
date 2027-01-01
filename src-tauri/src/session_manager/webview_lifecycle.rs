@@ -537,6 +537,7 @@ impl SessionManager {
       .ok_or_else(|| "只能打开 Muse 官方网页侧栏".to_string())?;
     let uuid = normalize_uuid(raw_uuid).ok_or_else(|| "无效的账号 UUID".to_string())?;
     self.switch_account_with_sidebar(app, AccountKey { provider_id, uuid }, false, true, None).await
+  }
 
   #[cfg(desktop)]
   #[allow(dead_code)]
@@ -5869,6 +5870,19 @@ impl SessionManager {
       let pdir = locked.app_data_dir.join("profiles").join(&key.uuid);
       Self::clear_deferred_windows_cookies(&pdir);
       Self::apply_logged_out_state_locked(&mut locked, &key, view_instance_id)
+    };
+
+    if let Some(snap) = snap_opt {
+      crate::observability::log_account_audit(
+        key.provider_id.as_str(),
+        &key.uuid,
+        "auth_state",
+        "logged_out",
+        reason,
+      );
+      self.emit_snapshot(app, &snap);
+      self.check_and_alert_account_health(app, &key).await;
+    }
   }
 
   pub(super) async fn apply_logged_out_state_guarded(
