@@ -224,6 +224,22 @@ test('async send publishes text-submitted progress when the paired broker admits
   assert.deepEqual(event.receipts,[{operationId:command.operationId,action:'send',accountRole:'primary',rowKey:'primary:P1',itemVersion:'v1',contactKey:'b'.repeat(32),status:'pending',phase:'text_submitted',text_submitted:true,sticker_verified:false}]);
 });
 
+test('text-pending async sends reconcile from the original operation without a replay',async t=>{
+  const folder=workspace(t), sourceA=path.join(folder,'source-a'), sourceB=path.join(folder,'source-b'), calls=[];
+  fs.mkdirSync(sourceA);fs.mkdirSync(sourceB);
+  const adapter=require('./wechat-todo.cjs').createAdapter({folder,execute:async(script,body)=>{
+    calls.push([script,body.action]);
+    if(script==='session_paths.py')return [sourceA,sourceB];
+    if(body.action==='receipt')return {...body,status:'verified',reason:'delivery_verified',text_verified:true,sticker_verified:false};
+    return {...body,status:'unknown',reason:'text_pending',text_verified:false,sticker_verified:false};
+  }});
+  const command={operationId:'async-pending-1',action:'send',asyncReceipt:true,createdAtMs:Date.now(),accountRole:'primary',rowKey:'primary:P1',itemVersion:'v1',contactKey:'c'.repeat(32),confirmed:true,confirmedAccount:'acct',confirmedRecipient:'peer',bubbles:['fixture']};
+  assert.equal((await adapter.command(command,'paired-device')).status,'accepted');
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal((await adapter.receipt(command.operationId)).status,'verified');
+  assert.deepEqual(calls.map(x=>x[1]),['send','receipt']);
+});
+
 test('only the paired phone can request v36 snapshots and a validated focus',async t=>{
   const focus='a'.repeat(32), route='wechat-todo/snapshot';
   const calls=[];

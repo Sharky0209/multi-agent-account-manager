@@ -140,7 +140,7 @@ function createAdapter({folder=data,execute=run,now=Date.now,directLedger=path.j
       accountRole:command.accountRole,rowKey:command.rowKey,itemVersion:command.itemVersion,
       receiptStatus:'pending'};
     if(typeof command.contactKey==='string')acceptedResult.contactKey=command.contactKey;
-    const entry={intent:intentOf(command),accepted:acceptedResult,deviceId};
+    const entry={intent:intentOf(command),accepted:acceptedResult,deviceId,command};
     inflight.set(command.operationId,entry);
     watchDispatchIntent(entry,command,deviceId);
     Promise.resolve().then(()=>execute('phone_command.py',command)).then(result=>{
@@ -149,7 +149,8 @@ function createAdapter({folder=data,execute=run,now=Date.now,directLedger=path.j
         result={operationId:command.operationId,status:'unknown',reason:'local_readback_required'};
       if(result.status==='verified')events.change();
       entry.result=result;
-      publishReceipt(command,result,deviceId);
+      if(!(result.reason==='text_pending' && (command.action==='send'||command.action==='proactive')))
+        publishReceipt(command,result,deviceId);
     }).catch(()=>{
       entry.result={operationId:command.operationId,status:'unknown',reason:'local_readback_required'};
       publishReceipt(command,entry.result,deviceId);
@@ -183,6 +184,14 @@ function createAdapter({folder=data,execute=run,now=Date.now,directLedger=path.j
     },
     receipt:async operationId=>{
       const entry=inflight.get(operationId);
+      if(entry?.result?.reason==='text_pending'){
+        const latest=await request({action:'receipt',operationId});
+        if(latest.status!=='unknown'||latest.reason!=='text_pending'){
+          entry.result=latest;
+          publishReceipt(entry.command,latest,entry.deviceId);
+        }
+        return latest;
+      }
       if(entry?.result)return entry.result;
       if(entry)return {...entry.accepted,status:'pending',reason:'processing'};
       return request({action:'receipt',operationId});

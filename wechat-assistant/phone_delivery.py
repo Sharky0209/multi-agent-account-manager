@@ -138,7 +138,8 @@ def _admit(cmd,raw,device,number,text,pid):
         os.fsync(f.fileno())
     try:
         return _call_direct(raw["target"],text,False,operation_key=op,sender_pid=pid,
-                            account_wxid=raw["account"],timeout_seconds=35)
+                            account_wxid=raw["account"],timeout_seconds=35,
+                            wait_for_receipt=False)
     finally:
         path.unlink(missing_ok=True)
 

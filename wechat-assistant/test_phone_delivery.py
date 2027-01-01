@@ -54,7 +54,7 @@ class PrivateDelivery(unittest.TestCase):
                       assistantOptionsVersion="orig",assistantOptions=[dict(key="A",bubbles=["原始建议"],stickerSuggestion={"id":"sample"})])
         return s,scopes,raw
 
-    def dispatch(self,target,message,dry_run,*,operation_key,account_wxid,sender_pid,timeout_seconds):
+    def dispatch(self,target,message,dry_run,*,operation_key,account_wxid,sender_pid,timeout_seconds,wait_for_receipt=True):
         grant=json.loads((self.fs/(operation_key+".json")).read_text(encoding="utf8"))
         self.assertEqual((grant["device_id"],grant["operation_id"],grant["sender_pid"]),("test-paired",operation_key,2))
         self.assertEqual((grant["account_wxid"],grant["target"],grant["message"]),(account_wxid,target,message))
