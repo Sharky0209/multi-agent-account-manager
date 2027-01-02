@@ -523,7 +523,7 @@ impl SessionManager {
       else {
         return None;
       };
-      let Ok(Some(photo)) =
+      let Some(photo) =
         crate::protocol_dot::fetch_dot_avatar_data_url(route.as_ref(), &session, thread.as_deref()).await
       else {
         return None;
