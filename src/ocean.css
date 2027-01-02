@@ -656,7 +656,7 @@
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-#app .wx-mobile .mobile-sort-btn { font: 12px var(--pixel); }
+#app .wx-mobile .mobile-sort-btn { font: 600 12px var(--prose); }
 #app .wx-mobile .mobile-sort-btn.active { color: var(--ice); border-color: var(--aqua); }
 #app .wx-mobile .mobile-search-bar {
   border-radius: 6px;
@@ -777,7 +777,7 @@
   border: 0;
   border-radius: 999px;
   padding: 2px 7px;
-  font: 11px/1.2 var(--pixel);
+  font: 600 11px/1.2 var(--prose);
   box-shadow: none;
 }
 #app .wx-mobile .wx-brand-tag { font-size: 10.5px; }

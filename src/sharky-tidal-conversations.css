@@ -59,7 +59,7 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .direct-fullscreen-overlay .cue-direct-header :is(.mobile-chat-back-btn,.wx-hdr-btn) {
   flex:none;display:inline-flex;align-items:center;justify-content:center;position:relative;isolation:isolate;
   min-width:var(--s-touch);min-height:var(--s-touch);padding:0 12px;white-space:nowrap;
-  color:var(--polish-ink);background:transparent;border:0;box-shadow:none;font:13px/18px var(--pixel);
+  color:var(--polish-ink);background:transparent;border:0;box-shadow:none;font:600 13px/18px var(--prose);
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .direct-fullscreen-overlay .cue-direct-header :is(.mobile-chat-back-btn,.wx-hdr-btn)::before {
   content:"";position:absolute;inset:6px 3px;z-index:-1;pointer-events:none;

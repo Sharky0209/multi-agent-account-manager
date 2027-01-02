@@ -83,6 +83,9 @@ function hotDistLoaderPlugin(): Plugin {
 export default defineConfig({
   base: "./",
   clearScreen: false,
+  build: {
+    cssTarget: ["chrome105", "safari15"],
+  },
   plugins: [hotDistLoaderPlugin()],
   server: {
     port: 1420,

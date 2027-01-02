@@ -31,6 +31,7 @@ function localizeAccountAlias(alias: string | null | undefined): string {
 }
 import { TIDAL_MOBILE_DOCK_ART, TIDAL_PLUS, TIDAL_SORT } from "./sharkyDock";
 import { accentInk, paintTidalAccent } from "./sharkyAccent";
+import "./styles.css";
 import "./ocean.css";
 import "./sharky-v92.css";
 import "./sharky-ui-five-preview.css";
@@ -48,6 +49,7 @@ import "./ui/profile.css";
 import "./ui/finish.css";
 import "./ui/secondary.css";
 import "./ui/mobile-polish.css";
+import "./ui/desktop-polish.css";
 import {setupAccountMenus,confirmTask} from "./ui/secondary";
 import {rowMotion, tapFeedback, haptic, glint, confirmation} from "./ui/motion";
 import {bindActivity} from "./sharkyActivity";
@@ -103,7 +105,6 @@ if (typeof window !== "undefined") {
     logClientDiagnostic("ERROR", "frontend", `unhandledrejection: ${msg}`);
   });
 }
-import "./styles.css";
 import { getAgentPluginsBridge } from "./extensions/plugin_bridge";
 const pluginsBridge = getAgentPluginsBridge();
 import {

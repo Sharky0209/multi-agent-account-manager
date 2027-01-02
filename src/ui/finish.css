@@ -39,7 +39,8 @@
 :root[data-sharky-style="tidal-album"] .relay-note button:last-child{background:linear-gradient(115deg,#ffae53,#ff7624);color:#122235}
 :root[data-theme=light][data-sharky-style="tidal-album"]{
   & .relay-note{background:#f3fbfffa;color:#0c2636}
-  & .relay-note textarea,& .relay-note button:first-of-type{background:white;color:#12536b;border:1px solid #14759333}
+  & .relay-note textarea,& .relay-note button:first-of-type{background:#f3fbfe;color:#12536b;border:1px solid #14759333}
+  & .relay-note button:last-child{background:linear-gradient(115deg,#0ea5c6,#0284c7);color:#f4fbfe}
   & #app .mobile-shell[data-skin="sharky-v92"]{
     & .group-messages[data-chat-scroll-key^="group:"]{background:url(/tide/shark.svg) right bottom/210px auto no-repeat,#e5f4f9!important;background-blend-mode:soft-light!important}
     & .group-msg .group-bubble{--line-id:color-mix(in srgb,var(--identity,#65e7f5) 53%,#12405a);background:linear-gradient(165deg,#a8ccda,#c5dce7 38%,var(--line-id))!important;color:var(--ui-ink)!important}

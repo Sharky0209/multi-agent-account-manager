@@ -1,0 +1,68 @@
+/* Desktop Ocean/Tidal alignment, light-mode glare control, and v0.10.1 upstream surface theming. */
+
+/* 1. Light-mode glare softening: replace hard #ffffff slabs with sunlit ocean-mist surfaces */
+:root[data-theme="light"] {
+  --list-bg: #f1f9fb;
+  --stage-bg: #e5f3f6;
+  --rail-bg: #eaf5f8;
+  --card-bg: #f2fafc;
+  --surface: #f2fafc;
+  --panel-bg: #e8f4f7;
+}
+
+:root[data-theme="light"] #app .wx-desktop :is(
+  .modal-card,
+  .inline-modal,
+  .wx-detail-drawer,
+  .settings-modal-card,
+  .wx-chat-row,
+  .wx-contact-row,
+  .account-card,
+  .group-card,
+  .wx-top-toast,
+  .download-toast-action:hover
+) {
+  background-color: #f2fafc;
+  border-color: var(--line, #a4c9d2);
+}
+
+:root[data-theme="light"] #app :is(.modal-input, .wx-search-bar input, textarea, select):focus {
+  background-color: #f6fcfd;
+  border-color: var(--aqua, #0a8398);
+}
+
+/* Light-mode desktop primary buttons: crisp pixel-blue/cyan instead of clashing orange */
+:root[data-theme="light"] #app .wx-desktop :is(.btn.primary, .btn-primary) {
+  background: linear-gradient(120deg, #0ea5c6, #0284c7);
+  border-color: #0369a1;
+  color: #f5fcff;
+}
+
+:root[data-theme="light"] #app .wx-desktop :is(.btn.primary, .btn-primary):hover {
+  background: linear-gradient(120deg, #0891b2, #0369a1);
+}
+
+/* 2. Dark-mode desktop surface cohesion (Neo-Pixel Tactical Glass) */
+:root[data-theme="dark"] #app .wx-desktop :is(.modal-card, .inline-modal, .settings-modal-card) {
+  background: rgba(11, 29, 48, 0.94);
+  border-color: var(--edge, #356982);
+  color: var(--foam, #e4f5fa);
+  box-shadow: 0 14px 36px rgba(2, 10, 18, 0.52), inset 0 1px 0 rgba(111, 231, 238, 0.14);
+}
+
+/* 3. Upstream v0.10.1 newly merged panels: sponsor banner, lottery, cloud-sync / e2ee */
+:root[data-theme="dark"] #app :is(.sponsor-banner-strip, .lottery-card, .lottery-modal, .cloud-sync-card, .cloud-sync-panel) {
+  background: var(--sea, #0b1d30);
+  border-color: var(--line, #22455d);
+  color: var(--foam, #e4f5fa);
+}
+
+:root[data-theme="light"] #app :is(.sponsor-banner-strip, .lottery-card, .lottery-modal, .cloud-sync-card, .cloud-sync-panel) {
+  background: #eff8fa;
+  border-color: var(--line, #a4c9d2);
+  color: var(--foam, #0a1e31);
+}
+
+:root[data-theme="light"] #app .sponsor-banner-strip.is-desktop.is-image .sponsor-banner-img {
+  background: #eef8fb;
+}

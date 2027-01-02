@@ -187,7 +187,7 @@
   border-radius:7px;background:var(--polish-accent);color:var(--polish-on-accent);
   box-shadow:inset 0 1px #ffffff47,0 2px var(--polish-shadow);
 }
-:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section-title { color:var(--polish-muted);font:13px/18px var(--pixel);letter-spacing:.04em; }
+:root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section-title { color:var(--polish-muted);font:600 13px/18px var(--prose);letter-spacing:.04em; }
 :root[data-sharky-style="tidal-album"] #app .mobile-im-shell[data-skin="sharky-v92"] .me-section .me-cell {
   min-height:var(--s-touch);padding:11px 12px;gap:9px;position:relative;border:0;
   background:transparent;color:var(--polish-ink);box-shadow:none;

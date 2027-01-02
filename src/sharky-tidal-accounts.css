@@ -87,7 +87,7 @@
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet :is(.btn,.preset-chip) {
   min-height:var(--s-touch,44px);min-width:var(--s-touch,44px);padding:6px 12px;
   border-radius:7px;border:1px solid var(--polish-soft-line);box-shadow:none;
-  font:13px/18px var(--pixel);background:var(--polish-control);color:var(--account-accent);
+  font:600 13px/18px var(--prose);background:var(--polish-control);color:var(--account-accent);
 }
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .proxy-input-row { display:flex;gap:6px;align-items:center;flex-wrap:wrap; }
 :root[data-sharky-style="tidal-album"] #app .mobile-shell[data-skin="sharky-v92"] .tidal-account-sheet .tidal-account-fields .proxy-input-row .modal-input { flex:1 1 150px; }

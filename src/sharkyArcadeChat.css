@@ -310,7 +310,7 @@
   background:transparent;
 }
 :root[data-theme="light"][data-sharky-style="tidal-album"] dialog.wx-todo :is(.wx-msg>div,.wx-preview,.wx-choice,footer button,.wx-form input,.wx-form select,.wx-form textarea) {
-  background:#fff;
+  background:#f3fbfe;
   border-color:var(--ui-rule);
   box-shadow:0 2px 5px #0a485107;
   color:var(--ui-ink);

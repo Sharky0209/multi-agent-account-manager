@@ -38,7 +38,7 @@
 }
 #app .tidal-dashboard #dash-refresh-all-btn {
   display:flex;align-items:center;justify-content:center;gap:5px;flex:none;
-  padding:0 8px;font:13px/18px var(--pixel);
+  padding:0 8px;font:600 13px/18px var(--prose);
 }
 #app .tidal-dashboard #dash-refresh-all-btn svg { width:17px;height:17px; }
 #app .tidal-dashboard #dash-refresh-all-btn, #app .tidal-dashboard .modal-footer #modal-cancel-btn {
